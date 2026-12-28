@@ -11,6 +11,10 @@ Crumb looks in all the sources and then puts the results in this order:
 
 If Crumb finds no word match, it looks for names with similar letters. This search finds words with typing errors.
 
+If two foods of the catalog are an equal match, the order in `sources.yaml` decides. Two foods are equal if they agree in these points: exact name, extra words, brand, and a known kcal value.
+
+If an own food replaces a catalog food, the search gives the own food. The log history of the two foods counts together.
+
 A plain food comes before a food with a brand, unless the request contains the brand. The file `data/synonyms.yaml` connects names such as "dahi" and "curd".
 
 ## When a match is sure

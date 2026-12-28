@@ -23,7 +23,7 @@ MCP client   -> /mcp --+
 | `src/server/`         | Start-up, settings, and the checks of each request             |
 | `src/auth/`           | Tokens                                                         |
 | `src/catalog/`        | The catalog build and the catalog reader                       |
-| `src/sources/`        | The USDA importer and the importer for food files              |
+| `src/sources/`        | One importer for each type of food source                      |
 | `src/transfer/`       | Import and export                                              |
 | `data/`               | Rules in YAML: units, synonyms and an example menu             |
 | `migrations/`         | SQL files for each database                                    |
@@ -36,9 +36,9 @@ A service depends on the interface of a different service, not on its class. Onl
 
 - **`main.db`** contains your data. Its food entries are copies and do not depend on the catalog.
 - **`restaurants.db`** contains menus. It has its own file, because menus change independently of your log.
-- **`catalog.db`** is read-only. Each build makes a new file with a new name. Then `current.json` points to the new file, and the server opens it without a restart.
+- **`catalog.db`** is read-only. Each build makes a new file with a new name. Then `current.json` points to the new file, and the server opens it without a restart. It contains the foods of all sources, because search scores from different files are not comparable.
 
-Crumb applies new migrations when it starts.
+Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. It refuses an old `catalog.db`, and you build a new one.
 
 ## Technical decisions
 

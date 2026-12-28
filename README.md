@@ -9,15 +9,16 @@ An AI agent or an app is the client. The client reads the message of the user, a
 - **One food search.** One search finds foods in the catalog, your own foods, recipes, saved meals and restaurant menus.
 - **Sure or not sure.** Crumb tells the client if a match is sure. If a match is not sure, Crumb writes nothing and gives the candidates.
 - **No false zeros.** A value that is not known stays `null`. A day total shows which values are missing.
+- **Your corrections.** An own food can replace a catalog food with incorrect values.
 - **Household units.** Crumb knows units such as katori, cup, piece and tablespoon.
 - **Safe repeats.** A client can send the same call again with a `repeat_key`. Crumb does the work only one time.
 - **History that does not change.** A log entry is a copy. A new catalog or a changed recipe does not change an old day.
-- **Two interfaces, one core.** The REST API and the 14 MCP tools have the same functions.
+- **Two interfaces, one core.** The REST API and the 15 MCP tools have the same functions.
 
 ## Requirements
 
 - Node.js 26, or Docker
-- A food database. Crumb reads the USDA databases, which are free, and the [food file](docs/food-sources.md#food-file) of any other database.
+- A food database. Crumb reads the USDA databases, which are free, some [other databases](docs/food-sources.md), and the [food file](docs/food-sources.md#food-file) of any database.
 
 ## Quick start
 
@@ -29,12 +30,21 @@ An AI agent or an app is the client. The client reads the message of the user, a
    npm ci
    ```
 
-2. Download the CSV files of "SR Legacy" and "Foundation Foods" from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets). Extract them into two folders.
+2. Download the CSV files of "SR Legacy" and "Foundation Foods" from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets). Extract them into `var/sources/usda-sr` and `var/sources/usda-foundation`.
 
-3. Build the food catalog.
+3. Write the list of your food sources in `var/sources.yaml`.
+
+   ```yaml
+   sources:
+     - type: usda
+       sr_legacy: sources/usda-sr
+       foundation: sources/usda-foundation
+   ```
+
+   Then build the food catalog.
 
    ```sh
-   npm run catalog:build -- --usda-sr <folder> --usda-foundation <folder>
+   npm run catalog:build
    ```
 
 4. Make a token. Crumb shows the token only one time.

@@ -35,10 +35,18 @@ The food day can be different from the calendar date. For example, a snack at 01
 
 An own food has nutrients for 100 g or for one serving. It can also have a brand, other names, unit weights and a source.
 
+To correct a food from the catalog, call `save_food` with these fields:
+
+- `copy_from` and `replaces`, each with the key of the catalog food
+- The correct values
+- `flags: []`, if the food had a flag and its values are now correct
+
+The search, the learned names and a recipe refresh then use the own food. If you delete the own food, the catalog food returns. Only one own food can replace a catalog food. If you log the key of the catalog food, Crumb logs the catalog food.
+
 ## Recipes
 
 - A recipe must have a name and one ingredient. Steps, times, servings and the cooked weight are optional.
-- Each ingredient keeps a copy of its nutrients. `refresh_nutrients` gets the new values and shows the differences.
+- Each ingredient keeps a copy of its nutrients. `refresh_nutrients` gets the new values and shows the differences. `not_refreshed` shows each ingredient whose food is missing or deleted. It keeps its old values.
 - Each recipe has a version number. An edit of an old version is an error. Thus one client cannot remove the changes of a different client.
 - To log a recipe, use servings or cooked grams. If the recipe has none of these values, Crumb gives an error and does not guess.
 - One log call can remove, change or add ingredients. The recipe does not change.

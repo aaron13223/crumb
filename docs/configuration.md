@@ -21,6 +21,8 @@ For Docker, copy `.env.example` to `deploy/.env` and change the values. Compose 
 | ---------------- | ------------------------------------------------------------------------------- |
 | `main.db`        | The log, own foods, recipes, saved meals, goals, learned names and token hashes |
 | `restaurants.db` | Restaurants and their menus                                                     |
+| `sources.yaml`   | The list of your [food sources](food-sources.md#the-source-list)                |
+| `food_keys.json` | The old and present keys of the USDA foods. Do not delete it                    |
 | `catalog/`       | The food catalog. You can delete it and build it again                          |
 | `backups/`       | The backups                                                                     |
 
@@ -34,7 +36,7 @@ Run these commands in the project folder.
 | `npm run token -- create <name> <read or write>`        | Make a token                              |
 | `npm run token -- list`                                 | Show the tokens, without their values     |
 | `npm run token -- revoke <id>`                          | Stop a token                              |
-| `npm run catalog:build -- <sources>`                    | Build the [food catalog](food-sources.md) |
+| `npm run catalog:build`                                 | Build the [food catalog](food-sources.md) |
 | `npm run menu:import -- <file>`                         | Import a restaurant menu                  |
 | `node src/transfer/transfer_command.ts history <csv>`   | Import old food entries                   |
 | `node src/transfer/transfer_command.ts learned <json>`  | Import learned names                      |
