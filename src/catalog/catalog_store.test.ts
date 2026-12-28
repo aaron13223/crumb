@@ -1,3 +1,4 @@
+/** @fileoverview Tests for the read-only catalog store and its version check. */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {FIXTURE_FOODS} from '../../tests/fixtures/catalog.ts';
 import type {CatalogFood} from '../core/contracts/catalog.ts';
 import {writeCatalog} from '../core/db/catalog_writer.ts';
-import {migrate} from '../core/db/migrate.ts';
+import {migrate, newestVersion} from '../core/db/migrate.ts';
 import {FileCatalogStore} from './catalog_store.ts';
 
 const TEST_ROOT = path.join(os.tmpdir(), 'crumb-test-tmp');
@@ -31,6 +32,12 @@ function makeCatalogFile(
   writeCatalog(db, foods);
   db.close();
   return file;
+}
+
+function setVersion(file: string, version: number): void {
+  const db = new Database(file);
+  db.pragma(`user_version = ${version}`);
+  db.close();
 }
 
 function setCurrent(
@@ -109,6 +116,7 @@ describe('FileCatalogStore', () => {
 
     const empty = new Database(path.join(dir, 'empty.db'));
     empty.exec('CREATE TABLE other (id INTEGER PRIMARY KEY)');
+    empty.pragma(`user_version = ${newestVersion('catalog')}`);
     empty.close();
     setCurrent(dir, 'empty.db', new Date('2026-01-03T00:00:00.000Z'));
     expect(() => store.reload()).toThrow(/no foods table/);
@@ -183,6 +191,46 @@ describe('FileCatalogStore', () => {
     expect(old.open).toBe(false);
     expect(store.current()).toBeNull();
   });
+
+  it('logs and returns null for an old catalog when none is open', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tempDir();
+    makeCatalogFile(dir, 'catalog-old.db', FIXTURE_FOODS.slice(0, 1));
+    setVersion(path.join(dir, 'catalog-old.db'), 0);
+    setCurrent(dir, 'catalog-old.db');
+    const store = new FileCatalogStore(dir);
+
+    expect(store.current()).toBeNull();
+    expect(errors).toHaveBeenCalledTimes(1);
+    const logged = errors.mock.calls.flat().map(String).join(' ');
+    expect(logged).toContain('npm run catalog:build');
+    expect(logged).toContain('start the server again');
+    expect(() => store.reload()).toThrow(/npm run catalog:build/);
+  });
+
+  it('permits a catalog with a higher version', () => {
+    const dir = tempDir();
+    const file = makeCatalogFile(
+      dir,
+      'catalog-future.db',
+      FIXTURE_FOODS.slice(0, 2),
+    );
+    setVersion(file, newestVersion('catalog') + 1);
+    setCurrent(dir, 'catalog-future.db');
+    const store = new FileCatalogStore(dir);
+    store.reload();
+    expect(foodCount(mustDb(store.current()))).toBe(2);
+    store.close();
+  });
+
+  it('never throws from current() when no catalog is open and current.json is bad', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, 'current.json'), '{not json');
+    const store = new FileCatalogStore(dir);
+    expect(store.current()).toBeNull();
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a bad new catalog while the server runs', () => {
@@ -205,6 +253,36 @@ describe('a bad new catalog while the server runs', () => {
     makeCatalogFile(dir, 'catalog-c.db', FIXTURE_FOODS.slice(0, 2));
     setCurrent(dir, 'catalog-c.db', new Date('2026-01-03T00:00:00.000Z'));
     expect(foodCount(mustDb(store.current()))).toBe(2);
+    store.close();
+  });
+
+  it('refuses an older catalog, logs the reason and keeps the open catalog', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 5000));
+    const dir = tempDir();
+    makeCatalogFile(dir, 'catalog-a.db', FIXTURE_FOODS.slice(0, 3));
+    setCurrent(dir, 'catalog-a.db', new Date('2026-01-01T00:00:00.000Z'));
+    const store = new FileCatalogStore(dir);
+    const kept = mustDb(store.current());
+
+    const oldFile = makeCatalogFile(
+      dir,
+      'catalog-old.db',
+      FIXTURE_FOODS.slice(0, 1),
+    );
+    setVersion(oldFile, newestVersion('catalog') - 1);
+    setCurrent(dir, 'catalog-old.db', new Date('2026-01-02T00:00:00.000Z'));
+
+    expect(store.current()).toBe(kept);
+    expect(errors).toHaveBeenCalledTimes(1);
+    const logged = errors.mock.calls.flat().map(String).join(' ');
+    expect(logged).toContain('npm run catalog:build');
+    expect(logged).toContain('start the server again');
+    expect(() => store.reload()).toThrow(/npm run catalog:build/);
+    expect(() => store.reload()).toThrow(/start the server again/);
+    expect(store.current()).toBe(kept);
+    expect(foodCount(kept)).toBe(3);
     store.close();
   });
 });
