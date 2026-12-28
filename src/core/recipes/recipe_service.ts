@@ -28,6 +28,7 @@ import type {
 } from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {SqliteUsage} from '../history/usage.ts';
 import {
   scaleNutrients,
   sumNutrients,
@@ -101,6 +102,11 @@ function requireRecipeName(name: string): void {
   }
 }
 
+function tagMatches(tags: readonly string[], wanted: string): boolean {
+  const target = wanted.trim().toLowerCase();
+  return tags.some(tag => tag.trim().toLowerCase() === target);
+}
+
 function recipeTargets(lines: readonly Ingredient[]): string[] {
   const targets: string[] = [];
   for (const line of lines) {
@@ -117,6 +123,7 @@ export class SqliteRecipeService implements RecipeService {
   private readonly db: Database.Database;
   private readonly clock: Clock;
   private readonly lines: IngredientLines;
+  private readonly usage: SqliteUsage;
 
   constructor(options: {
     db: Database.Database;
@@ -127,6 +134,7 @@ export class SqliteRecipeService implements RecipeService {
   }) {
     this.db = options.db;
     this.clock = options.clock;
+    this.usage = new SqliteUsage(options.db);
     this.lines = new IngredientLines({
       foods: options.foods,
       portions: options.portions,
@@ -147,8 +155,9 @@ export class SqliteRecipeService implements RecipeService {
     const rows = this.db
       .prepare(`${SELECT_RECIPE} ORDER BY name COLLATE NOCASE ASC, id ASC`)
       .all() as RecipeRow[];
+    const linesByRecipe = this.getRecipeLinesMany(rows.map(row => row.id));
     const matching = rows
-      .map(row => this.buildRecipe(row, this.getRecipeLines(row.id)))
+      .map(row => this.buildRecipe(row, linesByRecipe.get(row.id) ?? []))
       .filter(recipe => query.include_deleted || !recipe.deleted)
       .filter(recipe =>
         listTextMatches(
@@ -160,11 +169,11 @@ export class SqliteRecipeService implements RecipeService {
           ],
           query.text,
         ),
+      )
+      .filter(
+        recipe => query.tag === undefined || tagMatches(recipe.tags, query.tag),
       );
-    return {
-      items: matching.slice(query.offset, query.offset + query.limit),
-      total: matching.length,
-    };
+    return this.usage.page(matching, query, 'food_key');
   }
 
   remove(id: string): boolean {
@@ -853,6 +862,32 @@ export class SqliteRecipeService implements RecipeService {
     return rows.map(ingredientFromRow);
   }
 
+  private getRecipeLinesMany(
+    recipeIds: readonly string[],
+  ): Map<string, Ingredient[]> {
+    const result = new Map<string, Ingredient[]>();
+    if (recipeIds.length === 0) return result;
+    const marks = recipeIds.map(() => '?').join(',');
+    const rows = this.db
+      .prepare(
+        `SELECT recipe_id, id, food_key, name, amount, unit, grams, state, note,
+                nutrients_json
+         FROM ingredient_lines
+         WHERE recipe_id IN (${marks})
+         ORDER BY recipe_id ASC, position ASC`,
+      )
+      .all(...recipeIds) as Array<IngredientRow & {readonly recipe_id: string}>;
+    for (const row of rows) {
+      const lines = result.get(row.recipe_id);
+      if (lines === undefined) {
+        result.set(row.recipe_id, [ingredientFromRow(row)]);
+      } else {
+        lines.push(ingredientFromRow(row));
+      }
+    }
+    return result;
+  }
+
   private getRow(id: string): RecipeRow | undefined {
     return this.db.prepare(`${SELECT_RECIPE} WHERE id = ?`).get(id) as
       RecipeRow | undefined;
@@ -869,7 +904,7 @@ export class SqliteRecipeService implements RecipeService {
     if (recipe === null) {
       throw new CrumbError('not_found', `Recipe ${id} was not found.`);
     }
-    return recipe;
+    return this.usage.withUsage(recipe, 'food_key');
   }
 
   private validateNumbers(input: SaveRecipeInput): void {

@@ -664,3 +664,218 @@ describe('SqliteFoodService restore conflicts', () => {
     expect(service.view(second.id).deleted).toBe(false);
   });
 });
+
+interface FoodLogOptions {
+  readonly logGroup?: string | null;
+  readonly foodDay?: string;
+  readonly eatenAt?: string | null;
+}
+
+let foodLogSequence = 0;
+
+function addFoodLog(
+  db: ReturnType<typeof memoryMain>,
+  foodKey: string,
+  options: FoodLogOptions = {},
+): void {
+  foodLogSequence++;
+  db.prepare(
+    `INSERT INTO log_entries
+       (id, food_day, eaten_at, meal, name, source, food_key, log_group,
+        created_at, updated_at)
+     VALUES (?, ?, ?, 'lunch', 'Test', 'test', ?, ?, ?, ?)`,
+  ).run(
+    `entry:food${String(foodLogSequence).padStart(7, '0')}`,
+    options.foodDay ?? '2026-12-27',
+    options.eatenAt ?? null,
+    foodKey,
+    options.logGroup ?? null,
+    '2026-12-27T00:00:00.000Z',
+    '2026-12-27T00:00:00.000Z',
+  );
+}
+
+describe('SqliteFoodService usage and sort', () => {
+  it('fills counts and latest log on save, view and list', () => {
+    const {db, service} = setup();
+    const food = service.save({name: 'Dal'});
+    expect(food).toMatchObject({times_logged: 0, last_logged: null});
+    addFoodLog(db, food.id, {
+      logGroup: 'group:g1',
+      eatenAt: '2026-12-27T08:00:00+05:30',
+    });
+    addFoodLog(db, food.id, {
+      logGroup: 'group:g1',
+      eatenAt: '2026-12-27T09:00:00+05:30',
+    });
+    addFoodLog(db, food.id, {
+      logGroup: 'group:g2',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    const saved = service.save({id: food.id, name: 'Dal 2'});
+    expect(saved).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    expect(service.view(food.id)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+    });
+    expect(at(page.items, 0)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+  });
+
+  it('sorts by name, newest, last_eaten and most_eaten', () => {
+    const {db, service} = setup();
+    const alpha = service.save({name: 'alpha'});
+    const bravo = service.save({name: 'Bravo'});
+    const charlie = service.save({name: 'Charlie'});
+    const delta = service.save({name: 'delta'});
+    const setCreated = db.prepare(
+      'UPDATE own_foods SET created_at = ? WHERE id = ?',
+    );
+    setCreated.run('2026-12-20T00:00:00.000Z', alpha.id);
+    setCreated.run('2026-12-22T00:00:00.000Z', bravo.id);
+    setCreated.run('2026-12-21T00:00:00.000Z', charlie.id);
+    setCreated.run('2026-12-23T00:00:00.000Z', delta.id);
+    addFoodLog(db, alpha.id, {
+      logGroup: 'group:a1',
+      eatenAt: '2026-12-27T06:00:00Z',
+    });
+    addFoodLog(db, alpha.id, {
+      logGroup: 'group:a2',
+      foodDay: '2026-12-20',
+    });
+    addFoodLog(db, bravo.id, {
+      logGroup: 'group:b1',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    addFoodLog(db, charlie.id, {logGroup: 'group:c1'});
+    addFoodLog(db, charlie.id, {logGroup: 'group:c2'});
+    addFoodLog(db, charlie.id, {logGroup: 'group:c3', foodDay: '2026-12-28'});
+
+    const query = {include_deleted: false, limit: 10, offset: 0};
+    expect(
+      service.list({...query, sort: 'name'}).items.map(food => food.name),
+    ).toEqual(['alpha', 'Bravo', 'Charlie', 'delta']);
+    expect(
+      service.list({...query, sort: 'newest'}).items.map(food => food.name),
+    ).toEqual(['delta', 'Bravo', 'Charlie', 'alpha']);
+    expect(
+      service.list({...query, sort: 'most_eaten'}).items.map(food => food.name),
+    ).toEqual(['Charlie', 'alpha', 'Bravo', 'delta']);
+    expect(
+      service.list({...query, sort: 'last_eaten'}).items.map(food => food.name),
+    ).toEqual(['Charlie', 'alpha', 'Bravo', 'delta']);
+
+    const firstPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    expect(firstPage.items.map(food => food.name)).toEqual([
+      'Charlie',
+      'alpha',
+    ]);
+    expect(firstPage.total).toBe(4);
+    const secondPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 2,
+      sort: 'most_eaten',
+    });
+    expect(secondPage.items.map(food => food.name)).toEqual(['Bravo', 'delta']);
+    expect(secondPage.total).toBe(4);
+  });
+
+  it('breaks ties by name and then by ID', () => {
+    const {service} = setup();
+    const tieOne = service.save({name: 'Tie'});
+    const tieTwo = service.save({name: 'Tie'});
+    const another = service.save({name: 'Another'});
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    const tiedIds = [tieOne.id, tieTwo.id].sort();
+    expect(page.items.map(food => food.id)).toEqual([another.id, ...tiedIds]);
+  });
+
+  it('queries counts only for the page when the sort does not use them', () => {
+    const {db, service} = setup();
+    service.save({name: 'Alpha'});
+    service.save({name: 'Beta'});
+    service.save({name: 'Gamma'});
+    const original = db.prepare.bind(db);
+    const logQueries: string[] = [];
+    Object.defineProperty(db, 'prepare', {
+      value: (sql: string) => {
+        if (sql.includes('FROM log_entries')) logQueries.push(sql);
+        return original(sql);
+      },
+    });
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'newest',
+    });
+    const pageQuery = logQueries[0];
+    expect(pageQuery).toBeDefined();
+    expect((pageQuery?.match(/\?/g) ?? []).length).toBe(1);
+
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    const allQuery = logQueries[1];
+    expect(allQuery).toBeDefined();
+    expect((allQuery?.match(/\?/g) ?? []).length).toBe(3);
+  });
+});
+
+describe('SqliteFoodService last_eaten edge cases', () => {
+  it('uses the stored food day first when a timed and an untimed entry differ', () => {
+    const {db, service} = setup();
+    const timedOldDay = service.save({name: 'Timed old day'});
+    const untimedNewDay = service.save({name: 'Untimed new day'});
+    const timedEarlier = service.save({name: 'Timed earlier'});
+    addFoodLog(db, timedOldDay.id, {
+      foodDay: '2026-12-26',
+      eatenAt: '2026-12-27T01:30:00+05:30',
+      logGroup: 'group:edge1',
+    });
+    addFoodLog(db, untimedNewDay.id, {
+      foodDay: '2026-12-27',
+      logGroup: 'group:edge2',
+    });
+    addFoodLog(db, timedEarlier.id, {
+      foodDay: '2026-12-26',
+      eatenAt: '2026-12-26T23:00:00+05:30',
+      logGroup: 'group:edge3',
+    });
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+      sort: 'last_eaten',
+    });
+    expect(page.items.map(food => food.id)).toEqual([
+      untimedNewDay.id,
+      timedOldDay.id,
+      timedEarlier.id,
+    ]);
+  });
+});

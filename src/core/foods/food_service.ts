@@ -17,6 +17,7 @@ import type {
 import type {FoodService, ListQuery, Page} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {SqliteUsage} from '../history/usage.ts';
 import {unknownNutrients, withNutrients} from '../nutrition/nutrients.ts';
 import {listTextMatches, matchItems} from '../text/match.ts';
 
@@ -199,6 +200,7 @@ export class SqliteFoodService implements FoodService {
   private readonly db: Database.Database;
   private readonly clock: Clock;
   private readonly deps: FoodServiceDeps;
+  private readonly usage: SqliteUsage;
 
   constructor(
     db: Database.Database,
@@ -208,6 +210,7 @@ export class SqliteFoodService implements FoodService {
     this.db = db;
     this.clock = clock;
     this.deps = deps;
+    this.usage = new SqliteUsage(db);
   }
 
   save(input: SaveFoodInput): OwnFood {
@@ -220,7 +223,7 @@ export class SqliteFoodService implements FoodService {
     if (row === undefined) {
       throw new CrumbError('not_found', `Own food ${id} was not found.`);
     }
-    return rowToOwnFood(row);
+    return this.usage.withUsage(rowToOwnFood(row), 'food_key');
   }
 
   list(query: ListQuery): Page<OwnFood> {
@@ -233,10 +236,7 @@ export class SqliteFoodService implements FoodService {
       .filter(food =>
         listTextMatches([food.name, food.brand, ...food.aliases], query.text),
       );
-    return {
-      items: matching.slice(query.offset, query.offset + query.limit),
-      total: matching.length,
-    };
+    return this.usage.page(matching, query, 'food_key');
   }
 
   remove(id: string): boolean {
@@ -615,7 +615,7 @@ export class SqliteFoodService implements FoodService {
     if (row === undefined) {
       throw new CrumbError('not_found', `Own food ${id} was not found.`);
     }
-    return rowToOwnFood(row);
+    return this.usage.withUsage(rowToOwnFood(row), 'food_key');
   }
 
   private getRow(id: string): OwnFoodRow | undefined {
