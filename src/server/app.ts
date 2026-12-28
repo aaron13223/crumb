@@ -34,8 +34,8 @@ function bearerToken(header: string | undefined): string | null {
 }
 
 /**
- * Builds the app: host and Origin checks, bearer auth, a 1 MB body limit, then
- * the routes supplied by `mount`.
+ * Builds the app: host and Origin checks, bearer auth, body limits, then the
+ * routes supplied by `mount`.
  */
 export function createApp(options: {
   config: ServerConfig;
@@ -72,21 +72,22 @@ export function createApp(options: {
   app.use('/api/*', bearerAuth);
   app.use('/mcp', bearerAuth);
 
-  app.use(
-    '*',
-    bodyLimit({
-      maxSize: ONE_MB,
-      onError: c =>
-        c.json(
-          errorBody('payload_too_large', 'Request body must be at most 1 MB.'),
-          413,
-        ),
-    }),
-  );
+  const oneMbBodyLimit = bodyLimit({
+    maxSize: ONE_MB,
+    onError: c =>
+      c.json(
+        errorBody('payload_too_large', 'Request body must be at most 1 MB.'),
+        413,
+      ),
+  });
+  app.use('*', async (c, next) => {
+    // The upload route has its own limit, after its check of the write scope.
+    if (c.req.method === 'POST' && c.req.path === '/api/images') return next();
+    return oneMbBodyLimit(c, next);
+  });
 
   app.get('/health', c => c.json(options.health()));
   options.mount(app);
-
   app.notFound(c =>
     c.json(errorBody('not_found', 'No route matches this request.'), 404),
   );

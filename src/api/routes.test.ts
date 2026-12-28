@@ -632,9 +632,9 @@ const ROUTE_TABLE: readonly RouteCase[] = [
     openApiPath: '/api/images/{id}',
     method: 'GET',
     write: false,
-    status: 400,
-    crumbMethod: null,
-    expectedInput: null,
+    status: 404,
+    crumbMethod: 'getImage',
+    expectedInput: 'image:testimage01',
   },
   {
     name: 'PATCH /api/images/{id}',
@@ -1034,7 +1034,7 @@ describe('every route', () => {
         } else {
           const error = await responseJson<ErrorResponseBody>(res);
           expect(error.error.code).toBe('invalid_input');
-          expect(error.error.message).toContain('not ready');
+          expect(error.error.message).toContain('JPEG');
         }
         return;
       }
@@ -1073,7 +1073,6 @@ describe('every route', () => {
     ];
     const noRoute: readonly (keyof Crumb)[] = [
       'addImage',
-      'getImage',
       'expiredImages',
       'purgeImages',
       'imageIds',
