@@ -119,6 +119,22 @@ function setup(): {
   };
 }
 
+describe('SqliteHistoryService.read meal stub', () => {
+  it('returns empty meal subtotals for each day and not for day()', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([food('Egg', '2026-12-27')]);
+    const entries = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    expect(entries.days[0]?.meals).toEqual([]);
+    const day = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'day'}),
+    );
+    expect(day.days[0]?.meals).toEqual([]);
+    expect(history.day('2026-12-27')).not.toHaveProperty('meals');
+  });
+});
+
 describe('SqliteHistoryService.day', () => {
   it('sums nutrients, names missing entries, reads water and goals, and knows an empty day', () => {
     const {db, goals, foodLog, history} = setup();

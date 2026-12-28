@@ -82,6 +82,8 @@ function routeFor(tool: string, args: Record<string, unknown>): Route {
       return {method: 'PUT', path: '/api/menu-items'};
     case 'set_goal':
       return {method: 'PUT', path: '/api/goals'};
+    case 'save_settings':
+      return {method: 'PUT', path: '/api/settings'};
     case 'delete_item':
       return {...itemPath(args), method: 'DELETE'};
     case 'restore_item':
@@ -118,7 +120,7 @@ function restClient(app: App, token: string): ContractClient {
           }
         }
         path = `${path}?${query.toString()}`;
-      } else if (rest.length > 0) {
+      } else {
         body = JSON.stringify(Object.fromEntries(rest));
       }
       const response = await app.request(path, {

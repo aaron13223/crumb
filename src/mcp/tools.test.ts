@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {getItemInputSchema} from '../schemas/items.ts';
 import {logFoodInputSchema, setGoalInputSchema} from '../schemas/log.ts';
 import {saveRecipeInputSchema} from '../schemas/recipes.ts';
+import {saveSettingsInputSchema} from '../schemas/settings.ts';
 import {advertisedOutputSchema} from './output_schema.ts';
 import {strictSchema} from './strict_schema.ts';
 import {TOOLS} from './tools.ts';
@@ -22,6 +23,7 @@ const NAMES = [
   'save_meal',
   'save_menu_item',
   'set_goal',
+  'save_settings',
   'delete_item',
   'restore_item',
   'list_sources',
@@ -34,7 +36,7 @@ function descriptionOf(name: string): string {
 }
 
 describe('tool table', () => {
-  it('has exactly the 15 required tools with all hints set', () => {
+  it('has exactly the 16 required tools with all hints set', () => {
     expect(TOOLS.map(tool => tool.name)).toEqual(NAMES);
     for (const tool of TOOLS) {
       expect(tool.title.length).toBeGreaterThan(0);
@@ -72,6 +74,11 @@ describe('tool table', () => {
     expect(saveMenuItem).toContain('estimate');
     expect(saveMenuItem).toContain('source');
 
+    const saveSettings = descriptionOf('save_settings');
+    expect(saveSettings).toContain('new entries only');
+    expect(saveSettings).toContain('old entries');
+    expect(saveSettings).toContain('empty call');
+
     const listSources = descriptionOf('list_sources');
     expect(listSources).toContain('license');
     expect(listSources).toContain('version');
@@ -106,6 +113,13 @@ describe('strict input schemas', () => {
     const recipe = strictSchema(saveRecipeInputSchema);
     expect(
       recipe.safeParse({name: 'Test', scale: {servings: 2, bogus: 1}}).success,
+    ).toBe(false);
+
+    const settings = strictSchema(saveSettingsInputSchema);
+    expect(
+      settings.safeParse({
+        meal_times: [{time: '05:00', meal: 'breakfast', bogus: 1}],
+      }).success,
     ).toBe(false);
   });
 

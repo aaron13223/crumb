@@ -33,6 +33,7 @@ import type {
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
 import type {ListSourcesOutput} from '../../schemas/sources.ts';
 import type {Crumb} from '../contracts/crumb.ts';
 import {copyEntries} from './copy_entries.ts';
@@ -97,6 +98,14 @@ export class CrumbApp implements Crumb {
 
   setGoal(input: SetGoalInput): SetGoalOutput {
     return setGoal(this.deps, input);
+  }
+
+  getSettings(): UserSettings {
+    return this.deps.settings.read();
+  }
+
+  saveSettings(input: SaveSettingsInput): UserSettings {
+    return this.deps.settings.save(input);
   }
 
   deleteItem(input: DeleteItemInput): RemoveOutput {

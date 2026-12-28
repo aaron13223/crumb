@@ -51,6 +51,40 @@ describe('logFood day rules and sure words', () => {
     expect(result.day?.food_day).toBe('2026-12-27');
     expect(result.day?.entry_count).toBe(1);
     expect(result.day?.total.nutrients.kcal).toBe(165);
+    expect(result.days).toEqual([result.day]);
+    expect(result.item_assumed).toEqual([
+      {index: 0, assumed: ['food_day', 'eaten_at', 'meal']},
+    ]);
+  });
+
+  it('reports assumed values for each item and ignores item day, time and meal yet', () => {
+    const {app} = setupFlow();
+    const result = app.logFood(
+      logFoodInputSchema.parse({
+        items: [
+          {
+            words: 'dal',
+            amount: 1,
+            unit: 'katori',
+            food_day: '2026-12-20',
+            eaten_at: '2026-12-20T08:00:00+05:30',
+            meal: 'breakfast',
+          },
+          {food_key: 'demo:2', amount: 100, unit: 'g'},
+        ],
+      }),
+    );
+    expect(result.assumed).toEqual(['food_day', 'eaten_at', 'meal']);
+    expect(result.item_assumed).toEqual([
+      {index: 0, assumed: result.assumed},
+      {index: 1, assumed: result.assumed},
+    ]);
+    expect(result.days).toEqual([result.day]);
+    expect(result.entries[0]).toMatchObject({
+      food_day: '2026-12-27',
+      meal: 'lunch',
+      eaten_at: '2026-12-27T13:05:00+05:30',
+    });
   });
 
   it('keeps a sent food day after midnight and reports sent values as not assumed', () => {
@@ -131,6 +165,11 @@ describe('logFood unsure and all or nothing', () => {
     expect(result.logged).toBe(false);
     expect(result.entries).toEqual([]);
     expect(result.day).toBeNull();
+    expect(result.days).toEqual([]);
+    expect(result.item_assumed).toEqual([
+      {index: 0, assumed: result.assumed},
+      {index: 1, assumed: result.assumed},
+    ]);
     expect(result.unsure.map(item => item.index)).toEqual([0, 1]);
     expect(result.unsure[0]).toMatchObject({
       index: 0,

@@ -71,6 +71,44 @@ describe('SqliteLogService.add and get', () => {
     expect(service.get(saved?.['id'] ?? '')).toEqual(saved);
   });
 
+  it('writes logged_from and log_group, and copies them as null', () => {
+    const db = memoryMain();
+    const service = new SqliteLogService(db, new FixedClock());
+    const [saved] = service.add([
+      entry({logged_from: 'meal:testmeal01', log_group: 'group12345'}),
+    ]);
+    const id = saved?.['id'] ?? '';
+    const row = db
+      .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
+      .get(id) as {logged_from: string | null; log_group: string | null};
+    expect(row).toEqual({
+      logged_from: 'meal:testmeal01',
+      log_group: 'group12345',
+    });
+
+    const [plain] = service.add([entry()]);
+    const plainRow = db
+      .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
+      .get(plain?.['id'] ?? '') as {
+      logged_from: string | null;
+      log_group: string | null;
+    };
+    expect(plainRow).toEqual({logged_from: null, log_group: null});
+
+    const [copied] = service.copy({
+      entry_id: id,
+      to_day: '2026-12-28',
+      eaten_at: null,
+    });
+    const copiedRow = db
+      .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
+      .get(copied?.['id'] ?? '') as {
+      logged_from: string | null;
+      log_group: string | null;
+    };
+    expect(copiedRow).toEqual({logged_from: null, log_group: null});
+  });
+
   it('keeps a sent food day for a time after midnight', () => {
     const service = new SqliteLogService(memoryMain(), new FixedClock());
     const [saved] = service.add([

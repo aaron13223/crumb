@@ -24,6 +24,7 @@ import {SqliteLearnedNames} from '../search/learned_names.ts';
 import {SqliteReplacements} from '../search/replacements.ts';
 import {FoodSearchService} from '../search/search_service.ts';
 import {CatalogSourceService} from '../sources/source_service.ts';
+import {SqliteSettingsService} from '../settings/settings_service.ts';
 import {SqliteWaterService} from '../water/water_service.ts';
 import {CrumbApp} from './crumb_app.ts';
 import type {CrumbDeps} from './flow_types.ts';
@@ -55,7 +56,8 @@ export interface CreateCrumbOptions {
 /** Wires the real services and returns the whole application. */
 export function createCrumb(options: CreateCrumbOptions): Crumb {
   const {main, restaurants, catalog, settings, clock} = options;
-  const rules = new ClockDayRules(clock, settings.timezone);
+  const userSettings = new SqliteSettingsService(main, clock);
+  const rules = new ClockDayRules(clock, settings.timezone, userSettings);
   const portions = portionService();
   const synonyms = synonymsService();
   const lookup = new ProviderFoodLookup();
@@ -115,6 +117,7 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     goals,
     history,
     sources: new CatalogSourceService(catalog),
+    settings: userSettings,
   };
   return new CrumbApp(deps);
 }

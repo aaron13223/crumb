@@ -30,7 +30,8 @@ import {
   unknownUnitError,
 } from './food_entries.ts';
 
-interface LearnRequest {
+/** A learned-name change for one logged item. */
+export interface LearnRequest {
   readonly words: string;
   readonly food_key: string;
   readonly amount: number | null;
@@ -52,7 +53,8 @@ type SearchRecord =
       readonly result: SearchFoodOutput;
     };
 
-interface ItemPlan {
+/** One item after Crumb resolves it. */
+export interface ItemPlan {
   readonly entries: NewLogEntry[];
   readonly learn: LearnRequest | null;
   readonly search: SearchRecord | null;
@@ -460,7 +462,8 @@ function namePlan(when: EntryWhen, item: LogItem): ItemPlan {
   };
 }
 
-function planItem(
+/** Resolves one item. A later backfill step calls this function. */
+export function planItem(
   deps: CrumbDeps,
   when: EntryWhen,
   item: LogItem,
@@ -540,6 +543,10 @@ function writePlans(
 export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
   const run = (): LogFoodOutput => {
     const when = deps.rules.resolve(input);
+    const itemAssumed = input.items.map((_item, index) => ({
+      index,
+      assumed: when.assumed,
+    }));
     const plans = input.items.map((item, index) =>
       planItem(deps, when, item, index),
     );
@@ -550,6 +557,8 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
         entries: [],
         unsure: unsureOutput(plans),
         assumed: when.assumed,
+        item_assumed: itemAssumed,
+        days: [],
         notes: [],
         day: null,
       };
@@ -565,6 +574,8 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
       entries: written.entries,
       unsure: [],
       assumed: when.assumed,
+      item_assumed: itemAssumed,
+      days: written.entries.length === 0 ? [] : [written.day],
       notes: written.notes,
       day: written.day,
     };

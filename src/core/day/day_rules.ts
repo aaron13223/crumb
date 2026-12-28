@@ -8,27 +8,10 @@ import type {
   WhenInput,
 } from '../contracts/log.ts';
 import type {Clock} from '../contracts/platform.ts';
+import type {SettingsService} from '../contracts/settings.ts';
+import {moveTime as moveEntryTime, toLocalIso} from './move_time.ts';
 
-/** The time as ISO 8601 with the offset of the timezone, to the second. */
-export function toLocalIso(date: Date, timezone: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'longOffset',
-  }).formatToParts(date);
-  const get = (type: string) => parts.find(p => p.type === type)?.value ?? '';
-  const offset = get('timeZoneName').replace('GMT', '') || '+00:00';
-  return (
-    `${get('year')}-${get('month')}-${get('day')}` +
-    `T${get('hour')}:${get('minute')}:${get('second')}${offset}`
-  );
-}
+export {toLocalIso};
 
 /** The meal for a clock hour, the same as `day.py` with no wake event. */
 export function mealForHour(hour: number): Meal {
@@ -43,10 +26,16 @@ export function mealForHour(hour: number): Meal {
 export class ClockDayRules implements DayRules {
   private readonly clock: Clock;
   private readonly timezone: string;
+  private readonly settings: Pick<SettingsService, 'read'> | undefined;
 
-  constructor(clock: Clock, timezone: string) {
+  constructor(
+    clock: Clock,
+    timezone: string,
+    settings?: Pick<SettingsService, 'read'>,
+  ) {
     this.clock = clock;
     this.timezone = timezone;
+    this.settings = settings;
   }
 
   today(): string {
@@ -94,5 +83,15 @@ export class ClockDayRules implements DayRules {
       meal: mealForHour(Number(local.slice(11, 13))),
       assumed: [...day.assumed, 'meal'],
     };
+  }
+
+  moveTime(eatenAt: string, fromDay: string, toDay: string): string | null {
+    return moveEntryTime(
+      eatenAt,
+      fromDay,
+      toDay,
+      this.timezone,
+      this.clock.now(),
+    );
   }
 }

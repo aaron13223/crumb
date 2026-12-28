@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {getItemInputSchema} from '../../schemas/items.ts';
 import {getLogInputSchema, setGoalInputSchema} from '../../schemas/log.ts';
+import {DEFAULT_USER_SETTINGS} from '../contracts/settings.ts';
 import {
   copyEntriesInputSchema,
   logFoodInputSchema,
@@ -23,6 +24,13 @@ describe('CrumbApp setup and goals', () => {
   it('createCrumb returns a CrumbApp', () => {
     const {app} = setupFlow();
     expect(app).toBeInstanceOf(CrumbApp);
+  });
+
+  it('reads and saves the default settings through CrumbApp', () => {
+    const {app} = setupFlow();
+    expect(app.getSettings()).toEqual(DEFAULT_USER_SETTINGS);
+    expect(app.saveSettings({})).toEqual(DEFAULT_USER_SETTINGS);
+    expect(() => app.saveSettings({day_start: '01:00'})).toThrow(/not ready/);
   });
 
   it('defaults a goal start date to today and leaves old days alone', () => {

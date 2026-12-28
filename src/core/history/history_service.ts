@@ -6,6 +6,7 @@ import type {
   DaySummary,
   GetLogInput,
   GetLogOutput,
+  LogDay,
   LogEntry,
   PeriodAverage,
   WaterEntry,
@@ -313,7 +314,10 @@ export class SqliteHistoryService implements HistoryService {
     const summaryDays = [...new Set([...touchedDays, ...waterOnlyDays])].sort(
       compareText,
     );
-    const days = summaryDays.map(foodDay => this.day(foodDay));
+    const days: LogDay[] = summaryDays.map(foodDay => ({
+      ...this.day(foodDay),
+      meals: [],
+    }));
 
     const waterDays = new Set(touchedDays);
     if (cursor !== undefined) waterDays.delete(cursor.food_day);
@@ -359,7 +363,7 @@ export class SqliteHistoryService implements HistoryService {
     }
 
     const averages: PeriodAverage[] = [];
-    const days: DaySummary[] = [];
+    const days: LogDay[] = [];
     for (const period of this.periodsFor(from, to, view)) {
       const foodDays = [...foodByDay.keys()]
         .filter(day => day >= period.from && day <= period.to)
@@ -385,6 +389,7 @@ export class SqliteHistoryService implements HistoryService {
           ),
           water_ml: this.waterTotal(waterByDay.get(day)),
           goals: this.goals.forDay(day),
+          meals: [],
         });
       }
     }

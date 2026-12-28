@@ -99,6 +99,20 @@ export const daySummarySchema = z.object({
   goals: z.array(goalSchema).describe('The goals of this day.'),
 });
 
+/** One meal subtotal of a food day. */
+export const mealSubtotalSchema = z.object({
+  meal: mealSchema,
+  entry_count: z.int(),
+  total: nutritionSumSchema,
+  first_eaten_at: z.string().nullable(),
+  last_eaten_at: z.string().nullable(),
+});
+
+/** A food day with its meal subtotals. */
+export const logDaySchema = daySummarySchema.extend({
+  meals: z.array(mealSubtotalSchema),
+});
+
 /** Which of day, time and meal Crumb had to fill in. */
 export const assumedSchema = z.array(z.enum(['food_day', 'eaten_at', 'meal']));
 
@@ -114,6 +128,12 @@ export const logChangesSchema = z.object({
     .describe('Lines to change, by line ID.'),
   add: z.array(ingredientInputSchema).optional(),
 });
+
+const whenShape = {
+  food_day: foodDaySchema.optional(),
+  eaten_at: eatenAtSchema.optional(),
+  meal: mealSchema.optional(),
+};
 
 /** One of: words, a food_key, or a name with stated nutrients. */
 export const logItemSchema = z
@@ -133,6 +153,7 @@ export const logItemSchema = z
       .optional()
       .describe('Only for a recipe or saved meal: changes for this log.'),
     exact_words: z.string().max(1000).optional(),
+    ...whenShape,
   })
   .refine(
     i =>
@@ -140,13 +161,10 @@ export const logItemSchema = z
       i.food_key !== undefined ||
       (i.name !== undefined && i.nutrients !== undefined),
     {message: 'Give words, a food_key, or a name with nutrients.'},
+  )
+  .describe(
+    'An item with its own food_day or eaten_at takes no day, time or meal from the call.',
   );
-
-const whenShape = {
-  food_day: foodDaySchema.optional(),
-  eaten_at: eatenAtSchema.optional(),
-  meal: mealSchema.optional(),
-};
 
 /** Schema of: log food input. */
 export const logFoodInputSchema = z.object({
@@ -171,6 +189,10 @@ export const logFoodOutputSchema = z.object({
     .array(unsureItemSchema)
     .describe('When logged is false: choose a food_key for each and resend.'),
   assumed: assumedSchema,
+  item_assumed: z
+    .array(z.object({index: z.int(), assumed: assumedSchema}))
+    .describe('What Crumb filled in for each item.'),
+  days: z.array(daySummarySchema).describe('Each day that changed.'),
   notes: z.array(z.string()),
   day: daySummarySchema.nullable(),
 });
@@ -290,7 +312,7 @@ export const getLogOutputSchema = z.object({
   entries: z.array(logEntrySchema).describe('By day, then meal, then time.'),
   water: z.array(waterEntrySchema),
   days: z
-    .array(daySummarySchema)
+    .array(logDaySchema)
     .describe('Full day totals. A filter does not change them.'),
   averages: z.array(periodAverageSchema),
   next_cursor: z.string().nullable(),
@@ -310,6 +332,10 @@ export type SetGoalInput = z.infer<typeof setGoalInputSchema>;
 export type SetGoalOutput = z.infer<typeof setGoalOutputSchema>;
 /** Type of: day summary. */
 export type DaySummary = z.infer<typeof daySummarySchema>;
+/** Type of: meal subtotal. */
+export type MealSubtotal = z.infer<typeof mealSubtotalSchema>;
+/** Type of: log day. */
+export type LogDay = z.infer<typeof logDaySchema>;
 /** Type of: assumed. */
 export type Assumed = z.infer<typeof assumedSchema>;
 /** Type of: log changes. */

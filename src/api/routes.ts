@@ -13,6 +13,7 @@ import * as itemSchemas from '../schemas/items.ts';
 import * as logSchemas from '../schemas/log.ts';
 import * as recipeSchemas from '../schemas/recipes.ts';
 import * as restaurantSchemas from '../schemas/restaurants.ts';
+import * as settingsSchemas from '../schemas/settings.ts';
 import * as sourceSchemas from '../schemas/sources.ts';
 import {createApiSchemas} from './schemas.ts';
 import {VERSION} from '../version.ts';
@@ -168,6 +169,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     saveMeal: named('SaveMealInput', api.body.saveMeal),
     saveMenuItem: named('SaveMenuItemInput', api.body.saveMenuItem),
     setGoal: named('SetGoalInput', api.body.setGoal),
+    saveSettings: named('SaveSettingsInput', api.body.saveSettings),
   };
   const output = {
     searchFood: named('SearchFoodOutput', foodSchemas.searchFoodOutputSchema),
@@ -182,6 +184,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     savedMeal: named('SavedMeal', recipeSchemas.savedMealSchema),
     menuItem: named('MenuItem', restaurantSchemas.menuItemSchema),
     setGoal: named('SetGoalOutput', logSchemas.setGoalOutputSchema),
+    settings: named('Settings', settingsSchemas.settingsSchema),
     remove: named('RemoveOutput', itemSchemas.removeOutputSchema),
     sources: named('ListSourcesOutput', sourceSchemas.listSourcesOutputSchema),
   };
@@ -203,6 +206,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     logSchemas,
     recipeSchemas,
     restaurantSchemas,
+    settingsSchemas,
     sourceSchemas,
   ]) {
     for (const [exportName, value] of Object.entries(module)) {
@@ -500,6 +504,32 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   });
   app.openapi(setGoalRoute, c =>
     runApi(c, () => crumb.setGoal(c.req.valid('json'))),
+  );
+
+  const getSettingsRoute = createRoute({
+    method: 'get',
+    path: '/api/settings',
+    summary: 'Read settings',
+    responses: {
+      200: okResponse(output.settings, 'The settings in effect.'),
+      ...commonErrors,
+    },
+  });
+  app.openapi(getSettingsRoute, c => runApi(c, () => crumb.getSettings()));
+
+  const saveSettingsRoute = createRoute({
+    method: 'put',
+    path: '/api/settings',
+    summary: 'Save settings',
+    middleware: [writeGuard, jsonBodyGuard],
+    request: {body: jsonBody(body.saveSettings)},
+    responses: {
+      200: okResponse(output.settings, 'The settings in effect.'),
+      ...writeErrors,
+    },
+  });
+  app.openapi(saveSettingsRoute, c =>
+    runApi(c, () => crumb.saveSettings(c.req.valid('json'))),
   );
 
   const deleteItemRoute = createRoute({

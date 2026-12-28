@@ -26,6 +26,8 @@ export interface LogRow {
   readonly source: string;
   readonly exact_words: string | null;
   readonly flags_json: string;
+  readonly logged_from: string | null;
+  readonly log_group: string | null;
   readonly deleted_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -61,6 +63,8 @@ const LOG_COLUMNS = [
   'source',
   'exact_words',
   'flags_json',
+  'logged_from',
+  'log_group',
   'deleted_at',
   'created_at',
   'updated_at',

@@ -39,6 +39,7 @@ import {
   menuItemSchema,
   saveMenuItemInputSchema,
 } from '../schemas/restaurants.ts';
+import {saveSettingsInputSchema, settingsSchema} from '../schemas/settings.ts';
 import {listSourcesOutputSchema} from '../schemas/sources.ts';
 import {strictSchema} from './strict_schema.ts';
 
@@ -315,6 +316,23 @@ export const TOOLS: readonly ToolDefinition[] = [
       openWorldHint: false,
     },
     invoke: (crumb, input) => crumb.setGoal(input),
+  }),
+  defineTool({
+    name: 'save_settings',
+    title: 'Save settings',
+    description:
+      'Change the meal times and the start of the food day for new entries only. ' +
+      'Crumb does not change old entries. An empty call shows the settings. ' +
+      'Send meal_times, day_start, or both.',
+    inputSchema: strictSchema(saveSettingsInputSchema),
+    outputSchema: settingsSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    invoke: (crumb, input) => crumb.saveSettings(input),
   }),
   defineTool({
     name: 'delete_item',

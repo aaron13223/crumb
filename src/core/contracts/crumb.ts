@@ -33,6 +33,7 @@ import type {
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
 import type {ListSourcesOutput} from '../../schemas/sources.ts';
 
 /**
@@ -53,6 +54,8 @@ export interface Crumb {
   saveMeal(input: SaveMealInput): SavedMeal;
   saveMenuItem(input: SaveMenuItemInput): MenuItem;
   setGoal(input: SetGoalInput): SetGoalOutput;
+  getSettings(): UserSettings;
+  saveSettings(input: SaveSettingsInput): UserSettings;
   deleteItem(input: DeleteItemInput): RemoveOutput;
   restoreItem(input: RestoreItemInput): RemoveOutput;
   listSources(): ListSourcesOutput;

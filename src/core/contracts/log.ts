@@ -36,6 +36,11 @@ export interface DayRules {
   resolveDay(input: WhenInput): ResolvedDay;
   /** Throws `meal_required` when there is no time and no meal. */
   resolve(input: WhenInput): ResolvedWhen;
+  /**
+   * Moves an entry to another food day and keeps its local clock time. It
+   * returns null when the new time is later than now.
+   */
+  moveTime(eatenAt: string, fromDay: string, toDay: string): string | null;
 }
 
 /** A finished entry, ready to be written. */
@@ -52,10 +57,14 @@ export interface NewLogEntry {
   readonly source: string;
   readonly exact_words: string | null;
   readonly flags: readonly string[];
+  readonly logged_from?: string | null;
+  readonly log_group?: string | null;
 }
 
 /** Fields of an entry that can change. Absent = stays the same. */
-export type LogEntryPatch = Partial<NewLogEntry>;
+export type LogEntryPatch = Partial<
+  Omit<NewLogEntry, 'logged_from' | 'log_group'>
+>;
 
 /** What to copy. See `copyEntriesInputSchema`. */
 export interface CopyLogRequest {
@@ -65,6 +74,8 @@ export interface CopyLogRequest {
   readonly to_day: string;
   readonly to_meal?: Meal;
   readonly eaten_at: string | null;
+  /** For a full day copy: gives the new time for each old time. */
+  readonly move_time?: (eatenAt: string) => string | null;
 }
 
 /** The food log. */
@@ -121,7 +132,11 @@ export interface WaterService {
   get(id: string): WaterEntry;
   update(id: string, patch: Partial<NewWaterEntry>): WaterEntry;
   /** Copies the water of a day. */
-  copyDay(fromDay: string, toDay: string): WaterEntry[];
+  copyDay(
+    fromDay: string,
+    toDay: string,
+    moveTime?: (eatenAt: string) => string | null,
+  ): WaterEntry[];
   /** Copies one entry. */
   copy(id: string, toDay: string, eatenAt: string | null): WaterEntry;
   remove(id: string): boolean;

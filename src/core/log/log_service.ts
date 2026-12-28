@@ -19,9 +19,9 @@ const INSERT_SQL = `
   INSERT INTO log_entries (
     id, food_day, eaten_at, meal, name, amount, unit, grams,
     kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
-    micros_json, food_key, source, exact_words, flags_json,
-    created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    micros_json, food_key, source, exact_words, flags_json, logged_from,
+    log_group, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** Food log entries stored in `main.db`. */
@@ -61,6 +61,8 @@ export class SqliteLogService implements LogService {
           entry.source,
           entry.exact_words,
           JSON.stringify(entry.flags),
+          entry.logged_from ?? null,
+          entry.log_group ?? null,
           now,
           now,
         );
@@ -286,6 +288,8 @@ export class SqliteLogService implements LogService {
         row.source,
         row.exact_words,
         row.flags_json,
+        null,
+        null,
         now,
         now,
       );

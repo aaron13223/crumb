@@ -22,6 +22,8 @@ import {
   saveRecipeOutputSchema,
 } from '../../src/schemas/recipes.ts';
 import {menuItemSchema} from '../../src/schemas/restaurants.ts';
+import {settingsSchema} from '../../src/schemas/settings.ts';
+import {DEFAULT_USER_SETTINGS} from '../../src/core/contracts/settings.ts';
 import {startCrumb, TRANSPORTS} from './clients.ts';
 
 const DAY = '2026-12-27';
@@ -290,6 +292,17 @@ describe.each(TRANSPORTS)('Crumb over %s', transport => {
     expect(log.entries).toHaveLength(1);
   });
 
+  it('shows the settings for an empty call and reports the disabled save the same way', async () => {
+    const settings = await ok(settingsSchema, 'save_settings', {});
+    expect(settings).toEqual(DEFAULT_USER_SETTINGS);
+    const answer = await crumb.write.call('save_settings', {
+      day_start: '01:00',
+    });
+    expect(answer.ok).toBe(false);
+    expect(answer.error).toContain('invalid_input');
+    expect(answer.error).toContain('not ready');
+  });
+
   it('refuses every write with a read token, and plain water as food', async () => {
     const entry = await logOne({words: 'banana', amount: 1});
     const writes: Array<[string, Record<string, unknown>]> = [
@@ -308,6 +321,7 @@ describe.each(TRANSPORTS)('Crumb over %s', transport => {
         {restaurant: {name: 'X'}, name: 'Y', sizes: [{label: 'Z'}]},
       ],
       ['set_goal', {goals: [{metric: 'kcal', kind: 'target', amount: 1}]}],
+      ['save_settings', {day_start: '01:00'}],
       ['delete_item', {id: entry.id}],
       ['restore_item', {id: entry.id}],
     ];

@@ -110,7 +110,23 @@ const DAY_SUMMARY = {
   total: {nutrients: nutrients({kcal: 100}), missing: []},
   water_ml: null,
   goals: [GOAL],
+} satisfies NonNullable<ReturnType<Crumb['logFood']>['day']>;
+
+const LOG_DAY = {
+  ...DAY_SUMMARY,
+  meals: [],
 } satisfies ReturnType<Crumb['getLog']>['days'][number];
+
+const USER_SETTINGS = {
+  meal_times: [
+    {time: '05:00', meal: 'breakfast'},
+    {time: '11:00', meal: 'lunch'},
+    {time: '16:00', meal: 'snack'},
+    {time: '19:00', meal: 'dinner'},
+    {time: '00:00', meal: 'snack'},
+  ],
+  day_start: '00:00',
+} satisfies ReturnType<Crumb['getSettings']>;
 
 const INGREDIENT = {
   id: 'line:testline01',
@@ -213,6 +229,8 @@ const LOG_FOOD_OUTPUT = {
   entries: [LOG_ENTRY],
   unsure: [],
   assumed: [],
+  item_assumed: [{index: 0, assumed: []}],
+  days: [DAY_SUMMARY],
   notes: [],
   day: DAY_SUMMARY,
 } satisfies ReturnType<Crumb['logFood']>;
@@ -243,7 +261,7 @@ const GET_LOG_OUTPUT = {
   to: '2026-12-27',
   entries: [LOG_ENTRY],
   water: [WATER_ENTRY],
-  days: [DAY_SUMMARY],
+  days: [LOG_DAY],
   averages: [],
   next_cursor: null,
 } satisfies ReturnType<Crumb['getLog']>;
@@ -296,6 +314,7 @@ class FakeCrumb implements Crumb {
   removeResult: ReturnType<Crumb['deleteItem']> = REMOVE_OUTPUT;
   restoreResult: ReturnType<Crumb['restoreItem']> = RESTORE_OUTPUT;
   listSourcesResult: ReturnType<Crumb['listSources']> = LIST_SOURCES_OUTPUT;
+  settingsResult: ReturnType<Crumb['getSettings']> = USER_SETTINGS;
 
   private record(method: keyof Crumb, input: unknown): void {
     this.calls.push({method, input});
@@ -362,6 +381,18 @@ class FakeCrumb implements Crumb {
   setGoal(input: InputOf<'setGoal'>): ReturnType<Crumb['setGoal']> {
     this.record('setGoal', input);
     return SET_GOAL_OUTPUT;
+  }
+
+  getSettings(): ReturnType<Crumb['getSettings']> {
+    this.record('getSettings', undefined);
+    return this.settingsResult;
+  }
+
+  saveSettings(
+    input: InputOf<'saveSettings'>,
+  ): ReturnType<Crumb['saveSettings']> {
+    this.record('saveSettings', input);
+    return this.settingsResult;
   }
 
   deleteItem(input: InputOf<'deleteItem'>): ReturnType<Crumb['deleteItem']> {
@@ -755,6 +786,25 @@ const ROUTE_TABLE: readonly RouteCase[] = [
     },
   },
   {
+    name: 'GET /api/settings',
+    requestPath: '/api/settings',
+    openApiPath: '/api/settings',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getSettings',
+    expectedInput: undefined,
+  },
+  {
+    name: 'PUT /api/settings',
+    requestPath: '/api/settings',
+    openApiPath: '/api/settings',
+    method: 'PUT',
+    write: true,
+    body: {day_start: '01:00'},
+    crumbMethod: 'saveSettings',
+    expectedInput: {day_start: '01:00'},
+  },
+  {
     name: 'DELETE /api/items/{id}',
     requestPath: '/api/items/own%3Atestfood01',
     openApiPath: '/api/items/{id}',
@@ -828,6 +878,8 @@ describe('every route', () => {
       'saveMeal',
       'saveMenuItem',
       'setGoal',
+      'getSettings',
+      'saveSettings',
       'deleteItem',
       'restoreItem',
       'listSources',
@@ -853,7 +905,7 @@ describe('write routes and read tokens', () => {
   const writeRoutes = ROUTE_TABLE.filter(route => route.write);
 
   it('covers all write routes', () => {
-    expect(writeRoutes).toHaveLength(14);
+    expect(writeRoutes).toHaveLength(15);
   });
 
   for (const route of writeRoutes) {
@@ -1247,6 +1299,20 @@ describe('request validation', () => {
       field: 'oops',
     },
     {
+      name: 'unknown settings field',
+      path: '/api/settings',
+      method: 'PUT',
+      body: {day_start: '00:00', oops: 1},
+      field: 'oops',
+    },
+    {
+      name: 'unknown meal start field',
+      path: '/api/settings',
+      method: 'PUT',
+      body: {meal_times: [{time: '05:00', meal: 'breakfast', oops: 1}]},
+      field: 'oops',
+    },
+    {
       name: 'unknown update nutrients field',
       path: '/api/log/entry%3Atestentry01',
       method: 'PATCH',
@@ -1364,6 +1430,8 @@ describe('null, deleted and repeated requests', () => {
         },
       ],
       assumed: [],
+      item_assumed: [{index: 0, assumed: []}],
+      days: [],
       notes: [],
       day: null,
     };
@@ -1500,6 +1568,8 @@ describe('OpenAPI document', () => {
       'SavedMeal',
       'MenuItem',
       'Goal',
+      'Settings',
+      'SaveSettingsInput',
       'Nutrients',
       'ErrorResponse',
       'FoodSource',
@@ -1524,6 +1594,11 @@ describe('OpenAPI document', () => {
     expect(
       search?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
     ).toBe('#/components/schemas/SearchFoodOutput');
+
+    const settings = doc.paths['/api/settings']?.['get'];
+    expect(
+      settings?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/Settings');
 
     const sources = doc.paths['/api/sources']?.['get'];
     expect(

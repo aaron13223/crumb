@@ -12,6 +12,7 @@ import {
 } from '../../tests/fixtures/core.ts';
 import {SqliteTokenService} from '../auth/token_service.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
+import {DEFAULT_USER_SETTINGS} from '../core/contracts/settings.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import type {OwnFood, SearchFoodOutput} from '../schemas/foods.ts';
 import type {GetItemOutput, RemoveOutput} from '../schemas/items.ts';
@@ -53,6 +54,7 @@ const TOOL_NAMES = [
   'save_meal',
   'save_menu_item',
   'set_goal',
+  'save_settings',
   'delete_item',
   'restore_item',
   'list_sources',
@@ -243,6 +245,8 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
     entries: [logEntry()],
     unsure: [],
     assumed: [],
+    item_assumed: [{index: 0, assumed: []}],
+    days: [daySummary()],
     notes: [],
     day: daySummary(),
   } satisfies LogFoodOutput,
@@ -282,6 +286,8 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   saveMeal: savedMeal(),
   saveMenuItem: menuItem(),
   setGoal: {goals: [goal()]} satisfies SetGoalOutput,
+  getSettings: DEFAULT_USER_SETTINGS,
+  saveSettings: DEFAULT_USER_SETTINGS,
   deleteItem: removeOutput(true),
   restoreItem: removeOutput(false),
   listSources: {built_at: null, sources: []},
@@ -353,6 +359,14 @@ class FakeCrumb implements Crumb {
 
   setGoal(input: Parameters<Crumb['setGoal']>[0]) {
     return this.run('setGoal', input, DEFAULT_OUTPUTS.setGoal);
+  }
+
+  getSettings() {
+    return this.run('getSettings', {}, DEFAULT_OUTPUTS.getSettings);
+  }
+
+  saveSettings(input: Parameters<Crumb['saveSettings']>[0]) {
+    return this.run('saveSettings', input, DEFAULT_OUTPUTS.saveSettings);
   }
 
   deleteItem(input: Parameters<Crumb['deleteItem']>[0]) {
@@ -465,6 +479,11 @@ const TOOL_CALLS: readonly ToolCall[] = [
       ],
     },
   },
+  {
+    name: 'save_settings',
+    method: 'saveSettings',
+    input: {day_start: '01:00'},
+  },
   {name: 'delete_item', method: 'deleteItem', input: {id: 'entry:testentry1'}},
   {
     name: 'restore_item',
@@ -547,6 +566,12 @@ const EXPECTED_HINTS: Record<string, Record<string, boolean>> = {
     idempotentHint: true,
     openWorldHint: false,
   },
+  save_settings: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
   delete_item: {
     readOnlyHint: false,
     destructiveHint: true,
@@ -623,7 +648,7 @@ function toolNamed(list: ToolList, name: string) {
 }
 
 describe('tools/list', () => {
-  it('shows all 15 tools with schemas and hints under 60 KB', async () => {
+  it('shows all 16 tools with schemas and hints under 60 KB', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -681,7 +706,29 @@ describe('tools/list', () => {
         properties?: Record<string, unknown>;
       };
       expect(Object.keys(logFoodOutput.properties ?? {})).toEqual(
-        expect.arrayContaining(['logged', 'entries', 'unsure', 'day']),
+        expect.arrayContaining([
+          'logged',
+          'entries',
+          'unsure',
+          'day',
+          'days',
+          'item_assumed',
+        ]),
+      );
+
+      const saveSettings = toolNamed(list, 'save_settings');
+      expect(saveSettings.title).toBe('Save settings');
+      expect(saveSettings.inputSchema).toMatchObject({
+        type: 'object',
+        additionalProperties: false,
+      });
+      const saveSettingsOutput = saveSettings.outputSchema as {
+        type?: string;
+        properties?: Record<string, unknown>;
+      };
+      expect(saveSettingsOutput.type).toBe('object');
+      expect(Object.keys(saveSettingsOutput.properties ?? {})).toEqual(
+        expect.arrayContaining(['meal_times', 'day_start']),
       );
 
       const listSources = toolNamed(list, 'list_sources');
@@ -709,7 +756,7 @@ describe('tools/list', () => {
 });
 
 describe('tool calls', () => {
-  it('calls each of the 15 tools once with structuredContent and JSON text', async () => {
+  it('calls each of the 16 tools once with structuredContent and JSON text', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -984,6 +1031,8 @@ describe('missing values and deleted items', () => {
       ],
       unsure: [],
       assumed: ['eaten_at', 'meal'],
+      item_assumed: [{index: 0, assumed: ['eaten_at', 'meal']}],
+      days: [daySummary()],
       notes: [],
       day: daySummary(),
     }));

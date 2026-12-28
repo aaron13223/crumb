@@ -1,4 +1,6 @@
 /** @fileoverview Tests for database migrations, catalog indexes and ids. */
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import {describe, expect, it} from 'vitest';
 import {
@@ -10,9 +12,11 @@ import {foodKeySchema} from '../../schemas/common.ts';
 import {newId} from './ids.ts';
 import {migrate, newestVersion} from './migrate.ts';
 
+const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
+
 describe('migrate', () => {
   it.each([
-    ['main', 2],
+    ['main', 3],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -22,9 +26,74 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(2);
+    expect(newestVersion('main')).toBe(3);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
+  });
+
+  it('migrates a version 2 log entry and keeps the new columns null', () => {
+    const db = new Database(':memory:');
+    try {
+      const dir = path.join(MIGRATIONS, 'main');
+      db.exec(fs.readFileSync(path.join(dir, '001_init.sql'), 'utf8'));
+      db.pragma('user_version = 1');
+      db.exec(fs.readFileSync(path.join(dir, '002_replaces.sql'), 'utf8'));
+      db.pragma('user_version = 2');
+      const now = '2026-12-27T08:00:00.000Z';
+      db.prepare(
+        `INSERT INTO log_entries
+           (id, food_day, eaten_at, meal, name, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        'entry:old0000001',
+        '2026-12-26',
+        '2026-12-27T01:30:00+05:30',
+        'dinner',
+        'Old Dal',
+        'manual',
+        now,
+        now,
+      );
+      expect(migrate(db, 'main')).toBe(1);
+      expect(db.pragma('user_version', {simple: true})).toBe(3);
+      const row = db
+        .prepare('SELECT * FROM log_entries WHERE id = ?')
+        .get('entry:old0000001') as Record<string, unknown>;
+      expect(row).toMatchObject({
+        id: 'entry:old0000001',
+        food_day: '2026-12-26',
+        eaten_at: '2026-12-27T01:30:00+05:30',
+        meal: 'dinner',
+        name: 'Old Dal',
+        source: 'manual',
+        logged_from: null,
+        log_group: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps one settings row and checks the day start', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db, 'main');
+      const insert = db.prepare(
+        'INSERT INTO settings (id, meal_times_json, day_start, updated_at) VALUES (?, ?, ?, ?)',
+      );
+      expect(() =>
+        insert.run(2, '[]', '00:00', '2026-12-27T08:00:00.000Z'),
+      ).toThrow(/CHECK/);
+      expect(() =>
+        insert.run(1, '[]', 'not-time', '2026-12-27T08:00:00.000Z'),
+      ).toThrow(/CHECK/);
+      insert.run(1, '[]', '23:59', '2026-12-27T08:00:00.000Z');
+      expect(() =>
+        insert.run(1, '[]', '00:00', '2026-12-27T08:00:00.000Z'),
+      ).toThrow(/UNIQUE/);
+    } finally {
+      db.close();
+    }
   });
 
   it('refuses a database from a newer version', () => {

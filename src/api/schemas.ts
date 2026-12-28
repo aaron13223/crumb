@@ -26,6 +26,7 @@ import {
   menuSourceSchema,
   saveMenuItemInputSchema,
 } from '../schemas/restaurants.ts';
+import {mealStartSchema, saveSettingsInputSchema} from '../schemas/settings.ts';
 
 function queryNumber<T extends ZodType>(schema: T) {
   return z.preprocess(value => {
@@ -110,6 +111,18 @@ export function createApiSchemas() {
   const setGoal = setGoalInputSchema
     .safeExtend({goals: z.array(strictGoal).min(1).max(8)})
     .strict();
+  const mealStart = mealStartSchema.strict();
+  const saveSettings = saveSettingsInputSchema
+    .safeExtend({
+      meal_times: z
+        .array(mealStart)
+        .max(24)
+        .optional()
+        .describe(
+          'The start of each meal. The last meal continues past midnight until the first start.',
+        ),
+    })
+    .strict();
 
   const kinds = searchFoodInputSchema.shape.kinds.unwrap();
   const searchKinds = z
@@ -130,6 +143,7 @@ export function createApiSchemas() {
       saveMeal,
       saveMenuItem,
       setGoal,
+      saveSettings,
     },
     query: {
       searchFood: z

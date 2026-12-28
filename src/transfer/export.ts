@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type {Meal, Nutrients} from '../schemas/common.ts';
+import {readSettings} from '../core/settings/settings_service.ts';
 import {
   scaleNutrients,
   sumNutrients,
@@ -91,6 +92,8 @@ interface LogRow {
   readonly source: string;
   readonly exact_words: string | null;
   readonly flags_json: string;
+  readonly logged_from: string | null;
+  readonly log_group: string | null;
   readonly import_key: string | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -453,6 +456,8 @@ function logEntryJson(row: LogRow): Record<string, unknown> {
     source: row.source,
     exact_words: row.exact_words,
     flags: decodeStringArray(row.flags_json),
+    logged_from: row.logged_from,
+    log_group: row.log_group,
     import_key: row.import_key,
     deleted: row.deleted_at !== null,
     deleted_at: row.deleted_at,
@@ -493,8 +498,8 @@ function selectMainRows(main: Database.Database): LogRow[] {
     .prepare(
       `SELECT id, food_day, eaten_at, meal, name, amount, unit, grams,
          kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
-         micros_json, food_key, source, exact_words, flags_json, import_key,
-         created_at, updated_at, deleted_at
+         micros_json, food_key, source, exact_words, flags_json, logged_from,
+         log_group, import_key, created_at, updated_at, deleted_at
        FROM log_entries ${LOG_ORDER}`,
     )
     .all() as LogRow[];
@@ -703,6 +708,7 @@ function crumbJson(
       corrected: row.corrected === 1,
     })),
     goals,
+    settings: readSettings(main),
   };
   if (restaurants !== null && restaurants !== undefined) {
     result['restaurants'] = restaurantsJson(restaurants);

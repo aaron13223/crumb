@@ -9,6 +9,7 @@ import {
   memoryMain,
   memoryRestaurants,
 } from '../../tests/fixtures/core.ts';
+import {DEFAULT_USER_SETTINGS} from '../core/contracts/settings.ts';
 import {sumNutrients} from '../core/nutrition/nutrients.ts';
 import type {Nutrients} from '../schemas/common.ts';
 import {readCsv} from './csv.ts';
@@ -672,6 +673,7 @@ describe('exportAll', () => {
       'recipes',
       'restaurants',
       'saved_meals',
+      'settings',
       'water',
     ]);
     expect(crumb).not.toHaveProperty('tokens');
@@ -808,6 +810,40 @@ describe('exportAll', () => {
     expect(crumb['saved_meals']).toEqual([]);
     expect(crumb['learned_names']).toEqual([]);
     expect(crumb['goals']).toEqual([]);
+    expect(crumb['settings']).toEqual(DEFAULT_USER_SETTINGS);
+  });
+
+  it('exports the settings row and the source fields of a log entry', () => {
+    const db = seedMain();
+    const mealTimes = [
+      {time: '06:00', meal: 'breakfast'},
+      {time: '00:00', meal: 'snack'},
+    ];
+    db.prepare(
+      'INSERT INTO settings (id, meal_times_json, day_start, updated_at) VALUES (1, ?, ?, ?)',
+    ).run(JSON.stringify(mealTimes), '04:30', NOW);
+    db.prepare(
+      'UPDATE log_entries SET logged_from = ?, log_group = ? WHERE id = ?',
+    ).run('meal:testmeal01', 'group12345', 'entry:a000000001');
+    const dir = makeDir();
+    exportAll({main: db, dir});
+    const crumb = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(crumb['settings']).toEqual({
+      meal_times: mealTimes,
+      day_start: '04:30',
+    });
+    const entries = crumb['entries'] as Record<string, unknown>[];
+    expect(
+      entries.find(entry => entry['id'] === 'entry:a000000001'),
+    ).toMatchObject({
+      logged_from: 'meal:testmeal01',
+      log_group: 'group12345',
+    });
+    expect(
+      entries.find(entry => entry['id'] === 'entry:a000000002'),
+    ).toMatchObject({logged_from: null, log_group: null});
   });
 
   it('omits restaurant data when no restaurant database is passed', () => {

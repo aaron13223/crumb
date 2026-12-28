@@ -441,6 +441,11 @@ describe('read token cannot write', () => {
         body: {goals: [{metric: 'kcal', kind: 'target', amount: 1}]},
       },
       {
+        method: 'PUT',
+        path: '/api/settings',
+        body: {day_start: '01:00'},
+      },
+      {
         method: 'DELETE',
         path: `/api/items/${encodeURIComponent(ids.ownId)}`,
       },
@@ -579,6 +584,10 @@ describe('read token cannot write', () => {
       {
         name: 'set_goal',
         args: {goals: [{metric: 'kcal', kind: 'target', amount: 1}]},
+      },
+      {
+        name: 'save_settings',
+        args: {day_start: '01:00'},
       },
       {name: 'delete_item', args: {id: ids.ownId}},
       {name: 'restore_item', args: {id: ids.deletedOwnId}},
