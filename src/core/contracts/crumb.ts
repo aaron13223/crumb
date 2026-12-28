@@ -6,6 +6,10 @@ import type {
   SearchFoodOutput,
 } from '../../schemas/foods.ts';
 import type {
+  ImportLogInput,
+  ImportLogOutput,
+} from '../../schemas/import_log.ts';
+import type {
   DeleteItemInput,
   GetItemInput,
   GetItemOutput,
@@ -46,6 +50,7 @@ export interface Crumb {
   getItem(input: GetItemInput): GetItemOutput;
   logFood(input: LogFoodInput): LogFoodOutput;
   logWater(input: LogWaterInput): LogWaterOutput;
+  importLog(input: ImportLogInput): ImportLogOutput;
   updateEntry(input: UpdateEntryInput): UpdateEntryOutput;
   copyEntries(input: CopyEntriesInput): CopyEntriesOutput;
   getLog(input: GetLogInput): GetLogOutput;

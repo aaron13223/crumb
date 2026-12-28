@@ -16,7 +16,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
 
 describe('migrate', () => {
   it.each([
-    ['main', 3],
+    ['main', 4],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -26,7 +26,7 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(3);
+    expect(newestVersion('main')).toBe(4);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
   });
@@ -54,8 +54,8 @@ describe('migrate', () => {
         now,
         now,
       );
-      expect(migrate(db, 'main')).toBe(1);
-      expect(db.pragma('user_version', {simple: true})).toBe(3);
+      expect(migrate(db, 'main')).toBe(2);
+      expect(db.pragma('user_version', {simple: true})).toBe(4);
       const row = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000001') as Record<string, unknown>;
@@ -69,6 +69,45 @@ describe('migrate', () => {
         logged_from: null,
         log_group: null,
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('migrates a version 3 database and keeps an old entry unchanged', () => {
+    const db = new Database(':memory:');
+    try {
+      const dir = path.join(MIGRATIONS, 'main');
+      db.exec(fs.readFileSync(path.join(dir, '001_init.sql'), 'utf8'));
+      db.pragma('user_version = 1');
+      db.exec(fs.readFileSync(path.join(dir, '002_replaces.sql'), 'utf8'));
+      db.pragma('user_version = 2');
+      db.exec(fs.readFileSync(path.join(dir, '003_time.sql'), 'utf8'));
+      db.pragma('user_version = 3');
+      const now = '2026-12-27T08:00:00.000Z';
+      db.prepare(
+        `INSERT INTO log_entries
+           (id, food_day, eaten_at, meal, name, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        'entry:old0000002',
+        '2026-12-26',
+        '2026-12-27T01:30:00+05:30',
+        'dinner',
+        'Old Roti',
+        'manual',
+        now,
+        now,
+      );
+      const before = db
+        .prepare('SELECT * FROM log_entries WHERE id = ?')
+        .get('entry:old0000002');
+      expect(migrate(db, 'main')).toBe(1);
+      expect(db.pragma('user_version', {simple: true})).toBe(4);
+      const after = db
+        .prepare('SELECT * FROM log_entries WHERE id = ?')
+        .get('entry:old0000002');
+      expect(after).toEqual(before);
     } finally {
       db.close();
     }
@@ -91,6 +130,34 @@ describe('migrate', () => {
       expect(() =>
         insert.run(1, '[]', '00:00', '2026-12-27T08:00:00.000Z'),
       ).toThrow(/UNIQUE/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks import IDs and their rows', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db, 'main');
+      db.pragma('foreign_keys = ON');
+      const addId = db.prepare(
+        'INSERT INTO import_ids (client_id, entry_hash, created_at) VALUES (?, ?, ?)',
+      );
+      expect(() => addId.run('', 'hash', '2026-12-27T08:00:00.000Z')).toThrow(
+        /CHECK/,
+      );
+      addId.run('client-1', 'hash', '2026-12-27T08:00:00.000Z');
+      const addRow = db.prepare(
+        'INSERT INTO import_rows (client_id, row_id, position) VALUES (?, ?, ?)',
+      );
+      expect(() => addRow.run('client-1', 'own:testfood01', 0)).toThrow(
+        /CHECK/,
+      );
+      expect(() => addRow.run('missing', 'entry:abc', 0)).toThrow(
+        /FOREIGN KEY/,
+      );
+      addRow.run('client-1', 'entry:abc', 0);
+      expect(() => addRow.run('client-1', 'water:def', 0)).toThrow(/UNIQUE/);
     } finally {
       db.close();
     }

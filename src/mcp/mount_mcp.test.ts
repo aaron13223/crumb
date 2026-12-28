@@ -15,6 +15,7 @@ import {CrumbError} from '../core/contracts/errors.ts';
 import {DEFAULT_USER_SETTINGS} from '../core/contracts/settings.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import type {OwnFood, SearchFoodOutput} from '../schemas/foods.ts';
+import type {ImportLogOutput} from '../schemas/import_log.ts';
 import type {GetItemOutput, RemoveOutput} from '../schemas/items.ts';
 import type {
   CopyEntriesOutput,
@@ -237,6 +238,8 @@ type CrumbOutputs = {
   [K in CrumbMethod]: ReturnType<Crumb[K]>;
 };
 
+const REST_ONLY_METHODS: readonly CrumbMethod[] = ['getSettings', 'importLog'];
+
 const DEFAULT_OUTPUTS: CrumbOutputs = {
   searchFood: searchOutput(),
   getItem: {food: foodItem(), total: 1} satisfies GetItemOutput,
@@ -256,6 +259,15 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
     notes: [],
     day: daySummary(),
   } satisfies LogWaterOutput,
+  importLog: {
+    written: true,
+    dry_run: false,
+    added: 0,
+    already_there: 0,
+    problems: 0,
+    results: [],
+    food_days: [],
+  } satisfies ImportLogOutput,
   updateEntry: {
     entry: logEntry(),
     water: null,
@@ -327,6 +339,10 @@ class FakeCrumb implements Crumb {
 
   logWater(input: Parameters<Crumb['logWater']>[0]) {
     return this.run('logWater', input, DEFAULT_OUTPUTS.logWater);
+  }
+
+  importLog(input: Parameters<Crumb['importLog']>[0]) {
+    return this.run('importLog', input, DEFAULT_OUTPUTS.importLog);
   }
 
   updateEntry(input: Parameters<Crumb['updateEntry']>[0]) {
@@ -783,7 +799,7 @@ describe('tool calls', () => {
     }
   });
 
-  it('uses each Crumb method from exactly one tool', async () => {
+  it('uses each MCP Crumb method from exactly one tool', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -801,9 +817,16 @@ describe('tool calls', () => {
       }
 
       expect(names).toEqual(TOOL_CALLS.map(call => call.method));
-      for (const method of new Set(TOOL_CALLS.map(call => call.method))) {
+      const mcpMethods = new Set(TOOL_CALLS.map(call => call.method));
+      for (const method of mcpMethods) {
         expect(fake.calls.filter(item => item === method)).toHaveLength(1);
       }
+      for (const method of REST_ONLY_METHODS) {
+        expect(mcpMethods.has(method)).toBe(false);
+      }
+      expect(mcpMethods.size + REST_ONLY_METHODS.length).toBe(
+        Object.keys(DEFAULT_OUTPUTS).length,
+      );
       expect(fake.calls).toHaveLength(TOOL_NAMES.length);
     } finally {
       await client.close();

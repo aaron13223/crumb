@@ -8,6 +8,7 @@ import {
   logWaterInputSchema,
 } from '../../schemas/log.ts';
 import {CrumbApp} from './crumb_app.ts';
+import type {CrumbDeps} from './flow_types.ts';
 import {setupFlow} from './test_helpers.ts';
 
 const DAY = '2026-12-27';
@@ -236,5 +237,62 @@ describe('CrumbApp integration totals', () => {
     });
     expect(meal.id).toMatch(/^meal:/);
     expect(meal.total.nutrients.kcal).toBe(100);
+  });
+});
+
+function dependenciesOf(app: ReturnType<typeof setupFlow>['app']): CrumbDeps {
+  return (app as unknown as {readonly deps: CrumbDeps}).deps;
+}
+
+describe('CrumbDeps atomic', () => {
+  it('undoes every write when the action throws', () => {
+    const {app, main} = setupFlow();
+    const {atomic} = dependenciesOf(app);
+    expect(() =>
+      atomic(() => {
+        main
+          .prepare(
+            'INSERT INTO import_ids (client_id, entry_hash, created_at) VALUES (?, ?, ?)',
+          )
+          .run('client-1', 'hash', '2026-12-27T08:00:00.000Z');
+        main
+          .prepare(
+            'INSERT INTO import_rows (client_id, row_id, position) VALUES (?, ?, ?)',
+          )
+          .run('client-1', 'entry:abc', 0);
+        throw new Error('stop');
+      }),
+    ).toThrow('stop');
+    expect(main.prepare('SELECT count(*) FROM import_ids').pluck().get()).toBe(
+      0,
+    );
+    expect(main.prepare('SELECT count(*) FROM import_rows').pluck().get()).toBe(
+      0,
+    );
+  });
+
+  it('works inside another transaction', () => {
+    const {app, main} = setupFlow();
+    const {atomic} = dependenciesOf(app);
+    main.transaction(() => {
+      atomic(() => {
+        main
+          .prepare(
+            'INSERT INTO import_ids (client_id, entry_hash, created_at) VALUES (?, ?, ?)',
+          )
+          .run('client-1', 'hash', '2026-12-27T08:00:00.000Z');
+        main
+          .prepare(
+            'INSERT INTO import_rows (client_id, row_id, position) VALUES (?, ?, ?)',
+          )
+          .run('client-1', 'entry:abc', 0);
+      });
+    })();
+    expect(main.prepare('SELECT count(*) FROM import_ids').pluck().get()).toBe(
+      1,
+    );
+    expect(main.prepare('SELECT count(*) FROM import_rows').pluck().get()).toBe(
+      1,
+    );
   });
 });

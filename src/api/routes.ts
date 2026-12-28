@@ -9,6 +9,7 @@ import {CrumbError, ERROR_STATUS} from '../core/contracts/errors.ts';
 import type {AppEnv} from '../server/app.ts';
 import * as commonSchemas from '../schemas/common.ts';
 import * as foodSchemas from '../schemas/foods.ts';
+import * as importSchemas from '../schemas/import_log.ts';
 import * as itemSchemas from '../schemas/items.ts';
 import * as logSchemas from '../schemas/log.ts';
 import * as recipeSchemas from '../schemas/recipes.ts';
@@ -162,6 +163,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   const body = {
     logFood: named('LogFoodInput', api.body.logFood),
     logWater: named('LogWaterInput', api.body.logWater),
+    importLog: named('ImportLogInput', api.body.importLog),
     updateEntry: named('UpdateEntryInput', api.body.updateEntry),
     copyEntries: named('CopyEntriesInput', api.body.copyEntries),
     saveFood: named('SaveFoodInput', api.body.saveFood),
@@ -176,6 +178,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     getItem: named('GetItemOutput', itemSchemas.getItemOutputSchema),
     logFood: named('LogFoodOutput', logSchemas.logFoodOutputSchema),
     logWater: named('LogWaterOutput', logSchemas.logWaterOutputSchema),
+    importLog: named('ImportLogOutput', importSchemas.importLogOutputSchema),
     updateEntry: named('UpdateEntryOutput', logSchemas.updateEntryOutputSchema),
     copyEntries: named('CopyEntriesOutput', logSchemas.copyEntriesOutputSchema),
     getLog: named('GetLogOutput', logSchemas.getLogOutputSchema),
@@ -202,6 +205,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   for (const module of [
     commonSchemas,
     foodSchemas,
+    importSchemas,
     itemSchemas,
     logSchemas,
     recipeSchemas,
@@ -361,6 +365,24 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   });
   app.openapi(copyLogRoute, c =>
     runApi(c, () => crumb.copyEntries(withRepeatKey(c, c.req.valid('json')))),
+  );
+
+  const importLogRoute = createRoute({
+    method: 'post',
+    path: '/api/log/import',
+    summary: 'Import entries from another log',
+    middleware: [writeGuard, jsonBodyGuard],
+    request: {body: jsonBody(body.importLog)},
+    responses: {
+      200: okResponse(
+        output.importLog,
+        'The import result and the food days that changed.',
+      ),
+      ...writeErrors,
+    },
+  });
+  app.openapi(importLogRoute, c =>
+    runApi(c, () => crumb.importLog(c.req.valid('json'))),
   );
 
   const getLogRoute = createRoute({

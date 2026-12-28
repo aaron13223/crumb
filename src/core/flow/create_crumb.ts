@@ -8,6 +8,7 @@ import {ClockDayRules} from '../day/day_rules.ts';
 import {SqliteFoodService} from '../foods/food_service.ts';
 import {SqliteGoalService} from '../goals/goal_service.ts';
 import {SqliteHistoryService} from '../history/history_service.ts';
+import {SqliteImportIds} from '../log/import_ids.ts';
 import {SqliteLogService} from '../log/log_service.ts';
 import {SqliteRepeatKeys} from '../log/repeat_keys.ts';
 import {SqliteSavedMealService} from '../meals/saved_meal_service.ts';
@@ -101,6 +102,7 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
   const repeatKeys = new SqliteRepeatKeys(main, clock);
   const goals = new SqliteGoalService(main);
   const history = new SqliteHistoryService({db: main, goals, rules});
+  const importIds = new SqliteImportIds(main, clock);
   const deps: CrumbDeps = {
     rules,
     search,
@@ -118,6 +120,8 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     history,
     sources: new CatalogSourceService(catalog),
     settings: userSettings,
+    importIds,
+    atomic: action => main.transaction(action)(),
   };
   return new CrumbApp(deps);
 }

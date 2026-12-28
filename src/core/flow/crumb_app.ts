@@ -6,6 +6,10 @@ import type {
   SearchFoodOutput,
 } from '../../schemas/foods.ts';
 import type {
+  ImportLogInput,
+  ImportLogOutput,
+} from '../../schemas/import_log.ts';
+import type {
   DeleteItemInput,
   GetItemInput,
   GetItemOutput,
@@ -39,6 +43,7 @@ import type {Crumb} from '../contracts/crumb.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {setGoal} from './goals.ts';
+import {importLog} from './import_log.ts';
 import {deleteItem, getItem, restoreItem} from './items.ts';
 import {logFood} from './log_food.ts';
 import {logWater} from './log_water.ts';
@@ -66,6 +71,10 @@ export class CrumbApp implements Crumb {
 
   logWater(input: LogWaterInput): LogWaterOutput {
     return logWater(this.deps, input);
+  }
+
+  importLog(input: ImportLogInput): ImportLogOutput {
+    return importLog(this.deps, input);
   }
 
   updateEntry(input: UpdateEntryInput): UpdateEntryOutput {

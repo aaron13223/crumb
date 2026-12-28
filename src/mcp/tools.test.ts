@@ -38,6 +38,7 @@ function descriptionOf(name: string): string {
 describe('tool table', () => {
   it('has exactly the 16 required tools with all hints set', () => {
     expect(TOOLS.map(tool => tool.name)).toEqual(NAMES);
+    expect(TOOLS.map(tool => tool.name)).not.toContain('import_log');
     for (const tool of TOOLS) {
       expect(tool.title.length).toBeGreaterThan(0);
       expect(tool.description.trim().split(/\s+/).length).toBeLessThanOrEqual(

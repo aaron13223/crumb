@@ -111,6 +111,18 @@ interface WaterRow {
   readonly deleted_at: string | null;
 }
 
+interface ImportIdRow {
+  readonly client_id: string;
+  readonly entry_hash: string;
+  readonly created_at: string;
+}
+
+interface ImportRow {
+  readonly client_id: string;
+  readonly row_id: string;
+  readonly position: number;
+}
+
 interface OwnFoodRow {
   readonly id: string;
   readonly name: string;
@@ -686,6 +698,24 @@ function crumbJson(
        FROM goals ORDER BY metric, start_date`,
     )
     .all() as GoalRow[];
+  const importIdRows = main
+    .prepare(
+      `SELECT client_id, entry_hash, created_at
+       FROM import_ids ORDER BY created_at, client_id`,
+    )
+    .all() as ImportIdRow[];
+  const importRows = main
+    .prepare(
+      `SELECT client_id, row_id, position
+       FROM import_rows ORDER BY client_id, position`,
+    )
+    .all() as ImportRow[];
+  const rowIdsByClient = new Map<string, string[]>();
+  for (const row of importRows) {
+    const rowIds = rowIdsByClient.get(row.client_id) ?? [];
+    rowIds.push(row.row_id);
+    rowIdsByClient.set(row.client_id, rowIds);
+  }
 
   const result: Record<string, unknown> = {
     entries: entries.map(logEntryJson),
@@ -709,6 +739,12 @@ function crumbJson(
     })),
     goals,
     settings: readSettings(main),
+    import_ids: importIdRows.map(row => ({
+      client_id: row.client_id,
+      entry_hash: row.entry_hash,
+      created_at: row.created_at,
+      row_ids: rowIdsByClient.get(row.client_id) ?? [],
+    })),
   };
   if (restaurants !== null && restaurants !== undefined) {
     result['restaurants'] = restaurantsJson(restaurants);

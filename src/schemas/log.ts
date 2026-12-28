@@ -129,32 +129,38 @@ export const logChangesSchema = z.object({
   add: z.array(ingredientInputSchema).optional(),
 });
 
+/** Schema of: unit of water. */
+export const waterUnitSchema = z.enum(['ml', 'l', 'glass', 'bottle']);
+
 const whenShape = {
   food_day: foodDaySchema.optional(),
   eaten_at: eatenAtSchema.optional(),
   meal: mealSchema.optional(),
 };
 
+/** The fields of a log item, before the check for the food. */
+export const logItemShape = {
+  words: nameSchema.optional().describe('Food words to search for.'),
+  food_key: foodKeySchema.optional(),
+  name: nameSchema.optional().describe('With nutrients, or to rename.'),
+  amount: amountSchema.optional(),
+  unit: unitSchema
+    .optional()
+    .describe('For example g, katori, piece, serving.'),
+  grams: z.number().positive().optional(),
+  nutrients: nutrientsInputSchema
+    .optional()
+    .describe('Stated values for the whole amount. They always win.'),
+  changes: logChangesSchema
+    .optional()
+    .describe('Only for a recipe or saved meal: changes for this log.'),
+  exact_words: z.string().max(1000).optional(),
+  ...whenShape,
+};
+
 /** One of: words, a food_key, or a name with stated nutrients. */
 export const logItemSchema = z
-  .object({
-    words: nameSchema.optional().describe('Food words to search for.'),
-    food_key: foodKeySchema.optional(),
-    name: nameSchema.optional().describe('With nutrients, or to rename.'),
-    amount: amountSchema.optional(),
-    unit: unitSchema
-      .optional()
-      .describe('For example g, katori, piece, serving.'),
-    grams: z.number().positive().optional(),
-    nutrients: nutrientsInputSchema
-      .optional()
-      .describe('Stated values for the whole amount. They always win.'),
-    changes: logChangesSchema
-      .optional()
-      .describe('Only for a recipe or saved meal: changes for this log.'),
-    exact_words: z.string().max(1000).optional(),
-    ...whenShape,
-  })
+  .object(logItemShape)
   .refine(
     i =>
       i.words !== undefined ||
@@ -200,7 +206,7 @@ export const logFoodOutputSchema = z.object({
 /** Schema of: log water input. */
 export const logWaterInputSchema = z.object({
   amount: amountSchema,
-  unit: z.enum(['ml', 'l', 'glass', 'bottle']),
+  unit: waterUnitSchema,
   food_day: whenShape.food_day,
   eaten_at: whenShape.eaten_at,
   exact_words: z.string().max(1000).optional(),

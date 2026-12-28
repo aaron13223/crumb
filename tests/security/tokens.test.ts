@@ -394,6 +394,11 @@ describe('read token cannot write', () => {
         path: '/api/log/copy',
         body: {entry_id: ids.entryId, to_day: '2026-12-28'},
       },
+      {
+        method: 'POST',
+        path: '/api/log/import',
+        body: {entries: [{client_id: 'client-1'}]},
+      },
       {method: 'POST', path: '/api/foods', body: {name: 'Hacked Food'}},
       {
         method: 'PATCH',

@@ -3,6 +3,10 @@ import {z} from 'zod';
 import type {ZodType} from 'zod';
 import {nutrientsInputSchema, servingWeightSchema} from '../schemas/common.ts';
 import {saveFoodInputSchema, searchFoodInputSchema} from '../schemas/foods.ts';
+import {
+  importEntrySchema,
+  importLogInputSchema,
+} from '../schemas/import_log.ts';
 import {getItemInputSchema} from '../schemas/items.ts';
 import {
   copyEntriesInputSchema,
@@ -69,6 +73,17 @@ export function createApiSchemas() {
     .safeExtend({items: z.array(logItem).min(1).max(15)})
     .strict();
   const logWater = logWaterInputSchema.strict();
+  const importWater = importEntrySchema.shape.water.unwrap().strict();
+  const importEntry = importEntrySchema
+    .safeExtend({
+      nutrients: nutrients.optional(),
+      changes: logChanges.optional(),
+      water: importWater.optional(),
+    })
+    .strict();
+  const importLog = importLogInputSchema
+    .safeExtend({entries: z.array(importEntry).min(1).max(500)})
+    .strict();
   const updateEntry = z
     .object({
       ...updateEntryInputSchema.shape,
@@ -136,6 +151,7 @@ export function createApiSchemas() {
     body: {
       logFood,
       logWater,
+      importLog,
       updateEntry,
       copyEntries,
       saveFood,

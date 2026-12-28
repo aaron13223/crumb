@@ -1,5 +1,6 @@
 /** @fileoverview The finished services that the flow methods join. */
 import type {SourceService} from '../contracts/catalog.ts';
+import type {ImportIds} from '../contracts/import_log.ts';
 import type {SettingsService} from '../contracts/settings.ts';
 import type {
   FoodLookup,
@@ -40,4 +41,11 @@ export interface CrumbDeps {
   readonly history: HistoryService;
   readonly sources: SourceService;
   readonly settings: SettingsService;
+  /** Finds and records imported entry IDs. */
+  readonly importIds: ImportIds;
+  /**
+   * Runs all writes in one transaction of main.db.
+   * This also works inside another transaction.
+   */
+  readonly atomic: <T>(action: () => T) => T;
 }

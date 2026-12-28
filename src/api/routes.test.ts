@@ -249,6 +249,27 @@ const UPDATE_ENTRY_OUTPUT = {
   days: [DAY_SUMMARY],
 } satisfies ReturnType<Crumb['updateEntry']>;
 
+const IMPORT_LOG_OUTPUT = {
+  written: true,
+  dry_run: false,
+  added: 1,
+  already_there: 0,
+  problems: 0,
+  results: [
+    {
+      index: 0,
+      client_id: 'import-1',
+      status: 'added',
+      row_ids: ['entry:testentry01'],
+      error: null,
+      not_sure_because: [],
+      candidates: [],
+      notes: [],
+    },
+  ],
+  food_days: ['2026-12-27'],
+} satisfies ReturnType<Crumb['importLog']>;
+
 const COPY_ENTRIES_OUTPUT = {
   entries: [LOG_ENTRY],
   water: [],
@@ -311,6 +332,7 @@ class FakeCrumb implements Crumb {
   error: CrumbError | null = null;
   getItemResult: ReturnType<Crumb['getItem']> = GET_ITEM_OUTPUT;
   logFoodResult: ReturnType<Crumb['logFood']> = LOG_FOOD_OUTPUT;
+  importLogResult: ReturnType<Crumb['importLog']> = IMPORT_LOG_OUTPUT;
   removeResult: ReturnType<Crumb['deleteItem']> = REMOVE_OUTPUT;
   restoreResult: ReturnType<Crumb['restoreItem']> = RESTORE_OUTPUT;
   listSourcesResult: ReturnType<Crumb['listSources']> = LIST_SOURCES_OUTPUT;
@@ -339,6 +361,11 @@ class FakeCrumb implements Crumb {
   logWater(input: InputOf<'logWater'>): ReturnType<Crumb['logWater']> {
     this.record('logWater', input);
     return LOG_WATER_OUTPUT;
+  }
+
+  importLog(input: InputOf<'importLog'>): ReturnType<Crumb['importLog']> {
+    this.record('importLog', input);
+    return this.importLogResult;
   }
 
   updateEntry(input: InputOf<'updateEntry'>): ReturnType<Crumb['updateEntry']> {
@@ -551,6 +578,40 @@ const ROUTE_TABLE: readonly RouteCase[] = [
     body: {amount: 1, unit: 'glass', food_day: '2026-12-27'},
     crumbMethod: 'logWater',
     expectedInput: {amount: 1, unit: 'glass', food_day: '2026-12-27'},
+  },
+  {
+    name: 'POST /api/log/import',
+    requestPath: '/api/log/import',
+    openApiPath: '/api/log/import',
+    method: 'POST',
+    write: true,
+    body: {
+      entries: [
+        {
+          client_id: 'import-1',
+          food_key: 'own:testfood01',
+          amount: 1,
+          unit: 'serving',
+          food_day: '2026-12-27',
+          meal: 'lunch',
+        },
+      ],
+    },
+    crumbMethod: 'importLog',
+    expectedInput: {
+      entries: [
+        {
+          client_id: 'import-1',
+          food_key: 'own:testfood01',
+          amount: 1,
+          unit: 'serving',
+          food_day: '2026-12-27',
+          meal: 'lunch',
+        },
+      ],
+      dry_run: false,
+      learn: false,
+    },
   },
   {
     name: 'PATCH /api/log/{id}',
@@ -870,6 +931,7 @@ describe('every route', () => {
       'getItem',
       'logFood',
       'logWater',
+      'importLog',
       'updateEntry',
       'copyEntries',
       'getLog',
@@ -905,7 +967,7 @@ describe('write routes and read tokens', () => {
   const writeRoutes = ROUTE_TABLE.filter(route => route.write);
 
   it('covers all write routes', () => {
-    expect(writeRoutes).toHaveLength(15);
+    expect(writeRoutes).toHaveLength(16);
   });
 
   for (const route of writeRoutes) {
@@ -1319,6 +1381,51 @@ describe('request validation', () => {
       body: {nutrients: {kcal: 1, oops: 1}},
       field: 'oops',
     },
+    {
+      name: 'unknown import field',
+      path: '/api/log/import',
+      method: 'POST',
+      body: {entries: [{client_id: 'import-1'}], oops: 1},
+      field: 'oops',
+    },
+    {
+      name: 'unknown import entry field',
+      path: '/api/log/import',
+      method: 'POST',
+      body: {entries: [{client_id: 'import-1', oops: 1}]},
+      field: 'oops',
+    },
+    {
+      name: 'unknown import water field',
+      path: '/api/log/import',
+      method: 'POST',
+      body: {
+        entries: [
+          {client_id: 'import-1', water: {amount: 1, unit: 'glass', oops: 1}},
+        ],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown import nutrients field',
+      path: '/api/log/import',
+      method: 'POST',
+      body: {
+        entries: [{client_id: 'import-1', nutrients: {kcal: 1, oops: 1}}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown import changes field',
+      path: '/api/log/import',
+      method: 'POST',
+      body: {
+        entries: [
+          {client_id: 'import-1', changes: {add: [{name: 'x', oops: 1}]}},
+        ],
+      },
+      field: 'oops',
+    },
   ];
 
   for (const testCase of invalidBodies) {
@@ -1562,6 +1669,8 @@ describe('OpenAPI document', () => {
       'FoodItem',
       'SearchFoodOutput',
       'LogFoodInput',
+      'ImportLogInput',
+      'ImportLogOutput',
       'LogEntry',
       'WaterEntry',
       'Recipe',
@@ -1594,6 +1703,15 @@ describe('OpenAPI document', () => {
     expect(
       search?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
     ).toBe('#/components/schemas/SearchFoodOutput');
+
+    const importLog = doc.paths['/api/log/import']?.['post'];
+    expect(
+      importLog?.requestBody?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/ImportLogInput');
+    expect(
+      importLog?.responses?.['200']?.content?.['application/json']?.schema
+        ?.$ref,
+    ).toBe('#/components/schemas/ImportLogOutput');
 
     const settings = doc.paths['/api/settings']?.['get'];
     expect(

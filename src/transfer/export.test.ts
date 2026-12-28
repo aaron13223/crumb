@@ -668,6 +668,7 @@ describe('exportAll', () => {
     expect(Object.keys(crumb).sort()).toEqual([
       'entries',
       'goals',
+      'import_ids',
       'learned_names',
       'own_foods',
       'recipes',
@@ -811,6 +812,42 @@ describe('exportAll', () => {
     expect(crumb['learned_names']).toEqual([]);
     expect(crumb['goals']).toEqual([]);
     expect(crumb['settings']).toEqual(DEFAULT_USER_SETTINGS);
+    expect(crumb['import_ids']).toEqual([]);
+  });
+
+  it('exports import IDs with their rows in position order', () => {
+    const db = memoryMain();
+    db.prepare(
+      'INSERT INTO import_ids (client_id, entry_hash, created_at) VALUES (?, ?, ?)',
+    ).run('client-2', 'hash-2', NOW);
+    db.prepare(
+      'INSERT INTO import_ids (client_id, entry_hash, created_at) VALUES (?, ?, ?)',
+    ).run('client-1', 'hash-1', NOW);
+    const addRow = db.prepare(
+      'INSERT INTO import_rows (client_id, row_id, position) VALUES (?, ?, ?)',
+    );
+    addRow.run('client-1', 'entry:b', 1);
+    addRow.run('client-1', 'entry:a', 0);
+    addRow.run('client-2', 'water:c', 0);
+    const dir = makeDir();
+    exportAll({main: db, dir});
+    const crumb = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(crumb['import_ids']).toEqual([
+      {
+        client_id: 'client-1',
+        entry_hash: 'hash-1',
+        created_at: NOW,
+        row_ids: ['entry:a', 'entry:b'],
+      },
+      {
+        client_id: 'client-2',
+        entry_hash: 'hash-2',
+        created_at: NOW,
+        row_ids: ['water:c'],
+      },
+    ]);
   });
 
   it('exports the settings row and the source fields of a log entry', () => {
