@@ -60,4 +60,49 @@ describe('ProviderFoodLookup', () => {
     expect(lookup.get(recipe.id)?.name).toBe('Toast');
     expect(lookup.get(recipe.id)?.kind).toBe('recipe');
   });
+  it('finds the present catalog food through an old key', () => {
+    const lookup = new ProviderFoodLookup();
+    const catalog = new CatalogProvider(
+      fixtureCatalog(undefined, new Map([['demo:old', 'demo:1']])),
+    );
+    lookup.add(catalog);
+
+    expect(lookup.get('demo:old')).toMatchObject({
+      food_key: 'demo:1',
+      kind: 'catalog',
+      name: 'Dal',
+    });
+  });
+
+  it('keeps the catalog food for an explicit catalog key that an own food replaces', () => {
+    const main = memoryMain();
+    const clock = new FixedClock();
+    const lookup = new ProviderFoodLookup();
+    const catalog = new CatalogProvider(fixtureCatalog());
+    const ownFoods = new SqliteFoodService(main, clock);
+    main
+      .prepare(
+        `INSERT INTO own_foods
+           (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
+            serving_weights_json, estimate, source_url, source_note, created_at,
+            updated_at, deleted_at, replaces, flags_json)
+         VALUES ('own:replace001', 'My Dal', '[]', NULL, 'per_100g', NULL,
+           '{"kcal":200}', '[]', 0, NULL, NULL, '2026-12-20T00:00:00.000Z',
+           '2026-12-20T00:00:00.000Z', NULL, 'demo:1', '[]')`,
+      )
+      .run();
+    lookup.add(catalog);
+    lookup.add(ownFoods);
+
+    expect(lookup.get('demo:1')).toMatchObject({
+      food_key: 'demo:1',
+      kind: 'catalog',
+      name: 'Dal',
+    });
+    expect(lookup.get('own:replace001')).toMatchObject({
+      food_key: 'own:replace001',
+      kind: 'own',
+      name: 'My Dal',
+    });
+  });
 });

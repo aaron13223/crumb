@@ -1,6 +1,7 @@
 /** @fileoverview The five conditions and the learned-name rule for a sure match. */
 import type {FoodCandidate} from '../../schemas/foods.ts';
 import type {LearnedName, Synonyms} from '../contracts/food_lookup.ts';
+import type {CatalogRankInfo} from './catalog_rank.ts';
 import {normalizeText, wordsOf} from '../text/normalize.ts';
 import {
   brandWordForms,
@@ -24,10 +25,29 @@ export interface SureCheck {
   readonly peers: readonly FoodCandidate[];
   /** The learned entry for this query, when there is one. */
   readonly learned: LearnedName | null;
-  /** Catalog rank of the first candidate. Undefined outside the catalog. */
-  readonly candidateRank?: number | null;
-  /** Catalog ranks aligned with `peers`. Undefined outside the catalog. */
-  readonly peerRanks?: readonly (number | null | undefined)[];
+  /** Catalog rank and source of the first candidate. */
+  readonly candidateRank?: CatalogRankInfo;
+  /** Catalog ranks and sources aligned with `peers`. */
+  readonly peerRanks?: readonly (CatalogRankInfo | undefined)[];
+  /** True when an own food replaces the first candidate but is not requested. */
+  readonly replacedByOwn?: boolean;
+}
+
+/**
+ * True when a food with a rank is the usual one of two foods with the same
+ * name. In one source, the peer then has no rank. A peer from a later source
+ * has a lower priority, so its rank is not compared.
+ */
+function isMoreCommon(
+  candidate: CatalogRankInfo | undefined,
+  peer: CatalogRankInfo | undefined,
+): boolean {
+  if (candidate === undefined || peer === undefined) return false;
+  if (candidate.rank === null) return false;
+  if (candidate.sourcePosition === peer.sourcePosition) {
+    return peer.rank === null;
+  }
+  return candidate.sourcePosition < peer.sourcePosition;
 }
 
 function brandOf(food: FoodCandidate['food']): string | null {
@@ -194,9 +214,7 @@ export function sureRule(check: SureCheck): string[] {
         if (
           candidateExact &&
           foodBrand === null &&
-          check.candidateRank !== undefined &&
-          check.candidateRank !== null &&
-          check.peerRanks?.[peerIndex] === null
+          isMoreCommon(check.candidateRank, check.peerRanks?.[peerIndex])
         ) {
           continue;
         }
@@ -233,6 +251,10 @@ export function sureRule(check: SureCheck): string[] {
         }
       }
     }
+  }
+
+  if (check.replacedByOwn === true) {
+    add('An own food replaces this catalog food.');
   }
 
   if (candidate.food.flags.length > 0) {
