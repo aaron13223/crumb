@@ -138,6 +138,27 @@ export class SqliteLogService implements LogService {
   copy(request: CopyLogRequest): LogEntry[] {
     return this.db.transaction(() => {
       const now = this.clock.now().toISOString();
+      const groups = new Map<string, string>();
+      const newGroup = (group: string | null): string => {
+        if (group === null) return newId('entry');
+        const made = groups.get(group);
+        if (made !== undefined) return made;
+        const id = newId('entry');
+        groups.set(group, id);
+        return id;
+      };
+      const newTime = (row: LogRow): string | null => {
+        if (request.eaten_at !== null) return request.eaten_at;
+        if (
+          request.entry_id === undefined &&
+          request.from_meal === undefined &&
+          request.move_time !== undefined &&
+          row.eaten_at !== null
+        ) {
+          return request.move_time(row.eaten_at);
+        }
+        return null;
+      };
       if (request.entry_id !== undefined) {
         const row = this.findRow(request.entry_id);
         if (row === undefined) {
@@ -157,8 +178,9 @@ export class SqliteLogService implements LogService {
             row,
             request.to_day,
             request.to_meal ?? row.meal,
-            request.eaten_at,
+            newTime(row),
             now,
+            newGroup(row.log_group),
           ),
         ];
       }
@@ -193,8 +215,9 @@ export class SqliteLogService implements LogService {
             row,
             request.to_day,
             request.to_meal ?? row.meal,
-            request.eaten_at,
+            newTime(row),
             now,
+            newGroup(row.log_group),
           ),
         );
     })();
@@ -263,6 +286,7 @@ export class SqliteLogService implements LogService {
     toMeal: Meal,
     eatenAt: string | null,
     now: string,
+    logGroup: string,
   ): LogEntry {
     const id = newId('entry');
     this.db
@@ -288,8 +312,8 @@ export class SqliteLogService implements LogService {
         row.source,
         row.exact_words,
         row.flags_json,
-        null,
-        null,
+        row.logged_from,
+        logGroup,
         now,
         now,
       );
