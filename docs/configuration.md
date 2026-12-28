@@ -25,6 +25,7 @@ For Docker, copy `.env.example` to `deploy/.env` and change the values. Compose 
 | `sources/`       | The food databases that the list names. The backup does not include them        |
 | `food_keys.json` | The old and present keys of the USDA foods. Do not delete it                    |
 | `catalog/`       | The food catalog. You can delete it and build it again                          |
+| `images/`        | The images, without their metadata                                              |
 | `backups/`       | The backups                                                                     |
 
 ## Commands

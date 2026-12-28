@@ -72,5 +72,6 @@ node src/transfer/transfer_command.ts export <folder>
 | `food.csv`   | The food entries, with the columns of the history import, `id` and `eaten_at`    |
 | `daily.csv`  | The totals of each day, the water, and the values that are missing               |
 | `crumb.json` | All data, with the deleted items and the restaurant menus. It contains no tokens |
+| `images/`    | The images that are not deleted, as WebP files                                   |
 
 An export contains your full food history. Keep it in a safe location. An export is not a backup. To restore a server, use a [backup](../deploy/README.md#backup).

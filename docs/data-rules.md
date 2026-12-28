@@ -65,6 +65,18 @@ The search, the learned names and a recipe refresh then use the own food. If you
 
 A saved meal is a list of foods with amounts, for example a usual breakfast. When you log it, each food becomes one entry. Thus you can correct each food alone.
 
+## Use counts
+
+- `times_logged` counts each logged item once, also if it made several entries. Deleted entries do not count.
+- Crumb counts the uses of a saved meal from version 0.4.0. Older entries do not show which saved meal they came from.
+
+## Images
+
+- Crumb turns the picture the correct way and makes it smaller. It keeps no metadata, thus no location and no camera data. It does not keep the original file.
+- A copy of an entry has the same images. The entry of a logged recipe does not get the images of the recipe.
+- Crumb removes an image that no item uses after 24 hours. It removes a deleted image after 30 days.
+- An image of a deleted item stays, because you can restore the item.
+
 ## Water
 
 - Only plain water is in the water log. Tea, milk and other drinks are food.

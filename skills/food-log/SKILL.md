@@ -113,7 +113,8 @@ For the total of one meal, read `meals` in the answer of `get_log`.
 
 1. Name the foods and estimate the portions. Then log them as usual.
 2. The words of the user win over the photo.
-3. For a label, read the kcal and the serving size. Calculate the values for the amount that the user ate.
+3. You cannot upload a photo to Crumb. If a client gives you the ID of an uploaded image, send it in `image_ids`.
+4. For a label, read the kcal and the serving size. Calculate the values for the amount that the user ate.
 
 ## Answer the user
 

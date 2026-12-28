@@ -4,6 +4,22 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+Recipes, own foods, saved meals and entries can have images, and you can sort lists by use.
+
+### Added
+
+- Image upload with `POST /api/images`. Crumb makes a smaller WebP file and a preview, and keeps no metadata. `image_ids` connects images to an item.
+- `times_logged` and `last_logged` for own foods, recipes and saved meals.
+- `sort` for lists of own foods, recipes and saved meals, and `tag` for recipes.
+- The backup, the restore and the export include the images. All backups share one copy of each image.
+
+### Changed
+
+- The key prefix `image` is reserved. A food source cannot use it.
+- Crumb has a new dependency, `sharp`. Build the Docker image again, or run `npm ci`.
+
 ## [0.5.0] - 2026-12-28
 
 You can add many old entries in one call, and an import of your own export adds no duplicates.
@@ -110,7 +126,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/aaron13223/crumb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/aaron13223/crumb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/aaron13223/crumb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aaron13223/crumb/compare/v0.2.0...v0.3.0

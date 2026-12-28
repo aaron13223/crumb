@@ -40,6 +40,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item              |
 | `set_goal`       | `PUT /api/goals`                               | Set daily goals                          |
 | `save_settings`  | `GET /api/settings`, `PUT /api/settings`       | Read or set the meal times and food day  |
+| (none)           | `POST /api/images`, `PATCH /api/images/{id}`   | Add an image, or change its caption      |
+| (none)           | `GET /api/images/{id}`                         | Read an image file                       |
 | `delete_item`    | `DELETE /api/items/{id}`                       | Delete an item                           |
 | `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item                |
 | `list_sources`   | `GET /api/sources`                             | Read the food sources and their licenses |
@@ -118,6 +120,34 @@ Each day in the answer of `get_log` has `meals`, with the nutrients and the firs
 - Crumb learns names from this call only with `learn: true`.
 
 The server does not answer other requests while it does the import. In a test, 500 entries with 50 searches took approximately 1.5 seconds.
+
+## Images
+
+A recipe, an own food, a saved meal and a food entry can have up to ten images.
+
+1. Send the bytes of a JPEG, PNG or WebP file. The maximum is 10 MB and 50 megapixels.
+
+   ```sh
+   curl -X POST http://127.0.0.1:8484/api/images \
+     -H "Authorization: Bearer <token>" \
+     -H "Content-Type: image/jpeg" \
+     --data-binary @photo.jpg
+   ```
+
+2. Send the `id` of the answer in `image_ids` when you save or log an item. An AI agent can also send `image_ids`, but it cannot upload a file through MCP.
+
+- `image_ids` is the full list in order. The first image is the cover. To remove or move an image, send the new list. Without `image_ids`, nothing changes.
+- In `log_food`, the images of the call go to all its entries. The images of an item go to the entries of that item.
+- `GET /api/images/{id}` gives a WebP file of at most 2048 pixels. With `?size=preview`, it gives a file of at most 400 pixels. Each request must have a token.
+- `PATCH /api/images/{id}` changes the caption. `DELETE` and `POST /api/images/{id}/restore` work as for other items.
+
+[Data rules](data-rules.md#images) tells you how Crumb keeps the images.
+
+## Sort and filter a list
+
+`get_item` with `list` can sort own foods, recipes and saved meals. The values of `sort` are `name`, `newest`, `last_eaten` and `most_eaten`. For recipes, `tag` gives only the recipes with that tag.
+
+Each of these items has `times_logged` and `last_logged`. `last_logged` is the time when you last ate it, or the food day if there is no time.
 
 ## Food keys
 

@@ -88,7 +88,14 @@ This does not change the log.
 
 The backup script copies `main.db`, `restaurants.db`, `sources.yaml` and
 `food_keys.json` to `<data folder>/backups/<date-time>/`. It does not copy the
-food databases in `sources/`. Keep your own copy of them. The script examines each copy and writes a manifest
+food databases in `sources/`. Keep your own copy of them.
+
+All backups share one copy of each image in `<data folder>/backups/images/`. A
+backup folder alone does not contain its images. If you move a backup, copy
+`images/` also, next to the backup folder. The script removes an image when no
+backup names it.
+
+The script examines each copy and writes a manifest
 with sizes, hashes and row counts. Only the owner can read the files. The script
 keeps the newest 14 daily backups and 8 weekly backups.
 
@@ -134,7 +141,8 @@ the server runs.
      --entrypoint node crumb \
      deploy/restore.ts /data/backups/<date-time> /data --replace
    ```
-   The script examines the manifest and each hash, and copies the files.
+   The script examines the manifest and each hash, and copies the files and the
+   images.
    With `--replace`, it moves the old files to
    `/data/before-restore-<time>/`. If there are no old files, do not use
    `--replace`.
