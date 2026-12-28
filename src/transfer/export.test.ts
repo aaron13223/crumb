@@ -1046,3 +1046,113 @@ describe('exportAll file modes', () => {
     }
   });
 });
+
+describe('exportAll images', () => {
+  it('writes only the large WebP file of each live image and returns counts', () => {
+    const db = memoryMain();
+    const addImage = db.prepare(
+      `INSERT INTO images
+         (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    addImage.run('image:live000001', 100, 200, 3000, 'Live', NOW, NOW, null);
+    addImage.run('image:deleted001', 50, 60, 700, null, NOW, NOW, NOW);
+    addImage.run('image:live000002', 20, 30, 400, null, NOW, NOW, null);
+
+    const root = makeDir();
+    const source = path.join(root, 'source-images');
+    const out = path.join(root, 'out');
+    fs.mkdirSync(source, {recursive: true});
+    fs.writeFileSync(path.join(source, 'live000001.webp'), 'large-live');
+    fs.writeFileSync(
+      path.join(source, 'live000001.preview.webp'),
+      'preview-live',
+    );
+    fs.writeFileSync(path.join(source, 'deleted001.webp'), 'large-deleted');
+
+    const result = exportAll({main: db, dir: out, imagesDir: source});
+    expect(result).toEqual({imagesWritten: 1, imagesMissing: 1});
+    const imagesDir = path.join(out, 'images');
+    expect(fs.readdirSync(imagesDir)).toEqual(['live000001.webp']);
+    expect(
+      fs.readFileSync(path.join(imagesDir, 'live000001.webp'), 'utf8'),
+    ).toBe('large-live');
+    expect(fs.statSync(imagesDir).mode & 0o777).toBe(0o700);
+    expect(
+      fs.statSync(path.join(imagesDir, 'live000001.webp')).mode & 0o777,
+    ).toBe(0o600);
+  });
+
+  it('copies an image to a temporary name and then renames it', () => {
+    const db = memoryMain();
+    db.prepare(
+      `INSERT INTO images
+         (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+       VALUES (?, 10, 20, 30, NULL, ?, ?, NULL)`,
+    ).run('image:temp000001', NOW, NOW);
+    const root = makeDir();
+    const source = path.join(root, 'source');
+    const out = path.join(root, 'out');
+    fs.mkdirSync(source, {recursive: true});
+    fs.writeFileSync(path.join(source, 'temp000001.webp'), 'temp-image');
+    const rename = vi.spyOn(fs, 'renameSync');
+    try {
+      const result = exportAll({main: db, dir: out, imagesDir: source});
+      expect(result.imagesWritten).toBe(1);
+      const calls = rename.mock.calls.filter(
+        ([, to]) => path.dirname(String(to)) === path.join(out, 'images'),
+      );
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      if (call === undefined) throw new Error('No image rename call.');
+      expect(String(call[0])).toContain('.tmp');
+      expect(path.dirname(String(call[0]))).toBe(path.join(out, 'images'));
+      expect(path.basename(String(call[1]))).toBe('temp000001.webp');
+    } finally {
+      rename.mockRestore();
+    }
+    expect(
+      fs
+        .readdirSync(path.join(out, 'images'))
+        .filter(name => name.includes('.tmp')),
+    ).toEqual([]);
+  });
+
+  it('does not remove files in an existing export folder', () => {
+    const db = memoryMain();
+    db.prepare(
+      `INSERT INTO images
+         (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+       VALUES (?, 10, 20, 30, NULL, ?, ?, NULL)`,
+    ).run('image:new0000001', NOW, NOW);
+    const root = makeDir();
+    const source = path.join(root, 'source');
+    const out = path.join(root, 'out');
+    fs.mkdirSync(source, {recursive: true});
+    fs.writeFileSync(path.join(source, 'new0000001.webp'), 'new-image');
+    fs.mkdirSync(path.join(out, 'images'), {recursive: true});
+    fs.writeFileSync(path.join(out, 'keep.txt'), 'keep');
+    fs.writeFileSync(path.join(out, 'images', 'keep.webp'), 'keep-image');
+    fs.writeFileSync(path.join(out, 'images', 'old.webp'), 'old-image');
+
+    exportAll({main: db, dir: out, imagesDir: source});
+    expect(fs.readFileSync(path.join(out, 'keep.txt'), 'utf8')).toBe('keep');
+    expect(fs.readFileSync(path.join(out, 'images', 'keep.webp'), 'utf8')).toBe(
+      'keep-image',
+    );
+    expect(fs.readFileSync(path.join(out, 'images', 'old.webp'), 'utf8')).toBe(
+      'old-image',
+    );
+    expect(
+      fs.readFileSync(path.join(out, 'images', 'new0000001.webp'), 'utf8'),
+    ).toBe('new-image');
+  });
+
+  it('writes no images folder when imagesDir is absent', () => {
+    const db = memoryMain();
+    const out = path.join(makeDir(), 'out');
+    const result = exportAll({main: db, dir: out});
+    expect(result).toEqual({imagesWritten: 0, imagesMissing: 0});
+    expect(fs.existsSync(path.join(out, 'images'))).toBe(false);
+  });
+});

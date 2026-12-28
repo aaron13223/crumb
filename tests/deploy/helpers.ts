@@ -198,3 +198,37 @@ export function expectedTableCounts(file: string): Record<string, number> {
 export function fileHash(file: string): string {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
+
+/** File names of the large and preview files of one image ID. */
+export function imageNames(id: string): {full: string; preview: string} {
+  const stem = id.slice('image:'.length);
+  return {full: `${stem}.webp`, preview: `${stem}.preview.webp`};
+}
+
+/** Writes both files of one image into an image folder. */
+export function writeImageFiles(
+  imagesDir: string,
+  id: string,
+  full: string,
+  preview: string,
+): void {
+  fs.mkdirSync(imagesDir, {recursive: true, mode: 0o700});
+  fs.chmodSync(imagesDir, 0o700);
+  const names = imageNames(id);
+  fs.writeFileSync(path.join(imagesDir, names.full), full);
+  fs.writeFileSync(path.join(imagesDir, names.preview), preview);
+}
+
+/** Inserts one image row into a main database. */
+export function seedImage(
+  db: Database.Database,
+  id: string,
+  deleted = false,
+): void {
+  const now = '2026-12-27T07:35:00.000Z';
+  db.prepare(
+    `INSERT INTO images
+       (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+     VALUES (?, 640, 480, 1024, 'Test image', ?, ?, ?)`,
+  ).run(id, now, now, deleted ? now : null);
+}

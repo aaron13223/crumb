@@ -6,6 +6,7 @@ import Database from 'better-sqlite3';
 import {
   BACKUP_DATABASES,
   BACKUP_FILES,
+  IMAGE_FOLDER,
   backupTimestamp,
   readManifest,
   sha256File,
@@ -13,6 +14,7 @@ import {
 import type {
   BackupDatabase,
   BackupFile,
+  BackupImageFileInfo,
   BackupManifest,
 } from './backup_manifest.ts';
 
@@ -63,6 +65,27 @@ function checkBackupEntry(
   }
 }
 
+function checkImageEntry(
+  imagesDir: string,
+  name: string,
+  info: BackupImageFileInfo,
+): void {
+  const file = path.join(imagesDir, name);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    throw new Error(`Backup is missing image ${name} in ${imagesDir}.`);
+  }
+  if (fs.statSync(file).size !== info.size) {
+    throw new Error(
+      `Backup image size for ${name} does not match the manifest.`,
+    );
+  }
+  if (sha256File(file) !== info.sha256) {
+    throw new Error(
+      `Backup image hash for ${name} does not match the manifest.`,
+    );
+  }
+}
+
 function validateBackupFolder(folder: string): BackupManifest {
   const manifest = readManifest(folder);
   for (const [name, info] of Object.entries(manifest.databases)) {
@@ -72,6 +95,10 @@ function validateBackupFolder(folder: string): BackupManifest {
   for (const [name, info] of Object.entries(manifest.files ?? {})) {
     if (info === undefined) continue;
     checkBackupEntry(folder, name, info);
+  }
+  const imagesDir = path.join(path.dirname(folder), IMAGE_FOLDER);
+  for (const [name, info] of Object.entries(manifest.images ?? {})) {
+    checkImageEntry(imagesDir, name, info);
   }
   return manifest;
 }
@@ -88,13 +115,15 @@ async function serverAnswers(healthUrl: string): Promise<boolean> {
   }
 }
 
-function existingTargetFiles(
+function existingTargetEntries(
   dataDir: string,
   controlFiles: readonly BackupFile[],
 ): string[] {
-  return [...TARGET_FILES, ...controlFiles].filter(name =>
-    fs.existsSync(path.join(dataDir, name)),
-  );
+  const names = [...TARGET_FILES, ...controlFiles];
+  if (fs.existsSync(path.join(dataDir, IMAGE_FOLDER))) {
+    names.push(IMAGE_FOLDER);
+  }
+  return names.filter(name => fs.existsSync(path.join(dataDir, name)));
 }
 
 function makeAsideFolder(dataDir: string, now: Date): string {
@@ -119,7 +148,7 @@ function rollbackRestore(
 ): void {
   for (const name of copied) {
     try {
-      fs.rmSync(path.join(dataDir, name), {force: true});
+      fs.rmSync(path.join(dataDir, name), {recursive: true, force: true});
     } catch {
       continue;
     }
@@ -180,7 +209,7 @@ export async function restoreBackup(
   const controlFiles = BACKUP_FILES.filter(
     name => manifestFiles[name] !== undefined,
   );
-  const existing = existingTargetFiles(dataDir, controlFiles);
+  const existing = existingTargetEntries(dataDir, controlFiles);
   if (existing.length > 0 && options.replace !== true) {
     throw new Error(
       `Target ${dataDir} already has ${existing.join(', ')}. ` +
@@ -194,6 +223,10 @@ export async function restoreBackup(
   const moved: string[] = [];
   const copied: string[] = [];
   const restored: BackupDatabase[] = [];
+  const imageEntries = Object.entries(manifest.images ?? {}).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  const sharedImagesDir = path.join(path.dirname(backupDir), IMAGE_FOLDER);
   try {
     if (!dataDirExisted) {
       fs.mkdirSync(dataDir, {recursive: true, mode: 0o700});
@@ -227,6 +260,21 @@ export async function restoreBackup(
         fs.constants.COPYFILE_EXCL,
       );
       fs.chmodSync(dest, 0o600);
+    }
+    if (imageEntries.length > 0) {
+      const destDir = path.join(dataDir, IMAGE_FOLDER);
+      copied.push(IMAGE_FOLDER);
+      fs.mkdirSync(destDir, {recursive: true, mode: 0o700});
+      fs.chmodSync(destDir, 0o700);
+      for (const [name] of imageEntries) {
+        const dest = path.join(destDir, name);
+        fs.copyFileSync(
+          path.join(sharedImagesDir, name),
+          dest,
+          fs.constants.COPYFILE_EXCL,
+        );
+        fs.chmodSync(dest, 0o600);
+      }
     }
     for (const name of restored) {
       assertIntegrity(path.join(dataDir, name));
