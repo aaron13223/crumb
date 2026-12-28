@@ -60,6 +60,7 @@ const FOOD = foodItem();
 const OWN_FOOD = {
   ...FOOD,
   id: 'own:testfood01',
+  replaces: null,
   source_url: null,
   deleted: false,
   created_at: NOW,
@@ -250,6 +251,7 @@ const GET_LOG_OUTPUT = {
 const SAVE_RECIPE_OUTPUT = {
   recipe: RECIPE,
   changes: [],
+  not_refreshed: [],
 } satisfies ReturnType<Crumb['saveRecipe']>;
 
 const SET_GOAL_OUTPUT = {
@@ -347,6 +349,11 @@ class FakeCrumb implements Crumb {
   deleteItem(input: InputOf<'deleteItem'>): ReturnType<Crumb['deleteItem']> {
     this.record('deleteItem', input);
     return this.removeResult;
+  }
+
+  listSources(): ReturnType<Crumb['listSources']> {
+    this.record('listSources', undefined);
+    return {built_at: null, sources: []};
   }
 
   restoreItem(input: InputOf<'restoreItem'>): ReturnType<Crumb['restoreItem']> {

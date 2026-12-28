@@ -8,7 +8,11 @@ import type {
 } from '../../schemas/common.ts';
 import type {FoodItem, OwnFood, SaveFoodInput} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
-import type {FindQuery} from '../contracts/food_lookup.ts';
+import type {
+  FindQuery,
+  FoodLookup,
+  Replacements,
+} from '../contracts/food_lookup.ts';
 import type {FoodService, ListQuery, Page} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
@@ -27,6 +31,7 @@ interface OwnFoodRow {
   readonly estimate: number;
   readonly source_url: string | null;
   readonly source_note: string | null;
+  readonly replaces: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -34,8 +39,8 @@ interface OwnFoodRow {
 
 const SELECT_OWN_FOOD = `
   SELECT id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
-         serving_weights_json, estimate, source_url, source_note, created_at,
-         updated_at, deleted_at
+         serving_weights_json, estimate, source_url, source_note, replaces,
+         created_at, updated_at, deleted_at
   FROM own_foods
 `;
 
@@ -80,6 +85,7 @@ function rowToOwnFood(row: OwnFoodRow): OwnFood {
     flags: [],
     source_note: row.source_note,
     id: row.id,
+    replaces: row.replaces,
     source_url: row.source_url,
     deleted: row.deleted_at !== null,
     created_at: row.created_at,
@@ -123,15 +129,33 @@ function requireName(name: string, message: string): void {
   }
 }
 
+/** What own foods must know about catalog foods. */
+export interface FoodServiceDeps {
+  /** Finds the catalog food for `copy_from` and `replaces`. */
+  readonly foods: FoodLookup;
+  readonly replacements: Replacements;
+}
+
+const NO_CATALOG: FoodServiceDeps = {
+  foods: {get: () => null},
+  replacements: {ownKeyFor: () => null, keysOf: key => [key]},
+};
+
 /** Own foods in `main.db`. Also a provider for search over them. */
 export class SqliteFoodService implements FoodService {
   readonly kinds: readonly FoodKind[] = ['own'];
   private readonly db: Database.Database;
   private readonly clock: Clock;
+  protected readonly deps: FoodServiceDeps;
 
-  constructor(db: Database.Database, clock: Clock) {
+  constructor(
+    db: Database.Database,
+    clock: Clock,
+    deps: FoodServiceDeps = NO_CATALOG,
+  ) {
     this.db = db;
     this.clock = clock;
+    this.deps = deps;
   }
 
   save(input: SaveFoodInput): OwnFood {

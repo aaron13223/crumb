@@ -84,6 +84,20 @@ export interface LearnedNames {
   list(): LearnedName[];
 }
 
+/** Own foods that replace catalog foods, and the keys that are one food. */
+export interface Replacements {
+  /**
+   * The key of the live own food that replaces this catalog food, or null. An
+   * old key and the present key of a food give the same result.
+   */
+  ownKeyFor(catalogKey: string): string | null;
+  /**
+   * All keys whose log history belongs to this food, the given key first. For
+   * an own food with `replaces`, that includes the keys of the catalog food.
+   */
+  keysOf(foodKey: string): readonly string[];
+}
+
 /** Finds foods over all providers and decides if the first one is sure. */
 export interface SearchService {
   search(input: SearchFoodInput): SearchFoodOutput;

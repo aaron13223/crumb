@@ -5,6 +5,7 @@ import type {
   CatalogFood,
   CatalogImporter,
   ImportCounts,
+  InputFile,
 } from '../../core/contracts/catalog.ts';
 import {normalizeText} from '../../core/text/normalize.ts';
 import type {Nutrients, ServingWeight} from '../../schemas/common.ts';
@@ -743,6 +744,15 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
   };
 }
 
+/** Files that the importer reads in each USDA folder. */
+const SHARED_FILES = [
+  'food.csv',
+  'food_nutrient.csv',
+  'food_portion.csv',
+  'measure_unit.csv',
+  'nutrient.csv',
+] as const;
+
 /** Imports SR Legacy and Foundation USDA CSV folders as catalog foods. */
 export class UsdaImporter implements CatalogImporter {
   readonly source: 'usda' = 'usda';
@@ -768,6 +778,22 @@ export class UsdaImporter implements CatalogImporter {
       this.recordCounts('sr', srResult);
     }
     return [...(srResult?.foods ?? []), ...(foundationResult?.foods ?? [])];
+  }
+
+  inputFiles(): readonly InputFile[] {
+    const files: InputFile[] = [];
+    const add = (prefix: string, dir: string | undefined, list: string) => {
+      if (dir === undefined) return;
+      for (const name of [list, ...SHARED_FILES]) {
+        const file = path.join(dir, name);
+        if (fs.existsSync(file)) {
+          files.push({name: `${prefix}/${name}`, path: file});
+        }
+      }
+    };
+    add('sr_legacy', this.srLegacyDir, 'sr_legacy_food.csv');
+    add('foundation', this.foundationDir, 'foundation_food.csv');
+    return files;
   }
 
   counts(): ImportCounts {

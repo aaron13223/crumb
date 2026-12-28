@@ -7,6 +7,7 @@ import {FIXTURE_FOODS} from '../../tests/fixtures/catalog.ts';
 import type {
   CatalogFood,
   CatalogImporter,
+  CatalogSource,
   ImportCounts,
 } from '../core/contracts/catalog.ts';
 import {buildCatalog} from './build_catalog.ts';
@@ -21,31 +22,47 @@ function tempDir(): string {
   return dir;
 }
 
-function fakeImporter(
+function sourceOf(importer: CatalogImporter): CatalogSource {
+  return {
+    importer,
+    info: {
+      type: 'food_file',
+      name: `Invented ${importer.source}`,
+      version: null,
+      license: null,
+      attribution: null,
+      url: null,
+    },
+  };
+}
+
+function fakeSource(
   source: string,
   foods: readonly CatalogFood[],
   reported: ImportCounts,
-): CatalogImporter {
+): CatalogSource {
   let counts: ImportCounts = {};
-  return {
+  return sourceOf({
     source,
+    inputFiles: () => [],
     *foods() {
       yield* foods;
       counts = reported;
     },
     counts: () => counts,
-  };
+  });
 }
 
-function failingImporter(): CatalogImporter {
-  return {
+function failingSource(): CatalogSource {
+  return sourceOf({
     source: 'demo',
+    inputFiles: () => [],
     *foods() {
       yield FIXTURE_FOODS[0] as CatalogFood;
       throw new Error('broken source');
     },
     counts: () => ({foods_seen: 1}),
-  };
+  });
 }
 
 const DEMO_FOODS = FIXTURE_FOODS.filter(food =>
@@ -72,9 +89,9 @@ describe('buildCatalog', () => {
     const dir = tempDir();
     const now = new Date('2026-01-02T03:04:05.000Z');
     const report = buildCatalog({
-      importers: [
-        fakeImporter('demo', DEMO_FOODS, {foods_seen: DEMO_FOODS.length}),
-        fakeImporter('usda', USDA_FOODS, {foods_seen: USDA_FOODS.length}),
+      sources: [
+        fakeSource('demo', DEMO_FOODS, {foods_seen: DEMO_FOODS.length}),
+        fakeSource('usda', USDA_FOODS, {foods_seen: USDA_FOODS.length}),
       ],
       dir,
       now,
@@ -137,7 +154,7 @@ describe('buildCatalog', () => {
   it('keeps the previous file and removes older catalogs', () => {
     const dir = tempDir();
     const first = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 1})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 1})],
       dir,
       now: new Date('2026-01-02T00:00:00.000Z'),
     });
@@ -147,7 +164,7 @@ describe('buildCatalog', () => {
     fs.writeFileSync(unrelated, 'keep me');
 
     const second = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 2})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 2})],
       dir,
       now: new Date('2026-01-03T00:00:00.000Z'),
     });
@@ -167,12 +184,12 @@ describe('buildCatalog', () => {
     const dir = tempDir();
     const now = new Date('2026-01-02T00:00:00.000Z');
     const first = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 1})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 1})],
       dir,
       now,
     });
     const second = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 2})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 2})],
       dir,
       now,
     });
@@ -185,14 +202,14 @@ describe('buildCatalog', () => {
   it('refuses a catalog with no foods and leaves the present catalog alone', () => {
     const dir = tempDir();
     const first = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 1})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 1})],
       dir,
       now: new Date('2026-01-02T00:00:00.000Z'),
     });
     const before = fs.readFileSync(path.join(dir, 'current.json'), 'utf8');
     expect(() =>
       buildCatalog({
-        importers: [fakeImporter('catalog', [], {foods_seen: 0})],
+        sources: [fakeSource('catalog', [], {foods_seen: 0})],
         dir,
         now: new Date('2026-01-03T00:00:00.000Z'),
       }),
@@ -210,14 +227,14 @@ describe('buildCatalog', () => {
   it('removes the temporary file when an importer fails', () => {
     const dir = tempDir();
     const first = buildCatalog({
-      importers: [fakeImporter('demo', DEMO_FOODS, {foods_seen: 1})],
+      sources: [fakeSource('demo', DEMO_FOODS, {foods_seen: 1})],
       dir,
       now: new Date('2026-01-02T00:00:00.000Z'),
     });
     const before = fs.readFileSync(path.join(dir, 'current.json'), 'utf8');
     expect(() =>
       buildCatalog({
-        importers: [failingImporter()],
+        sources: [failingSource()],
         dir,
         now: new Date('2026-01-03T00:00:00.000Z'),
       }),

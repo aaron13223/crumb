@@ -180,6 +180,7 @@ function ownFood(changes: Partial<OwnFood> = {}): OwnFood {
   return {
     ...foodItem(),
     id: 'own:testfood01',
+    replaces: null,
     source_url: null,
     deleted: false,
     created_at: NOW,
@@ -272,12 +273,17 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
     next_cursor: null,
   } satisfies GetLogOutput,
   saveFood: ownFood(),
-  saveRecipe: {recipe: recipe(), changes: []} satisfies SaveRecipeOutput,
+  saveRecipe: {
+    recipe: recipe(),
+    changes: [],
+    not_refreshed: [],
+  } satisfies SaveRecipeOutput,
   saveMeal: savedMeal(),
   saveMenuItem: menuItem(),
   setGoal: {goals: [goal()]} satisfies SetGoalOutput,
   deleteItem: removeOutput(true),
   restoreItem: removeOutput(false),
+  listSources: {built_at: null, sources: []},
 };
 
 class FakeCrumb implements Crumb {
@@ -350,6 +356,10 @@ class FakeCrumb implements Crumb {
 
   deleteItem(input: Parameters<Crumb['deleteItem']>[0]) {
     return this.run('deleteItem', input, DEFAULT_OUTPUTS.deleteItem);
+  }
+
+  listSources() {
+    return this.run('listSources', {}, DEFAULT_OUTPUTS.listSources);
   }
 
   restoreItem(input: Parameters<Crumb['restoreItem']>[0]) {

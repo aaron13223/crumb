@@ -7,6 +7,7 @@ import {
   foodItem,
   memoryMain,
   nutrients,
+  noReplacements,
 } from '../../../tests/fixtures/core.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
@@ -35,6 +36,7 @@ function setup(initialFoods: FoodItem[] = [foodItem()]): {
     },
   };
   const service = new SqliteRecipeService({
+    replacements: noReplacements,
     db,
     clock,
     foods: lookup,

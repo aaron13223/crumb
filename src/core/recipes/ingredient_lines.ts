@@ -12,7 +12,11 @@ import type {
   NutrientChange,
 } from '../../schemas/recipes.ts';
 import {CrumbError} from '../contracts/errors.ts';
-import type {FoodLookup, PortionService} from '../contracts/food_lookup.ts';
+import type {
+  FoodLookup,
+  PortionService,
+  Replacements,
+} from '../contracts/food_lookup.ts';
 import {newId} from '../db/ids.ts';
 import {
   nutrientsForPortion,
@@ -25,6 +29,8 @@ import {
 export interface IngredientLineDeps {
   readonly foods: FoodLookup;
   readonly portions: PortionService;
+  /** Used by a refresh. Absent for lines that have no refresh. */
+  readonly replacements?: Replacements;
 }
 
 /** Lines after a nutrient refresh, with what changed. */

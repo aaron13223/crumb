@@ -1,5 +1,9 @@
-/** @fileoverview Creates the list of catalog importers. */
-import type {CatalogImporter} from '../core/contracts/catalog.ts';
+/** @fileoverview Creates the sources of a build from the command options. */
+import type {
+  CatalogImporter,
+  CatalogSource,
+} from '../core/contracts/catalog.ts';
+import type {SourceType} from '../schemas/sources.ts';
 import {FoodFileImporter} from '../sources/food_file/food_file_importer.ts';
 import {UsdaImporter} from '../sources/usda/usda_importer.ts';
 
@@ -12,25 +16,48 @@ export interface ImporterInputs {
   readonly foodFiles: readonly string[];
 }
 
-/** Creates the importer of every source that is given. */
-export function createImporters(inputs: ImporterInputs): CatalogImporter[] {
-  const importers: CatalogImporter[] = inputs.foodFiles.map(
-    file => new FoodFileImporter(file),
-  );
-  if (inputs.usdaSrLegacy !== null || inputs.usdaFoundation !== null) {
-    importers.push(
-      new UsdaImporter({
-        srLegacyDir: inputs.usdaSrLegacy ?? undefined,
-        foundationDir: inputs.usdaFoundation ?? undefined,
-      }),
-    );
-  }
-  const sources = importers.map(importer => importer.source);
-  const repeated = sources.find((name, i) => sources.indexOf(name) !== i);
+function plainSource(
+  importer: CatalogImporter,
+  type: SourceType,
+  name: string,
+): CatalogSource {
+  return {
+    importer,
+    info: {
+      type,
+      name,
+      version: null,
+      license: null,
+      attribution: null,
+      url: null,
+    },
+  };
+}
+
+/** Throws when two sources have the same key prefix. */
+export function requireOwnPrefixes(sources: readonly CatalogSource[]): void {
+  const prefixes = sources.map(({importer}) => importer.source);
+  const repeated = prefixes.find((name, i) => prefixes.indexOf(name) !== i);
   if (repeated !== undefined) {
     throw new Error(
       `Two food databases have the prefix "${repeated}". Give each database its own prefix.`,
     );
   }
-  return importers;
+}
+
+/** Creates every source that is given. The order is the priority. */
+export function createSources(inputs: ImporterInputs): CatalogSource[] {
+  const sources = inputs.foodFiles.map(file => {
+    const importer = new FoodFileImporter(file);
+    return plainSource(importer, 'food_file', importer.source);
+  });
+  if (inputs.usdaSrLegacy !== null || inputs.usdaFoundation !== null) {
+    const importer = new UsdaImporter({
+      srLegacyDir: inputs.usdaSrLegacy ?? undefined,
+      foundationDir: inputs.usdaFoundation ?? undefined,
+    });
+    sources.push(plainSource(importer, 'usda', 'USDA FoodData Central'));
+  }
+  requireOwnPrefixes(sources);
+  return sources;
 }

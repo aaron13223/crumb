@@ -12,6 +12,7 @@ import type {
   FoodProvider,
   LearnedNames,
   PortionService,
+  Replacements,
   SearchService,
   Synonyms,
 } from '../contracts/food_lookup.ts';
@@ -29,6 +30,7 @@ export interface FoodSearchOptions {
   readonly synonyms: Synonyms;
   readonly learned: LearnedNames;
   readonly eatenBefore: EatenBefore;
+  readonly replacements: Replacements;
 }
 
 /** Rivals to compare for "one clear winner", also when few are returned. */
@@ -111,6 +113,7 @@ export class FoodSearchService implements SearchService {
   private readonly synonyms: Synonyms;
   private readonly learned: LearnedNames;
   private readonly eatenBefore: EatenBefore;
+  private readonly replacements: Replacements;
 
   constructor(options: FoodSearchOptions) {
     this.providers = options.providers;
@@ -118,6 +121,7 @@ export class FoodSearchService implements SearchService {
     this.synonyms = options.synonyms;
     this.learned = options.learned;
     this.eatenBefore = options.eatenBefore;
+    this.replacements = options.replacements;
   }
 
   search(input: SearchFoodInput): SearchFoodOutput {
@@ -215,7 +219,9 @@ export class FoodSearchService implements SearchService {
         !dryDemoted &&
         (item.match === 'exact' ||
           (item.match === 'words' && isExactName(food, normalized)));
-      const eaten = this.eatenBefore.get(food.food_key);
+      const eaten = this.eatenBefore.get(
+        this.replacements.keysOf(food.food_key),
+      );
       rows.push({
         candidate,
         sourceIndex: item.sourceIndex,

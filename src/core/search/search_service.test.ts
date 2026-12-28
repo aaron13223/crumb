@@ -18,6 +18,7 @@ import {
   foodItem,
   memoryMain,
   nutrients,
+  noReplacements,
 } from '../../../tests/fixtures/core.ts';
 import {CatalogProvider} from './catalog_provider.ts';
 import type {EatenBefore, EatenHistory} from './eaten_before.ts';
@@ -101,8 +102,8 @@ function testFood(
 
 function eatenFrom(values: Record<string, EatenHistory>): EatenBefore {
   return {
-    get(foodKey) {
-      return values[foodKey] ?? null;
+    get(foodKeys) {
+      return values[foodKeys[0] ?? ''] ?? null;
     },
   };
 }
@@ -125,6 +126,7 @@ function fixtureService(
     options.eatenBefore ??
     (options.db === undefined ? eatenFrom({}) : new SqliteEatenBefore(db));
   const service = new FoodSearchService({
+    replacements: noReplacements,
     providers: [new CatalogProvider(fixtureCatalog())],
     portions: options.portions ?? defaultingPortions,
     synonyms,
@@ -215,6 +217,7 @@ describe('FoodSearchService with the fixture catalog', () => {
     const onlyRum = FIXTURE_FOODS.filter(food => food.food_key === 'demo:26');
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [new CatalogProvider(fixtureCatalog(onlyRum))],
       portions: defaultingPortions,
       synonyms,
@@ -297,6 +300,7 @@ describe('FoodSearchService with the fixture catalog', () => {
     );
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [provider],
       portions: defaultingPortions,
       synonyms,
@@ -324,6 +328,7 @@ describe('FoodSearchService with the fixture catalog', () => {
       );
       const db = memoryMain();
       const service = new FoodSearchService({
+        replacements: noReplacements,
         providers: [provider],
         portions: defaultingPortions,
         synonyms,
@@ -398,6 +403,7 @@ describe('FoodSearchService ordering and providers', () => {
     ];
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,
@@ -420,6 +426,7 @@ describe('FoodSearchService ordering and providers', () => {
     ];
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,
@@ -442,6 +449,7 @@ describe('FoodSearchService ordering and providers', () => {
     ];
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,
@@ -469,6 +477,7 @@ describe('FoodSearchService ordering and providers', () => {
       fixedProvider(['catalog'], [testFood('demo:100', 'Dal', 'catalog')]),
     ];
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,
@@ -498,6 +507,7 @@ describe('FoodSearchService ordering and providers', () => {
     ];
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,
@@ -514,6 +524,7 @@ describe('FoodSearchService ordering and providers', () => {
     ]);
 
     const recent = new FoodSearchService({
+      replacements: noReplacements,
       providers: [catalogProvider],
       portions: defaultingPortions,
       synonyms,
@@ -558,6 +569,7 @@ describe('FoodSearchService ordering and providers', () => {
     };
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [provider],
       portions: defaultingPortions,
       synonyms,
@@ -578,6 +590,7 @@ describe('FoodSearchService ordering and providers', () => {
       },
     };
     const wordService = new FoodSearchService({
+      replacements: noReplacements,
       providers: [wordProvider],
       portions: defaultingPortions,
       synonyms,
@@ -605,6 +618,7 @@ describe('FoodSearchService ordering and providers', () => {
     });
     const provider = fixedProvider(['own'], [], [deleted]);
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [provider],
       portions: defaultingPortions,
       synonyms,
@@ -626,6 +640,7 @@ describe('FoodSearchService ordering and providers', () => {
     });
     const catalog = new CatalogProvider(fixtureCatalog());
     const catalogService = new FoodSearchService({
+      replacements: noReplacements,
       providers: [catalog],
       portions: defaultingPortions,
       synonyms,
@@ -651,6 +666,7 @@ describe('FoodSearchService ordering and providers', () => {
       corrected: true,
     });
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [new CatalogProvider(fixtureCatalog())],
       portions: defaultingPortions,
       synonyms,
@@ -685,6 +701,7 @@ describe('FoodSearchService ordering and providers', () => {
       corrected: true,
     });
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [new CatalogProvider(fixtureCatalog())],
       portions: defaultingPortions,
       synonyms,
@@ -718,6 +735,7 @@ describe('FoodSearchService ordering and providers', () => {
     });
     const db = memoryMain();
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [
         provider('own', 'own:aaaaaaaaaa', 'Dal Own'),
         provider('catalog', 'demo:100', 'Dal Catalog'),
@@ -750,6 +768,7 @@ describe('FoodSearchService speed', () => {
       });
     }
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [new CatalogProvider(fixtureCatalog(foods))],
       portions: defaultingPortions,
       synonyms,
@@ -780,6 +799,7 @@ describe('FoodSearchService speed', () => {
 describe('FoodSearchService safety of a sure match', () => {
   function serviceOver(providers: FoodProvider[]): FoodSearchService {
     return new FoodSearchService({
+      replacements: noReplacements,
       providers,
       portions: defaultingPortions,
       synonyms,

@@ -5,11 +5,18 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import type {
   CatalogFood,
-  CatalogImporter,
+  CatalogSource,
   ImportCounts,
+  KeyHistory,
+  NameChange,
 } from '../core/contracts/catalog.ts';
-import {writeCatalog} from '../core/db/catalog_writer.ts';
+import {
+  writeCatalog,
+  writeOldKeys,
+  writeSources,
+} from '../core/db/catalog_writer.ts';
 import {migrate} from '../core/db/migrate.ts';
+import {hashInputFiles} from './source_hash.ts';
 
 const CURRENT_FILE = 'current.json';
 const CATALOG_FILE = /^catalog-.+\.db$/;
@@ -34,6 +41,8 @@ export interface BuildReport {
   readonly previous: string | null;
   /** Older catalog files removed after the swap. */
   readonly removed: readonly string[];
+  /** Old keys that are not connected, because the name changed too. */
+  readonly nameChanged: readonly NameChange[];
 }
 
 function timestampOf(now: Date): string {
@@ -119,7 +128,10 @@ function removeOlderCatalogs(
  * old catalog and `current.json` stay, and the temporary file is removed.
  */
 export function buildCatalog(options: {
-  readonly importers: readonly CatalogImporter[];
+  /** The order is the priority. */
+  readonly sources: readonly CatalogSource[];
+  /** Gives the old keys. Without it, the catalog has none. */
+  readonly keyHistory?: KeyHistory;
   readonly dir: string;
   readonly now: Date;
 }): BuildReport {
@@ -143,16 +155,34 @@ export function buildCatalog(options: {
     migrate(db, 'catalog');
 
     function* allFoods(): Iterable<CatalogFood> {
-      for (const importer of options.importers) {
-        yield* importer.foods();
+      for (const {importer} of options.sources) {
+        for (const food of importer.foods()) {
+          options.keyHistory?.add(food);
+          yield food;
+        }
         sourceCounts[importer.source] = importer.counts();
       }
     }
 
-    const foods = writeCatalog(db, allFoods());
+    const foods = writeCatalog(
+      db,
+      allFoods(),
+      options.sources.map(({importer}) => importer.source),
+    );
     if (foods === 0) {
       throw new Error('Catalog build refused: no foods were imported.');
     }
+
+    writeSources(
+      db,
+      options.sources.map(({info, importer}) => ({
+        ...info,
+        prefix: importer.source,
+        sha256: hashInputFiles(importer.inputFiles()),
+      })),
+    );
+    const history = options.keyHistory?.result();
+    if (history !== undefined) writeOldKeys(db, history.old_keys);
 
     const insertInfo = db.prepare(
       'INSERT INTO catalog_info (key, value) VALUES (?, ?)',
@@ -175,6 +205,7 @@ export function buildCatalog(options: {
     const bytes = fs.statSync(temporary).size;
     db.close();
     db = null;
+    options.keyHistory?.save();
     fs.renameSync(temporary, finalPath);
     finalCreated = true;
     writeCurrentAtomic(dir, finalName);
@@ -196,6 +227,7 @@ export function buildCatalog(options: {
       durationMs: Math.round(performance.now() - started),
       previous,
       removed,
+      nameChanged: history?.name_changed ?? [],
     };
   } catch (error) {
     if (db !== null && db.open) db.close();

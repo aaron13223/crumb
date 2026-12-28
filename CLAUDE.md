@@ -24,7 +24,7 @@ Self-hosted food log for one user: food search, log, water, recipes and goals. R
 - Throw `CrumbError` for a mistake that the client can correct. The message says how.
 - Google TypeScript style: file names in snake_case, a JSDoc comment on each export, `private` and not `#`. No default export, no `any`, no `!`.
 - Tests are next to the code (`x.test.ts`) and use invented data.
-- Crumb does not depend on one food database. Do not add code, data or names of a private database. Such a database comes in through a food file (`docs/food-sources.md`).
+- Crumb does not depend on one food database. The repository can contain importer code for a database, and its name. It must not contain food data from it. A database without an importer comes in through a food file (`docs/food-sources.md`).
 - The repository is public. Do not commit personal data, private paths, email addresses, secrets or food databases. `plans/` is local and not in Git.
 - `npm run check` (format, lint, types, text, tests) must pass. `npx prettier --write <file>` corrects the format.
 

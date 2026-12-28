@@ -2,7 +2,9 @@
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {buildCatalog} from './build_catalog.ts';
-import {createImporters} from './importers.ts';
+import {createSources} from './importers.ts';
+import {FileKeyHistory} from './key_history.ts';
+import {findMissingKeys} from './missing_keys.ts';
 
 const USAGE =
   'Usage: npm run catalog:build -- [--usda-sr <folder>] ' +
@@ -23,18 +25,26 @@ function defaultDir(): string {
 function main(): void {
   try {
     const {values} = parseArgs({options: OPTIONS});
-    const importers = createImporters({
+    const sources = createSources({
       foodFiles: values.db ?? [],
       usdaSrLegacy: values['usda-sr'] ?? null,
       usdaFoundation: values['usda-foundation'] ?? null,
     });
-    if (importers.length === 0) throw new Error(USAGE);
+    if (sources.length === 0) throw new Error(USAGE);
+    const dir = path.resolve(values.dir ?? defaultDir());
+    // The data folder contains the catalog folder.
+    const dataDir = path.dirname(dir);
     const report = buildCatalog({
-      importers,
-      dir: values.dir ?? defaultDir(),
+      sources,
+      keyHistory: new FileKeyHistory(path.join(dataDir, 'food_keys.json')),
+      dir,
       now: new Date(),
     });
-    console.log(JSON.stringify(report, null, 2));
+    const missingKeys = findMissingKeys({
+      mainDb: path.join(dataDir, 'main.db'),
+      catalog: report.path,
+    });
+    console.log(JSON.stringify({...report, missingKeys}, null, 2));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

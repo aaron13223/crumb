@@ -9,6 +9,7 @@ import type {
   CatalogFood,
   CatalogImporter,
   ImportCounts,
+  InputFile,
 } from '../../core/contracts/catalog.ts';
 import {
   catalogKeySchema,
@@ -96,6 +97,10 @@ export class FoodFileImporter implements CatalogImporter {
       yield food;
     }
     this.resultCounts = counts;
+  }
+
+  inputFiles(): readonly InputFile[] {
+    return [{name: 'foods.jsonl', path: this.file}];
   }
 
   counts(): ImportCounts {

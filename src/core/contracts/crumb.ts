@@ -33,6 +33,7 @@ import type {
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+import type {ListSourcesOutput} from '../../schemas/sources.ts';
 
 /**
  * REST and MCP call only this. Input is already parsed by its Zod schema, so
@@ -54,4 +55,5 @@ export interface Crumb {
   setGoal(input: SetGoalInput): SetGoalOutput;
   deleteItem(input: DeleteItemInput): RemoveOutput;
   restoreItem(input: RestoreItemInput): RemoveOutput;
+  listSources(): ListSourcesOutput;
 }

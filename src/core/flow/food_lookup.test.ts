@@ -1,5 +1,9 @@
 import {describe, expect, it} from 'vitest';
-import {FixedClock, memoryMain} from '../../../tests/fixtures/core.ts';
+import {
+  FixedClock,
+  memoryMain,
+  noReplacements,
+} from '../../../tests/fixtures/core.ts';
 import {fixtureCatalog} from '../../../tests/fixtures/catalog.ts';
 import {CatalogProvider} from '../search/catalog_provider.ts';
 import {SqliteFoodService} from '../foods/food_service.ts';
@@ -38,6 +42,7 @@ describe('ProviderFoodLookup', () => {
     lookup.add(foods);
     const portions = new RulePortionService(loadPortionRules());
     const recipes = new SqliteRecipeService({
+      replacements: noReplacements,
       db: main,
       clock,
       foods: lookup,

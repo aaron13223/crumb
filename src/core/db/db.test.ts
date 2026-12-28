@@ -10,14 +10,15 @@ import {newId} from './ids.ts';
 import {migrate} from './migrate.ts';
 
 describe('migrate', () => {
-  it.each(['main', 'restaurants', 'catalog'] as const)(
-    'creates %s once',
-    name => {
-      const db = new Database(':memory:');
-      expect(migrate(db, name)).toBe(1);
-      expect(migrate(db, name)).toBe(0);
-    },
-  );
+  it.each([
+    ['main', 2],
+    ['restaurants', 1],
+    ['catalog', 2],
+  ] as const)('creates %s once', (name, files) => {
+    const db = new Database(':memory:');
+    expect(migrate(db, name)).toBe(files);
+    expect(migrate(db, name)).toBe(0);
+  });
 
   it('refuses a database from a newer version', () => {
     const db = new Database(':memory:');

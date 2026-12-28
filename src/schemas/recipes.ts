@@ -122,10 +122,20 @@ export const nutrientChangeSchema = z.object({
   after: z.number().nullable(),
 });
 
+/** Schema of: ingredient that a refresh did not change. */
+export const notRefreshedSchema = z.object({
+  ingredient: z.string(),
+  food_key: foodKeySchema,
+  reason: z.enum(['missing', 'deleted']),
+});
+
 /** Schema of: save recipe output. */
 export const saveRecipeOutputSchema = z.object({
   recipe: recipeSchema,
   changes: z.array(nutrientChangeSchema).describe('Filled by a refresh.'),
+  not_refreshed: z
+    .array(notRefreshedSchema)
+    .describe('Lines that keep their old values, because the food is gone.'),
 });
 
 /** Schema of: saved meal. */
@@ -169,6 +179,8 @@ export type SaveRecipeInput = z.infer<typeof saveRecipeInputSchema>;
 export type SaveRecipeOutput = z.infer<typeof saveRecipeOutputSchema>;
 /** Type of: nutrient change. */
 export type NutrientChange = z.infer<typeof nutrientChangeSchema>;
+/** Type of: ingredient that a refresh did not change. */
+export type NotRefreshed = z.infer<typeof notRefreshedSchema>;
 /** Type of: saved meal. */
 export type SavedMeal = z.infer<typeof savedMealSchema>;
 /** Type of: save meal input. */

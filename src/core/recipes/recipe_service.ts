@@ -16,6 +16,7 @@ import type {
   FindQuery,
   FoodLookup,
   PortionService,
+  Replacements,
 } from '../contracts/food_lookup.ts';
 import type {
   ListQuery,
@@ -121,12 +122,14 @@ export class SqliteRecipeService implements RecipeService {
     clock: Clock;
     foods: FoodLookup;
     portions: PortionService;
+    replacements: Replacements;
   }) {
     this.db = options.db;
     this.clock = options.clock;
     this.lines = new IngredientLines({
       foods: options.foods,
       portions: options.portions,
+      replacements: options.replacements,
     });
   }
 
@@ -368,7 +371,7 @@ export class SqliteRecipeService implements RecipeService {
       updatedAt: now,
     });
     this.replaceLines(id, lines);
-    return {recipe: this.loadOrThrow(id), changes: []};
+    return {recipe: this.loadOrThrow(id), changes: [], not_refreshed: []};
   }
 
   private saveEdit(input: SaveRecipeInput, id: string): SaveRecipeOutput {
@@ -477,7 +480,7 @@ export class SqliteRecipeService implements RecipeService {
     if (ingredientsChanged || input.refresh_nutrients === true) {
       this.replaceLines(id, lines);
     }
-    return {recipe: this.loadOrThrow(id), changes};
+    return {recipe: this.loadOrThrow(id), changes, not_refreshed: []};
   }
 
   private saveCopy(input: SaveRecipeInput, sourceId: string): SaveRecipeOutput {
@@ -540,7 +543,7 @@ export class SqliteRecipeService implements RecipeService {
       updatedAt: now,
     });
     this.replaceLines(id, lines);
-    return {recipe: this.loadOrThrow(id), changes: []};
+    return {recipe: this.loadOrThrow(id), changes: [], not_refreshed: []};
   }
 
   private proposedTargets(

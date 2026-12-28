@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {
   FOOD_KINDS,
   amountSchema,
+  catalogKeySchema,
   foodKeySchema,
   nameSchema,
   nutrientsInputSchema,
@@ -81,7 +82,15 @@ export const saveFoodInputSchema = z.object({
   id: foodKeySchema.optional().describe('own:<id> to edit that food.'),
   copy_from: foodKeySchema
     .optional()
-    .describe('Start from a copy of this own food. Other fields change it.'),
+    .describe(
+      'Start from a copy of this own food or catalog food. Other fields change it.',
+    ),
+  replaces: catalogKeySchema
+    .nullable()
+    .optional()
+    .describe(
+      'Catalog food that this own food corrects. Search then gives this food. Null stops that.',
+    ),
   name: nameSchema.optional().describe('Required for a new food.'),
   aliases: z.array(nameSchema).max(50).optional(),
   brand: nameSchema.nullable().optional(),
@@ -90,6 +99,13 @@ export const saveFoodInputSchema = z.object({
   nutrients: nutrientsInputSchema.optional(),
   serving_weights: z.array(servingWeightSchema).max(50).optional(),
   estimate: z.boolean().optional(),
+  flags: z
+    .array(z.string().trim().min(1).max(100))
+    .max(20)
+    .optional()
+    .describe(
+      'Doubts about the data. A copy keeps the flags of its source. Send [] after you correct the values.',
+    ),
   source_url: z.url().nullable().optional(),
   source_note: z.string().max(1000).nullable().optional(),
 });
@@ -97,6 +113,9 @@ export const saveFoodInputSchema = z.object({
 /** Schema of: own food. */
 export const ownFoodSchema = foodItemSchema.extend({
   id: foodKeySchema,
+  replaces: catalogKeySchema
+    .nullable()
+    .describe('Catalog food that this own food replaces.'),
   source_url: z.string().nullable(),
   deleted: z.boolean(),
   created_at: z.string(),
