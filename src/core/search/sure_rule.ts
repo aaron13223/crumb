@@ -2,12 +2,14 @@
 import type {FoodCandidate} from '../../schemas/foods.ts';
 import type {LearnedName, Synonyms} from '../contracts/food_lookup.ts';
 import type {CatalogRankInfo} from './catalog_rank.ts';
+import {isMoreCommon} from './catalog_rank.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 import {
   brandWordForms,
   brandsMatch,
   fitWithoutExtraWords,
   groupMatchesWords,
+  isExactMainName,
   isExactName,
   nameFitsWithoutExtraWords,
   nameHasBrand,
@@ -42,23 +44,6 @@ export interface SureCheck {
   readonly prefixMatch?: boolean;
   /** True when very few names contain exactly this word. */
   readonly isRareNameWord?: (word: string) => boolean;
-}
-
-/**
- * True when a food with a rank is the usual one of two foods with the same
- * name. In one source, the peer then has no rank. A peer from a later source
- * has a lower priority, so its rank is not compared.
- */
-function isMoreCommon(
-  candidate: CatalogRankInfo | undefined,
-  peer: CatalogRankInfo | undefined,
-): boolean {
-  if (candidate === undefined || peer === undefined) return false;
-  if (candidate.rank === null) return false;
-  if (candidate.sourcePosition === peer.sourcePosition) {
-    return peer.rank === null;
-  }
-  return candidate.sourcePosition < peer.sourcePosition;
 }
 
 function brandOf(food: FoodCandidate['food']): string | null {
@@ -160,6 +145,7 @@ export function sureRule(check: SureCheck): string[] {
     requestBrand !== null && brandMatched ? (foodBrand ?? requestBrand) : null;
 
   const candidateExact = isExactName(candidate.food, query);
+  const candidateMainExact = isExactMainName(candidate.food, query);
   const learnedQuery = normalizeText(check.learnedWords ?? query);
   const learnedApplies =
     check.learned !== null &&
@@ -289,9 +275,13 @@ export function sureRule(check: SureCheck): string[] {
         if (outranks(candidate.food, peer.food)) continue;
         if (peer.food.flags.includes('dry_values')) continue;
         if (candidateExact && !isExactName(peer.food, query)) continue;
+        const peerMainExact = isExactMainName(peer.food, query);
+        const aliasVsMain =
+          candidateExact && !candidateMainExact && peerMainExact;
         if (
           candidateExact &&
           foodBrand === null &&
+          !aliasVsMain &&
           isMoreCommon(check.candidateRank, check.peerRanks?.[peerIndex])
         ) {
           continue;

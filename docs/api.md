@@ -44,6 +44,12 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 
 `GET /health` shows if the server runs and if it has a catalog. It is the only route without a token.
 
+## Instructions for an AI agent
+
+[`skills/food-log/SKILL.md`](../skills/food-log/SKILL.md) is a starter skill. It tells an agent how to divide a message into foods, search, examine the result and log it. Copy the folder into the skill folder of your agent. Then change it for your user.
+
+In a test with 219 foods, a small model with this method found the correct food for 96%. When it used the first result of each search, it found 93%. When Crumb received the undivided text of a short request, it found 83%.
+
 ## Log a food
 
 1. Send the words of the user with an amount and a unit.
@@ -58,6 +64,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 2. Read `logged` in the answer. If it is `true`, the answer has the entries and the day total.
 3. If it is `false`, Crumb wrote nothing. Choose a `food_key` from the candidates of each item that is not sure.
 4. Send all items again. Send `words` and `food_key` together. Then Crumb learns the name.
+
+If an item has `words`, Crumb learns `words`. It keeps `exact_words` with the entry, for example the full message of the user. If an item has `food_key` and `exact_words` but no `words`, Crumb learns `exact_words`. The usual conditions for a sure match then apply.
 
 If you send only `words`, Crumb can read an amount from them, for example "2 katori dal". If you send a `food_key`, also send `amount` and `unit`. Crumb does not read an amount from the words then.
 

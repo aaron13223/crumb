@@ -480,6 +480,23 @@ describe('FoodSearchService ordering and providers', () => {
     expect(output.sure).toBe(true);
   });
 
+  it('keeps a clearly more common alias first and does not make it sure', () => {
+    const output = serviceWithCatalog([
+      catalogFoodForTest('aaa:1', 'Plant Fry', {
+        aliases: ['Amber Grain'],
+        rank: 4,
+        nutrients: nutrients({kcal: 100}),
+      }),
+      catalogFoodForTest('zzz:1', 'Amber Grain', {
+        rank: null,
+        nutrients: nutrients({kcal: 200}),
+      }),
+    ]).search({query: 'amber grain', limit: 5});
+
+    expect(keysOf(output).slice(0, 2)).toEqual(['aaa:1', 'zzz:1']);
+    expect(output.sure).toBe(false);
+  });
+
   it('keeps an exact own food before an exact catalog food', () => {
     const providers = [
       fixedProvider(['own'], [testFood('own:aaaaaaaaaa', 'Dal', 'own')]),

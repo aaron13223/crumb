@@ -4,6 +4,21 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Starter skill for AI agents in `skills/food-log/`.
+- Piece weights for peanuts, pistachios, raisins, dates, grapes and meatballs.
+
+### Fixed
+
+- If a log item has `words` and `exact_words`, Crumb learns `words`. Before, it learned `exact_words`, which can be a full message.
+- If the weight of one piece is not known, the weight and the nutrients are `null`. Before, Crumb showed 100 g for each piece.
+- The rules in `data/portions.yaml` also apply through the other names of a food.
+- A food without an amount uses a serving and not one very small piece, for example fries.
+- If two equal catalog foods have the request as a name, the food with more names comes first.
+- A match to another name is less frequently sure. It is not sure if a different food has that main name and a different kcal value.
+- The test of the build command does not use the real data folder.
+
 ### Changed
 
 - Search and `log_food` read an amount and a unit from the words if the client sends none, for example "2 katori dal".

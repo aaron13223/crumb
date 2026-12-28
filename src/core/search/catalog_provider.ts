@@ -84,6 +84,8 @@ interface WeightRow {
 }
 
 interface RankedFood {
+  /** Number of names. A usual food has more names than a rare copy of it. */
+  readonly nameCount: number;
   readonly id: number;
   readonly foodKey: string;
   readonly exact: boolean;
@@ -432,6 +434,9 @@ function compareRankedFood(left: RankedFood, right: RankedFood): number {
       right.rank,
     );
     if (rank !== 0) return rank;
+    if (left.nameCount !== right.nameCount) {
+      return right.nameCount - left.nameCount;
+    }
   }
   if (left.score !== right.score) return left.score - right.score;
   const rank = compareSameSourceRank(
@@ -1233,6 +1238,7 @@ export class CatalogProvider implements FoodProvider {
         id,
         foodKey: row.food_key,
         exact: isExactNameIn(names, queryText),
+        nameCount: names.length,
         extraWords: extra.words.length,
         brandTier: brandNamed ? 2 : row.brand === null ? 1 : 0,
         kcalKnown: row.kcal !== null,

@@ -89,6 +89,25 @@ describe('logFood day rules and sure words', () => {
     expect(kcal({words: '2 zorblax stew', amount: 3})).toBe(330);
   });
 
+  it('learns the words of the item and not the full message', () => {
+    const {app, main} = setupFlow();
+    const message = 'my usual dal and some rice';
+    app.logFood(
+      input([
+        {
+          words: 'my usual dal',
+          food_key: 'demo:1',
+          amount: 1,
+          unit: 'katori',
+          exact_words: message,
+        },
+      ]),
+    );
+    expect(
+      main.prepare('SELECT words, food_key FROM learned_names').all(),
+    ).toEqual([{words: 'my usual dal', food_key: 'demo:1'}]);
+  });
+
   it('turns plain water words into use_log_water and names log_water', () => {
     const {app, main} = setupFlow();
     const error = crumbError(() =>

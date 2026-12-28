@@ -292,6 +292,24 @@ describe('CatalogProvider', () => {
     ).toEqual(['hme:2', 'hme:1', 'usda:1']);
   });
 
+  it('puts the food with more names first when exact foods are equal', () => {
+    const foods = (rank: number | null): CatalogFood[] => [
+      catalogFood('demo:1', 'Amber Drink', {rank}),
+      catalogFood('demo:2', 'Usual Amber', {
+        aliases: ['Amber Drink', 'Amber Water', 'Amber Juice'],
+        rank: 4,
+      }),
+    ];
+    const order = (rank: number | null): string[] =>
+      search(new CatalogProvider(fixtureCatalog(foods(rank))), 'amber drink', [
+        ['amber'],
+        ['drink'],
+      ]).map(food => food.food_key);
+
+    expect(order(4)).toEqual(['demo:2', 'demo:1']);
+    expect(order(1)).toEqual(['demo:1', 'demo:2']);
+  });
+
   it('answers over 20,000 generated foods in under 100 ms', () => {
     const db = new Database(':memory:');
     migrate(db, 'catalog');

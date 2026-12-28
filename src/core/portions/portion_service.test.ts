@@ -4,6 +4,7 @@ import {foodItem} from '../../../tests/fixtures/core.ts';
 import type {FoodItem, Portion} from '../../schemas/foods.ts';
 import type {PortionRequest} from '../contracts/food_lookup.ts';
 import {loadPortionRules, RulePortionService} from './portion_service.ts';
+import type {PortionRules} from './portion_service.ts';
 
 const rules = loadPortionRules();
 const portions = new RulePortionService(rules);
@@ -173,7 +174,7 @@ const CASES: readonly PortionCase[] = [
   {
     name: 'request words do not turn another food into a dosa',
     request: {food: mystery, words: 'masala dosa', amount: 1, unit: 'piece'},
-    expected: portion(100, null, false, '1 piece = 100 g'),
+    expected: portion(null, null, false, null),
   },
   {
     name: 'an item rule missing the unit falls through to units',
@@ -191,9 +192,9 @@ const CASES: readonly PortionCase[] = [
     expected: portion(30, null, true, '1 tbsp = 15 g'),
   },
   {
-    name: 'a generic piece guess is not known',
+    name: 'a generic piece guess is unknown',
     request: {food: mystery, amount: 1, unit: 'piece'},
-    expected: portion(100, null, false, '1 piece = 100 g'),
+    expected: portion(null, null, false, null),
   },
   {
     name: 'a generic serving guess is not known',
@@ -343,7 +344,7 @@ const CASES: readonly PortionCase[] = [
       amount: 1,
       unit: 'piece',
     },
-    expected: portion(100, null, false, '1 piece = 100 g'),
+    expected: portion(null, null, false, null),
   },
   {
     name: 'a drink with no rule gets a 200 ml serve',
@@ -406,7 +407,7 @@ describe('RulePortionService', () => {
 });
 
 it.each([
-  ['Egg Curry', 1, 'piece', 100, false],
+  ['Egg Curry', 1, 'piece', null, false],
   ['Orange Juice', undefined, undefined, 200, false],
   ['Paneer Paratha', 3, 'piece', 240, true],
   ['Banana, raw', 1, 'medium', 118, true],
@@ -514,5 +515,354 @@ describe('reads an amount from a query', () => {
 
   it('leaves a plain query unchanged', () => {
     expect(service.readQuery('zorblax')).toEqual({text: 'zorblax'});
+  });
+});
+
+function rulesWith(changes: Partial<PortionRules> = {}): PortionRules {
+  return {
+    units: {},
+    whole: {},
+    whole_not: [],
+    drinks: [],
+    items: {},
+    ...changes,
+  };
+}
+
+describe('item rules from other names', () => {
+  const service = new RulePortionService(
+    rulesWith({
+      units: {piece: 100, cup: 240},
+      items: {
+        blip: {piece: 1.5, cup: 50},
+        zorblax: {piece: 10},
+      },
+    }),
+  );
+
+  it('uses another name when the main name has no rule', () => {
+    const food = makeFood('Kablooey', {aliases: ['Blips']});
+    expect(service.resolve({food, amount: 5, unit: 'piece'})).toEqual(
+      portion(7.5, null, true, '1 piece = 1.5 g'),
+    );
+  });
+
+  it('uses the main name before another name', () => {
+    const food = makeFood('Zorblax', {aliases: ['Blip']});
+    expect(service.resolve({food, amount: 2, unit: 'piece'})).toEqual(
+      portion(20, null, true, '1 piece = 10 g'),
+    );
+  });
+
+  it('does not use part of another name', () => {
+    const food = makeFood('Kablooey', {aliases: ['Roasted Blips']});
+    expect(service.resolve({food, amount: 1, unit: 'cup'})).toEqual(
+      portion(240, null, true, '1 cup = 240 g'),
+    );
+  });
+
+  it('keeps a food weight before an item rule', () => {
+    const food = makeFood('Kablooey', {
+      aliases: ['Blips'],
+      serving_weights: [{unit: 'piece', grams: 2}],
+    });
+    expect(service.resolve({food, amount: 5, unit: 'piece'})).toEqual(
+      portion(10, null, true, null),
+    );
+  });
+
+  it('keeps a food weight with no unit and an amount', () => {
+    const food = makeFood('Kablooey', {
+      aliases: ['Blips'],
+      serving_weights: [{unit: 'piece', grams: 2}],
+    });
+    expect(service.resolve({food, amount: 5})).toEqual(
+      portion(10, null, true, '1 piece = 2 g'),
+    );
+  });
+});
+
+describe('general guesses for counted units', () => {
+  const service = new RulePortionService(
+    rulesWith({
+      units: {
+        piece: 100,
+        small: 90,
+        medium: 120,
+        large: 180,
+        serving: 100,
+        plate: 300,
+        pack: 50,
+        'pack small': 30,
+      },
+      drinks: ['zorblax'],
+    }),
+  );
+  const food = makeFood('Mystery Food');
+
+  it.each(['piece', 'small', 'medium', 'large'])(
+    'returns an unknown portion for a general %s guess',
+    unit => {
+      expect(service.resolve({food, amount: 2, unit})).toEqual(
+        portion(null, null, false, null),
+      );
+    },
+  );
+
+  it.each([
+    ['serving', 100, '1 serving = 100 g'],
+    ['plate', 300, '1 plate = 300 g'],
+    ['pack', 50, '1 pack = 50 g'],
+    ['pack small', 30, '1 pack small = 30 g'],
+  ])('keeps the general guess for %s', (unit, grams, assumed) => {
+    expect(service.resolve({food, amount: 1, unit})).toEqual(
+      portion(grams, null, false, assumed),
+    );
+  });
+
+  it('keeps the drink guess', () => {
+    const drink = makeFood('Zorblax');
+    expect(service.resolve({food: drink, amount: 1, unit: 'serving'})).toEqual(
+      portion(200, null, false, '1 serve = 200 ml'),
+    );
+  });
+
+  it('keeps a specific item piece weight', () => {
+    const specific = new RulePortionService(
+      rulesWith({
+        units: {piece: 100},
+        items: {zorblax: {piece: 7}},
+      }),
+    );
+    expect(
+      specific.resolve({food: makeFood('Zorblax'), amount: 2, unit: 'piece'}),
+    ).toEqual(portion(14, null, true, '1 piece = 7 g'));
+  });
+});
+
+interface UsualCase {
+  readonly name: string;
+  readonly weights: readonly {readonly unit: string; readonly grams: number}[];
+  readonly grams: number;
+  readonly unit: string;
+}
+
+const USUAL_CASES: readonly UsualCase[] = [
+  {
+    name: 'serving before plate',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'plate', grams: 300},
+      {unit: 'serving', grams: 150},
+    ],
+    grams: 150,
+    unit: 'serving',
+  },
+  {
+    name: 'plate before bowl',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'bowl', grams: 250},
+      {unit: 'plate', grams: 300},
+    ],
+    grams: 300,
+    unit: 'plate',
+  },
+  {
+    name: 'bowl before katori',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'katori', grams: 150},
+      {unit: 'bowl', grams: 250},
+    ],
+    grams: 250,
+    unit: 'bowl',
+  },
+  {
+    name: 'katori before cup',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'cup', grams: 240},
+      {unit: 'katori', grams: 150},
+    ],
+    grams: 150,
+    unit: 'katori',
+  },
+  {
+    name: 'cup before handful',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'handful', grams: 40},
+      {unit: 'cup', grams: 240},
+    ],
+    grams: 240,
+    unit: 'cup',
+  },
+  {
+    name: 'handful when no other usual unit exists',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'handful', grams: 40},
+    ],
+    grams: 40,
+    unit: 'handful',
+  },
+  {
+    name: 'piece when no larger usual unit exists',
+    weights: [
+      {unit: 'piece', grams: 5},
+      {unit: 'slice', grams: 10},
+    ],
+    grams: 5,
+    unit: 'piece',
+  },
+  {
+    name: 'serving for a 19 g piece',
+    weights: [
+      {unit: 'piece', grams: 19},
+      {unit: 'serving', grams: 150},
+    ],
+    grams: 150,
+    unit: 'serving',
+  },
+  {
+    name: 'piece for a 20 g piece',
+    weights: [
+      {unit: 'piece', grams: 20},
+      {unit: 'serving', grams: 150},
+    ],
+    grams: 20,
+    unit: 'piece',
+  },
+];
+
+describe('the usual portion with no amount and no unit', () => {
+  const service = new RulePortionService(rulesWith({units: {piece: 100}}));
+
+  it.each(USUAL_CASES)('uses the $unit for $name', testCase => {
+    const food = makeFood('Crisp', {serving_weights: [...testCase.weights]});
+    expect(service.resolve({food})).toEqual(
+      portion(
+        testCase.grams,
+        null,
+        true,
+        `1 ${testCase.unit} = ${testCase.grams} g`,
+      ),
+    );
+  });
+
+  it('keeps the piece when the amount is present', () => {
+    const food = makeFood('Crisp', {
+      serving_weights: [
+        {unit: 'piece', grams: 5},
+        {unit: 'serving', grams: 150},
+      ],
+    });
+    expect(service.resolve({food, amount: 10})).toEqual(
+      portion(50, null, true, '1 piece = 5 g'),
+    );
+  });
+
+  it('uses a serving with a note as the usual unit', () => {
+    const food = makeFood('Crisp', {
+      serving_weights: [
+        {unit: 'piece', grams: 5},
+        {unit: 'serve(1/3 can)', grams: 150},
+      ],
+    });
+    expect(service.resolve({food})).toEqual(
+      portion(150, null, true, '1 serve = 150 g'),
+    );
+  });
+
+  it('uses an item rule serving when the piece is first', () => {
+    const itemRules = new RulePortionService(
+      rulesWith({
+        units: {piece: 100},
+        items: {zorblax: {piece: 5, serving: 150}},
+      }),
+    );
+    const food = makeFood('Zorblax');
+    expect(itemRules.resolve({food})).toEqual(
+      portion(150, null, true, '1 serving = 150 g'),
+    );
+  });
+
+  it('keeps an item rule piece when the amount is present', () => {
+    const itemRules = new RulePortionService(
+      rulesWith({
+        units: {piece: 100},
+        items: {zorblax: {piece: 5, serving: 150}},
+      }),
+    );
+    expect(itemRules.resolve({food: makeFood('Zorblax'), amount: 10})).toEqual(
+      portion(50, null, true, '1 piece = 5 g'),
+    );
+  });
+
+  it('keeps an item rule piece when no larger usual unit exists', () => {
+    const itemRules = new RulePortionService(
+      rulesWith({
+        units: {piece: 100},
+        items: {zorblax: {piece: 5, slice: 10}},
+      }),
+    );
+    expect(itemRules.resolve({food: makeFood('Zorblax')})).toEqual(
+      portion(5, null, true, '1 piece = 5 g'),
+    );
+  });
+
+  it('uses an item rule with a unit note as the usual unit', () => {
+    const itemRules = new RulePortionService(
+      rulesWith({
+        units: {piece: 100},
+        items: {zorblax: {piece: 5, 'serve(1/3 can)': 150}},
+      }),
+    );
+    expect(itemRules.resolve({food: makeFood('Zorblax')})).toEqual(
+      portion(150, null, true, '1 serve = 150 g'),
+    );
+  });
+
+  it('prefers the unit with the same note', () => {
+    const food = makeFood('Crisp', {
+      serving_weights: [
+        {unit: 'cup (whole)', grams: 100},
+        {unit: 'cup (chopped)', grams: 150},
+      ],
+    });
+    expect(service.resolve({food, amount: 1, unit: 'cup (chopped)'})).toEqual(
+      portion(150, null, true, null),
+    );
+  });
+
+  it('matches a food weight when the request unit has a note', () => {
+    const food = makeFood('Crisp', {
+      serving_weights: [{unit: 'serve(1/3 can)', grams: 150}],
+    });
+    expect(service.resolve({food, amount: 1, unit: 'serve(1/3 can)'})).toEqual(
+      portion(150, null, true, null),
+    );
+  });
+});
+
+describe('piece weights for small foods', () => {
+  const service = new RulePortionService(
+    rulesWith({
+      units: {piece: 100},
+      items: {zorblax: {piece: 0.8}},
+    }),
+  );
+
+  it('uses a small item piece weight for an amount', () => {
+    expect(
+      service.resolve({food: makeFood('Zorblax'), amount: 5, unit: 'piece'}),
+    ).toEqual(portion(4, null, true, '1 piece = 0.8 g'));
+  });
+
+  it('uses a small item piece weight without a unit', () => {
+    expect(service.resolve({food: makeFood('Zorblax'), amount: 5})).toEqual(
+      portion(4, null, true, '1 piece = 0.8 g'),
+    );
   });
 });

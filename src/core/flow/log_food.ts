@@ -71,8 +71,9 @@ function learnIfNamed(
   foodKey: string,
   corrected: boolean,
 ): LearnRequest | null {
-  const words = exactWordsOf(item);
-  if (words === null || normalizeText(words) === '') return null;
+  // `exact_words` can be a full message with more than one food.
+  const words = item.words ?? item.exact_words;
+  if (words === undefined || normalizeText(words) === '') return null;
   return {
     words,
     food_key: foodKey,

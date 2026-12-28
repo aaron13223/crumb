@@ -40,3 +40,33 @@ export function compareRank(
   const rightRank = right.rank ?? fallback;
   return leftRank === rightRank ? 0 : leftRank - rightRank;
 }
+
+/**
+ * True when a food with a known rank is clearly more common than a peer.
+ * In one source, the peer has no rank. In two sources, the earlier source
+ * wins when the food has a rank.
+ */
+export function isMoreCommonRank(
+  candidateRank: number | null,
+  candidateSource: number,
+  peerRank: number | null,
+  peerSource: number,
+): boolean {
+  if (candidateRank === null) return false;
+  if (candidateSource === peerSource) return peerRank === null;
+  return candidateSource < peerSource;
+}
+
+/** True when a food is clearly more common than a peer with the same name. */
+export function isMoreCommon(
+  candidate: CatalogRankInfo | undefined,
+  peer: CatalogRankInfo | undefined,
+): boolean {
+  if (candidate === undefined || peer === undefined) return false;
+  return isMoreCommonRank(
+    candidate.rank,
+    candidate.sourcePosition,
+    peer.rank,
+    peer.sourcePosition,
+  );
+}

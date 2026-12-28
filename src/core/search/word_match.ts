@@ -349,6 +349,11 @@ export function isExactName(food: FoodItem, query: string): boolean {
   return isExactNameIn([food.name, ...food.aliases], query);
 }
 
+/** True when the main name of the food is exactly the request. */
+export function isExactMainName(food: FoodItem, query: string): boolean {
+  return isExactNameIn([food.name], query);
+}
+
 /** What the extra-word check found for a food. */
 export interface ExtraWordCheck {
   /** True when at least one name has no extra word. */

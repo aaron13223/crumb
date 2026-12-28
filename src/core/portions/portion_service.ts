@@ -16,16 +16,17 @@ const PORTIONS_FILE = path.resolve(
   '../../../data/portions.yaml',
 );
 const SIZE_WORDS = new Set(['small', 'medium', 'regular', 'large']);
-const GENERIC_GUESS_UNITS = new Set([
-  'piece',
+const COUNTED_GUESS_UNITS = new Set(['piece', 'small', 'medium', 'large']);
+const GENERIC_GUESS_UNITS = new Set(['serving', 'plate', 'pack', 'pack small']);
+const LARGER_USUAL_UNITS: readonly string[] = [
   'serving',
-  'small',
-  'medium',
-  'large',
   'plate',
-  'pack',
-  'pack small',
-]);
+  'bowl',
+  'katori',
+  'cup',
+  'handful',
+];
+const SMALL_PIECE_GRAMS = 20;
 const UNIT_ALIASES: Readonly<Record<string, string>> = {
   g: 'g',
   gm: 'g',
@@ -110,6 +111,10 @@ function unique(values: readonly string[]): string[] {
   return [...new Set(values)];
 }
 
+function withoutUnitNote(unit: string): string {
+  return unit.replace(/\(.*$/, '').trim();
+}
+
 function canonicalUnit(unit: string): string {
   return wordsOf(normalizeText(unit))
     .map(word => {
@@ -129,10 +134,11 @@ function buildWeights(
   const result: WeightEntry[] = [];
   const keys = new Set<string>();
   for (const [unit, grams] of Object.entries(weights)) {
-    const key = canonicalUnit(unit);
+    const plain = withoutUnitNote(unit);
+    const key = canonicalUnit(plain);
     if (keys.has(key)) continue;
     keys.add(key);
-    result.push({unit: unitLabel(unit), key, grams});
+    result.push({unit: unitLabel(plain), key, grams});
   }
   return result;
 }
@@ -347,19 +353,61 @@ function findWeight(
   return best;
 }
 
-function pickWeightEntry(food: FoodItem): WeightEntry | undefined {
-  const explicit = food.serving_weights.map(weight => ({
-    unit: unitLabel(weight.unit),
-    key: canonicalUnit(weight.unit),
+function foodWeightEntries(food: FoodItem): WeightEntry[] {
+  return food.serving_weights.map(weight => ({
+    unit: unitLabel(withoutUnitNote(weight.unit)),
+    key: canonicalUnit(withoutUnitNote(weight.unit)),
     grams: weight.grams,
   }));
-  for (const unit of ['piece', 'serving', 'medium']) {
-    const found = explicit.find(weight => weight.key === unit);
+}
+
+function pickLargerUsualWeight(
+  weights: readonly WeightEntry[],
+): WeightEntry | undefined {
+  for (const unit of LARGER_USUAL_UNITS) {
+    const found = weights.find(weight => weight.key === unit);
     if (found !== undefined) return found;
-    if (unit === 'serving' && food.serving_grams !== null) {
-      return {unit: 'serving', key: 'serving', grams: food.serving_grams};
-    }
   }
+  return undefined;
+}
+
+function pickItemUsualWeight(
+  weights: readonly WeightEntry[],
+): WeightEntry | undefined {
+  const first = weights[0];
+  if (first === undefined) return undefined;
+  if (first.key !== 'piece' || first.grams >= SMALL_PIECE_GRAMS) return first;
+  return pickLargerUsualWeight(weights) ?? first;
+}
+
+function pickWeightEntry(
+  food: FoodItem,
+  amount: number | undefined,
+): WeightEntry | undefined {
+  const explicit = foodWeightEntries(food);
+  const piece = explicit.find(weight => weight.key === 'piece');
+  if (piece !== undefined) {
+    if (amount === undefined && piece.grams < SMALL_PIECE_GRAMS) {
+      const hasServing = explicit.some(weight => weight.key === 'serving');
+      const candidates =
+        hasServing || food.serving_grams === null
+          ? explicit
+          : [
+              ...explicit,
+              {unit: 'serving', key: 'serving', grams: food.serving_grams},
+            ];
+      const larger = pickLargerUsualWeight(candidates);
+      if (larger !== undefined) return larger;
+    }
+    return piece;
+  }
+  const serving = explicit.find(weight => weight.key === 'serving');
+  if (serving !== undefined) return serving;
+  if (food.serving_grams !== null) {
+    return {unit: 'serving', key: 'serving', grams: food.serving_grams};
+  }
+  const medium = explicit.find(weight => weight.key === 'medium');
+  if (medium !== undefined) return medium;
   return explicit[0];
 }
 
@@ -427,7 +475,7 @@ export class RulePortionService implements PortionService {
       ...phraseWords(food.name),
       ...phraseWords(request.words ?? ''),
     ]);
-    const itemRule = this.findItemRule(food.name);
+    const itemRule = this.findItemRule(food);
 
     if (restricted) {
       if (unitKey === undefined || unitKey === 'serving') {
@@ -478,20 +526,42 @@ export class RulePortionService implements PortionService {
 
     if (unitKey === undefined) {
       const quantity = amount ?? 1;
-      // "10 almonds" are pieces. "almonds" alone are a usual handful.
-      const counted =
-        amount === undefined || itemRule === undefined
-          ? undefined
-          : findWeight(itemRule.weights, 'piece');
-      const usual = counted ?? itemRule?.weights[0];
-      if (usual !== undefined) {
-        return this.fromGrams(
-          food,
-          quantity * usual.grams,
-          `1 ${usual.unit} = ${usual.grams} g`,
-        );
+      if (amount !== undefined) {
+        const foodPiece = this.findFoodWeightEntry(food, 'piece');
+        const itemPiece =
+          itemRule === undefined
+            ? undefined
+            : findWeight(itemRule.weights, 'piece');
+        const counted = foodPiece ?? itemPiece;
+        if (counted !== undefined) {
+          return this.fromGrams(
+            food,
+            quantity * counted.grams,
+            `1 ${counted.unit} = ${counted.grams} g`,
+          );
+        }
+        const itemUsual = itemRule?.weights[0];
+        if (itemUsual !== undefined) {
+          return this.fromGrams(
+            food,
+            quantity * itemUsual.grams,
+            `1 ${itemUsual.unit} = ${itemUsual.grams} g`,
+          );
+        }
+      } else {
+        const itemUsual =
+          itemRule === undefined
+            ? undefined
+            : pickItemUsualWeight(itemRule.weights);
+        if (itemUsual !== undefined) {
+          return this.fromGrams(
+            food,
+            itemUsual.grams,
+            `1 ${itemUsual.unit} = ${itemUsual.grams} g`,
+          );
+        }
       }
-      const servingWeight = pickWeightEntry(food);
+      const servingWeight = pickWeightEntry(food, amount);
       if (servingWeight !== undefined) {
         return this.fromGrams(
           food,
@@ -516,6 +586,7 @@ export class RulePortionService implements PortionService {
 
     const unitRule = findWeight(this.units, unitKey);
     if (unitRule !== undefined) {
+      if (COUNTED_GUESS_UNITS.has(unitRule.key)) return unknownPortion();
       const grams = (amount ?? 1) * unitRule.grams;
       return this.fromGrams(
         food,
@@ -548,11 +619,10 @@ export class RulePortionService implements PortionService {
     food: FoodItem,
     unitKey: string,
   ): WeightEntry | undefined {
-    const withoutNote = (unit: string) => unit.replace(/\(.*$/, '');
     const fromList =
       food.serving_weights.find(w => canonicalUnit(w.unit) === unitKey) ??
       food.serving_weights.find(
-        w => canonicalUnit(withoutNote(w.unit)) === unitKey,
+        w => canonicalUnit(withoutUnitNote(w.unit)) === unitKey,
       );
     if (fromList !== undefined) {
       return {
@@ -581,17 +651,38 @@ export class RulePortionService implements PortionService {
     return {grams, servings, known, assumed};
   }
 
+  private findItemRule(food: FoodItem): ItemRule | undefined {
+    return (
+      this.findNameItemRule(food.name) ?? this.findAliasItemRule(food.aliases)
+    );
+  }
+
   /**
    * The longest rule whose words end the food name before a comma: "Paneer
    * Paratha" is a paratha, but "Egg Curry" is not an egg.
    */
-  private findItemRule(foodName: string): ItemRule | undefined {
+  private findNameItemRule(foodName: string): ItemRule | undefined {
     const head = phraseWords(foodName.split(/[,(]/)[0] ?? '');
     return this.items
       .filter(item =>
         allWordsThere(new Set(head.slice(-item.words.length)), item.words),
       )
       .sort((a, b) => b.words.length - a.words.length)[0];
+  }
+
+  /** Gets a rule when its full name is one other name of the food. */
+  private findAliasItemRule(aliases: readonly string[]): ItemRule | undefined {
+    for (const alias of aliases) {
+      const words = phraseWords(alias);
+      if (words.length === 0) continue;
+      const match = this.items.find(
+        item =>
+          item.words.length === words.length &&
+          item.words.every((word, index) => word === words[index]),
+      );
+      if (match !== undefined) return match;
+    }
+    return undefined;
   }
 
   private findItemLike(words: readonly string[]): ItemRule | undefined {

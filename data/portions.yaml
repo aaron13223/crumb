@@ -151,13 +151,18 @@ items:
   mango: {piece: 200, medium: 200}
   papaya: {bowl: 250, katori: 150}
   watermelon: {bowl: 250, katori: 150}
-  grapes: {bowl: 150, katori: 150, handful: 80}
+  grapes: {bowl: 150, katori: 150, handful: 80, piece: 5}
+  dry grapes: {handful: 30, piece: 0.5}
+  raisin: {handful: 30, piece: 0.5}
   guava: {piece: 150, medium: 150}
   pomegranate: {piece: 200, katori: 150}
   almonds: {handful: 30, piece: 1.2}
   walnuts: {handful: 30, piece: 5}
   cashew: {handful: 30, piece: 1.5}
-  peanuts: {handful: 30}
+  peanuts: {handful: 30, piece: 0.8}
+  pistachio: {handful: 30, piece: 0.7}
+  date: {piece: 8}
+  meatball: {piece: 30}
   makhana: {bowl: 30, handful: 20, katori: 30}
   peanut butter: {tbsp: 16, tsp: 5}
   ghee: {tsp: 5, tbsp: 15}

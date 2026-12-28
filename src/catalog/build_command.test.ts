@@ -85,7 +85,11 @@ describe('catalog build command', () => {
   });
 
   it('fails with a clear error when there is no source', () => {
-    const result = spawnSync(process.execPath, [COMMAND], {encoding: 'utf8'});
+    // An empty data folder, so that the test never builds the real catalog.
+    const result = spawnSync(process.execPath, [COMMAND], {
+      encoding: 'utf8',
+      env: {...process.env, CRUMB_DATA_DIR: tempDir()},
+    });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Usage:');
   });

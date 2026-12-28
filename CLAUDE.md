@@ -9,6 +9,7 @@ Self-hosted food log for one user: food search, log, water, recipes and goals. R
 - `src/core/`: all logic. It must not import Hono or MCP.
 - `src/sources/`: one importer for each type of food database. `src/catalog/`: the build and the reader of `catalog.db`.
 - `src/core/text`, `nutrition`, `day`, `db`: shared helpers. Use them. Do not write your own.
+- `skills/food-log/`: the starter skill for AI agents. Change it if the behavior of a tool changes.
 - `migrations/`: plain SQL for main.db, restaurants.db and catalog.db.
 - `tests/fixtures/`: invented foods, a fixed clock, in-memory databases and fakes.
 

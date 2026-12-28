@@ -473,6 +473,35 @@ describe('sureRule', () => {
     ).toBe(true);
   });
 
+  it('is not sure when a common alias has a different main-name rival', () => {
+    const alias = candidate({
+      kind: 'catalog',
+      food_key: 'demo:1',
+      name: 'Maple Bite',
+      aliases: ['Maple Bar'],
+      nutrients: nutrients({kcal: 100}),
+    });
+    const main = candidate({
+      kind: 'catalog',
+      food_key: 'demo:2',
+      name: 'Maple Bar',
+      nutrients: nutrients({kcal: 300}),
+    });
+    const aliasRank: CatalogRankInfo = {rank: 4, sourcePosition: 0};
+    const mainRank: CatalogRankInfo = {rank: null, sourcePosition: 1};
+    const reasons = sureRule({
+      query: 'maple bar',
+      synonyms: fakeSynonyms(),
+      candidate: alias,
+      peers: [alias, main],
+      learned: null,
+      candidateRank: aliasRank,
+      peerRanks: [aliasRank, mainRank],
+    });
+
+    expect(reasons.some(reason => /clear winner/i.test(reason))).toBe(true);
+  });
+
   it('uses the source priority and not the rank for two sources', () => {
     const first = candidate({
       kind: 'catalog',
