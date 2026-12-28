@@ -14,7 +14,10 @@ export const foodSourceSchema = z.object({
   attribution: z.string().nullable(),
   url: z.string().nullable(),
   sha256: z.string().describe('Hash of the input files.'),
-  food_count: z.int().nonnegative(),
+  food_count: z
+    .int()
+    .nonnegative()
+    .describe('Number of foods that the search can find.'),
 });
 
 /** Schema of: list sources output. The first source has the highest priority. */

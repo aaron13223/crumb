@@ -9,7 +9,7 @@ This file shows the important changes in each version. The format is [Keep a Cha
 - **A new catalog is necessary.** The server refuses a catalog from version 0.1.0. Build the catalog with the new code, and then restart the server. See [Update](deploy/README.md#update).
 - `npm run catalog:build` without source options reads `sources.yaml` in the data folder. The old options stay.
 - If two catalog foods are an equal match, the order in `sources.yaml` decides. Crumb compares the rank of two foods only in one source.
-- Search in a large catalog is faster.
+- Search for words that are in many food names is faster.
 - A backup also contains `sources.yaml` and `food_keys.json`. You can still restore an old backup.
 - If a restore fails, the script puts the old files back.
 

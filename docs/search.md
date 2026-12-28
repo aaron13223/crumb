@@ -27,6 +27,9 @@ A match is sure only if all these conditions are true:
 4. No other near match has a different kcal value.
 5. The kcal value and the portion are known.
 6. The food has no flag. An estimate or a match from similar letters is never sure.
+7. No own food replaces the food. This applies only if the request does not permit own foods.
+
+Condition 4 has an exception for a first food that has the exact name, a rank and no brand. Crumb then ignores the catalog foods from later sources in `sources.yaml`.
 
 If a match is not sure, `not_sure_because` gives the reasons. The client must then choose a candidate or ask the user.
 
