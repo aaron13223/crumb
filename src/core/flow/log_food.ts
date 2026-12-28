@@ -1,21 +1,28 @@
 /** @fileoverview `logFood`: resolve every item, then write all or none. */
-import type {Nutrients} from '../../schemas/common.ts';
+import type {Meal, Nutrients} from '../../schemas/common.ts';
 import type {
   FoodCandidate,
   FoodItem,
   SearchFoodOutput,
 } from '../../schemas/foods.ts';
 import type {
+  Assumed,
   DaySummary,
   LogEntry,
   LogFoodInput,
   LogFoodOutput,
   LogItem,
 } from '../../schemas/log.ts';
-import type {NewLogEntry} from '../contracts/log.ts';
+import type {
+  NewLogEntry,
+  ResolvedDay,
+  ResolvedWhen,
+  WhenInput,
+} from '../contracts/log.ts';
 import type {RecipeLogRequest} from '../contracts/items.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import {nutrientsForPortion, unknownNutrients} from '../nutrition/nutrients.ts';
+import {newId} from '../db/ids.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import type {EntryWhen} from './food_entries.ts';
@@ -25,6 +32,7 @@ import {
   exactWordsOf,
   foodFlags,
   isServingUnit,
+  loggedFromOf,
   overlayStated,
   requireFood,
   unknownUnitError,
@@ -68,6 +76,153 @@ interface UnsureOutput {
   readonly candidates: FoodCandidate[];
 }
 
+interface ResolvedItem {
+  readonly item: LogItem;
+  readonly when: EntryWhen;
+  readonly assumed: Assumed;
+}
+
+interface ResolvedItems {
+  readonly items: ResolvedItem[];
+  readonly callAssumed: Assumed;
+  readonly callDay: string | null;
+}
+
+function hasOwnDayOrTime(item: LogItem): boolean {
+  return item.food_day !== undefined || item.eaten_at !== undefined;
+}
+
+function whenFieldsOf(source: WhenInput): WhenInput {
+  return {
+    ...(source.food_day === undefined ? {} : {food_day: source.food_day}),
+    ...(source.eaten_at === undefined ? {} : {eaten_at: source.eaten_at}),
+    ...(source.meal === undefined ? {} : {meal: source.meal}),
+  };
+}
+
+function ownWhenKey(item: LogItem): string {
+  return JSON.stringify([
+    item.food_day ?? null,
+    item.eaten_at ?? null,
+    item.meal ?? null,
+  ]);
+}
+
+function withItemPosition<T>(index: number, action: () => T): T {
+  try {
+    return action();
+  } catch (error) {
+    if (!(error instanceof CrumbError)) throw error;
+    throw new CrumbError(
+      error.code,
+      `items[${index}]: ${error.message}`,
+      error.details,
+    );
+  }
+}
+
+function resolveOwnWhen(
+  deps: CrumbDeps,
+  item: LogItem,
+  index: number,
+  cache: Map<string, ResolvedWhen>,
+): ResolvedWhen {
+  const key = ownWhenKey(item);
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const resolved = withItemPosition(index, () =>
+    deps.rules.resolve(whenFieldsOf(item)),
+  );
+  cache.set(key, resolved);
+  return resolved;
+}
+
+function resolveItemWhens(deps: CrumbDeps, input: LogFoodInput): ResolvedItems {
+  const cache = new Map<string, ResolvedWhen>();
+  const usesCall = input.items.some(item => !hasOwnDayOrTime(item));
+  if (!usesCall) {
+    return {
+      items: input.items.map((item, index) => {
+        const resolved = resolveOwnWhen(deps, item, index, cache);
+        return {
+          item,
+          when: {
+            food_day: resolved.food_day,
+            eaten_at: resolved.eaten_at,
+            meal: resolved.meal,
+          },
+          assumed: resolved.assumed,
+        };
+      }),
+      callAssumed: [],
+      callDay: null,
+    };
+  }
+
+  const callInput = whenFieldsOf(input);
+  const firstCallIndex = input.items.findIndex(item => !hasOwnDayOrTime(item));
+  const firstNeedsCallMeal = input.items.findIndex(
+    item => !hasOwnDayOrTime(item) && item.meal === undefined,
+  );
+  const needsCallMeal = input.meal === undefined && firstNeedsCallMeal !== -1;
+  let callDay: ResolvedDay;
+  let callFull: ResolvedWhen | null = null;
+  if (needsCallMeal) {
+    callFull = withItemPosition(firstNeedsCallMeal, () =>
+      deps.rules.resolve(callInput),
+    );
+    callDay = {
+      food_day: callFull.food_day,
+      eaten_at: callFull.eaten_at,
+      assumed: callFull.assumed.filter(value => value !== 'meal'),
+    };
+  } else {
+    callDay = withItemPosition(firstCallIndex, () =>
+      deps.rules.resolveDay(callInput),
+    );
+  }
+
+  const items = input.items.map((item, index) => {
+    if (hasOwnDayOrTime(item)) {
+      const resolved = resolveOwnWhen(deps, item, index, cache);
+      return {
+        item,
+        when: {
+          food_day: resolved.food_day,
+          eaten_at: resolved.eaten_at,
+          meal: resolved.meal,
+        },
+        assumed: resolved.assumed,
+      };
+    }
+    const meal = item.meal ?? input.meal ?? callFull?.meal;
+    if (meal === undefined) {
+      throw new CrumbError(
+        'meal_required',
+        `items[${index}]: There is no time for ${callDay.food_day}, so the meal cannot be assumed. ` +
+          'Send meal (breakfast, lunch, snack or dinner) or eaten_at.',
+      );
+    }
+    const fromCallMeal = item.meal === undefined && input.meal === undefined;
+    const assumed =
+      fromCallMeal && callFull !== null ? callFull.assumed : callDay.assumed;
+    return {
+      item,
+      when: {
+        food_day: callDay.food_day,
+        eaten_at: callDay.eaten_at,
+        meal,
+      },
+      assumed,
+    };
+  });
+  return {
+    items,
+    callAssumed: callFull === null ? callDay.assumed : callFull.assumed,
+    callDay: callDay.food_day,
+  };
+}
+
 function learnIfNamed(
   item: LogItem,
   foodKey: string,
@@ -107,6 +262,7 @@ function statedEntries(
       source: 'stated',
       exact_words: exactWordsOf(item),
       flags: foodFlags(food, true),
+      logged_from: loggedFromOf(food),
     },
   ];
 }
@@ -210,6 +366,7 @@ function recipePlan(
         source: food.kind,
         exact_words: exactWordsOf(item),
         flags: foodFlags(food, item.nutrients !== undefined),
+        logged_from: loggedFromOf(food),
       },
     ],
     learn: learnIfNamed(item, food.food_key, corrected),
@@ -250,6 +407,7 @@ function mealPlan(
       source: food.kind,
       exact_words: exactWordsOf(item),
       flags: foodFlags(food, false),
+      logged_from: loggedFromOf(food),
     })),
     learn: learnIfNamed(item, food.food_key, corrected),
     search: null,
@@ -518,13 +676,12 @@ function duplicateNotes(
 
 function writePlans(
   deps: CrumbDeps,
-  when: EntryWhen,
   plans: readonly ItemPlan[],
   allowDuplicateNotes: boolean,
 ): {
   entries: LogEntry[];
   notes: string[];
-  day: DaySummary;
+  days: DaySummary[];
 } {
   const newEntries = plans.flatMap(plan => plan.entries);
   const notes = allowDuplicateNotes ? duplicateNotes(deps, newEntries) : [];
@@ -532,7 +689,50 @@ function writePlans(
   for (const plan of plans) {
     if (plan.learn !== null) deps.learned.learn(plan.learn);
   }
-  return {entries, notes, day: deps.history.day(when.food_day)};
+  const foodDays = [...new Set(entries.map(entry => entry.food_day))].sort();
+  return {
+    entries,
+    notes,
+    days: foodDays.map(foodDay => deps.history.day(foodDay)),
+  };
+}
+
+function withLogGroups(plans: readonly ItemPlan[]): ItemPlan[] {
+  return plans.map(plan => {
+    if (plan.entries.length === 0) return plan;
+    // The ID helper has no group kind. Use the entry kind.
+    const logGroup = newId('entry');
+    return {
+      ...plan,
+      entries: plan.entries.map(entry => ({...entry, log_group: logGroup})),
+    };
+  });
+}
+
+function legacyCallDay(
+  deps: CrumbDeps,
+  input: LogFoodInput,
+  resolvedCallDay: string | null,
+): string {
+  if (resolvedCallDay !== null) return resolvedCallDay;
+  if (input.food_day !== undefined) return input.food_day;
+  if (input.eaten_at !== undefined) {
+    return deps.rules.resolveDay({eaten_at: input.eaten_at}).food_day;
+  }
+  return deps.rules.today();
+}
+
+function selectDay(
+  deps: CrumbDeps,
+  input: LogFoodInput,
+  resolvedCallDay: string | null,
+  days: readonly DaySummary[],
+): DaySummary | null {
+  if (days.length === 0) return null;
+  const callDay = legacyCallDay(deps, input, resolvedCallDay);
+  return (
+    days.find(day => day.food_day === callDay) ?? days[days.length - 1] ?? null
+  );
 }
 
 /**
@@ -542,13 +742,15 @@ function writePlans(
  */
 export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
   const run = (): LogFoodOutput => {
-    const when = deps.rules.resolve(input);
-    const itemAssumed = input.items.map((_item, index) => ({
+    const resolved = resolveItemWhens(deps, input);
+    const itemAssumed = resolved.items.map((item, index) => ({
       index,
-      assumed: when.assumed,
+      assumed: item.assumed,
     }));
-    const plans = input.items.map((item, index) =>
-      planItem(deps, when, item, index),
+    const plans = resolved.items.map((item, index) =>
+      withItemPosition(index, () =>
+        planItem(deps, item.when, item.item, index),
+      ),
     );
     const anyUnsure = plans.some(plan => plan.search?.kind === 'unsure');
     if (anyUnsure) {
@@ -556,7 +758,7 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
         logged: false,
         entries: [],
         unsure: unsureOutput(plans),
-        assumed: when.assumed,
+        assumed: resolved.callAssumed,
         item_assumed: itemAssumed,
         days: [],
         notes: [],
@@ -565,19 +767,18 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
     }
     const written = writePlans(
       deps,
-      when,
-      plans,
+      withLogGroups(plans),
       input.repeat_key === undefined,
     );
     return {
       logged: true,
       entries: written.entries,
       unsure: [],
-      assumed: when.assumed,
+      assumed: resolved.callAssumed,
       item_assumed: itemAssumed,
-      days: written.entries.length === 0 ? [] : [written.day],
+      days: written.days,
       notes: written.notes,
-      day: written.day,
+      day: selectDay(deps, input, resolved.callDay, written.days),
     };
   };
   return deps.repeatKeys.run(

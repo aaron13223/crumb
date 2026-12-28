@@ -39,6 +39,11 @@ export function requireFood(lookup: FoodLookup, foodKey: string): FoodItem {
   return food;
 }
 
+/** The saved meal ID of a log entry, or null for other foods. */
+export function loggedFromOf(food: FoodItem | null): string | null {
+  return food !== null && food.kind === 'meal' ? food.food_key : null;
+}
+
 /** Flags of a food, its estimate marker and the stated marker, without repeats. */
 export function foodFlags(food: FoodItem | null, stated: boolean): string[] {
   const flags: string[] = [];
@@ -158,5 +163,6 @@ export function entryFromFood(options: {
     source: options.source ?? food.kind,
     exact_words: exactWordsOf(item),
     flags: foodFlags(food, stated),
+    logged_from: loggedFromOf(food),
   };
 }
