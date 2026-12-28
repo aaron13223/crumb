@@ -166,6 +166,7 @@ export function toLogEntry(row: LogRow): LogEntry {
     source: row.source,
     exact_words: row.exact_words,
     flags: parseStringArray(row.flags_json),
+    images: [],
     deleted: row.deleted_at !== null,
     created_at: row.created_at,
     updated_at: row.updated_at,

@@ -111,7 +111,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'get_item',
     title: 'Get item',
     description:
-      'Read one saved item by id, or list one kind. An id is entry:<id>, water:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
+      'Read one saved item by id, or list one kind. An id is entry:<id>, water:<id>, image:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
       'To get a list, send list (own, recipe, meal or menu). You can also send text, include_deleted, limit and offset. ' +
       'For a recipe, scale with servings or factor shows a scaled view and saves nothing. ' +
       'The result has total and the items that agree with the request. ' +
@@ -338,7 +338,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'delete_item',
     title: 'Delete item',
     description:
-      'Delete one item by id: entry:<id>, water:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
+      'Delete one item by id: entry:<id>, water:<id>, image:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
       'Search does not find a deleted item, but Crumb keeps it. restore_item brings it back with the same ID. Old log entries keep their values. ' +
       'A menu item becomes inactive. ' +
       'The result has id, name, deleted and changed. For an entry, it also has day. If you delete the item again, changed is false. ' +
@@ -357,7 +357,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'restore_item',
     title: 'Restore item',
     description:
-      'Bring back a deleted item by id: entry:<id>, water:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
+      'Bring back a deleted item by id: entry:<id>, water:<id>, image:<id>, own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>. ' +
       'The item keeps its ID. A menu item becomes active again. ' +
       'The result has id, name, deleted (false) and changed. For an entry, it also has day. If the item was not deleted, changed is false. ' +
       'To see deleted items first, use get_item with include_deleted. This tool does not create new items.',

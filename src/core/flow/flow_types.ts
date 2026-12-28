@@ -1,5 +1,6 @@
 /** @fileoverview The finished services that the flow methods join. */
 import type {SourceService} from '../contracts/catalog.ts';
+import type {ImageService} from '../contracts/images.ts';
 import type {ImportIds} from '../contracts/import_log.ts';
 import type {SettingsService} from '../contracts/settings.ts';
 import type {
@@ -43,6 +44,8 @@ export interface CrumbDeps {
   readonly settings: SettingsService;
   /** Finds and records imported entry IDs. */
   readonly importIds: ImportIds;
+  /** Image rows and links. */
+  readonly images: ImageService;
   /**
    * Runs all writes in one transaction of main.db.
    * This also works inside another transaction.

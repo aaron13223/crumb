@@ -1,4 +1,6 @@
 import {describe, expect, it} from 'vitest';
+import type {Image} from '../../schemas/images.ts';
+import type {ImageService} from '../contracts/images.ts';
 import {getItemInputSchema} from '../../schemas/items.ts';
 import {getLogInputSchema, setGoalInputSchema} from '../../schemas/log.ts';
 import {DEFAULT_USER_SETTINGS} from '../contracts/settings.ts';
@@ -22,6 +24,81 @@ function getLog(
 }
 
 describe('CrumbApp setup and goals', () => {
+  it('passes each image method to the image service', () => {
+    const {app} = setupFlow();
+    const image: Image = {
+      id: 'image:abc',
+      width: 10,
+      height: 20,
+      bytes: 30,
+      caption: 'Cover',
+      deleted: false,
+      created_at: '2026-12-27T08:00:00.000Z',
+      updated_at: '2026-12-27T08:00:00.000Z',
+    };
+    const seen: Array<[string, unknown]> = [];
+    const service: ImageService = {
+      add(value) {
+        seen.push(['add', value]);
+        return image;
+      },
+      get(id) {
+        seen.push(['get', id]);
+        return image;
+      },
+      setCaption(id, caption) {
+        seen.push(['setCaption', {id, caption}]);
+        return image;
+      },
+      remove() {
+        return true;
+      },
+      restore() {
+        return true;
+      },
+      setLinks() {},
+      forTargets() {
+        return new Map();
+      },
+      copyLinks() {},
+      expired(now) {
+        seen.push(['expired', now]);
+        return ['image:abc'];
+      },
+      purge(ids) {
+        seen.push(['purge', ids]);
+      },
+      ids() {
+        seen.push(['ids', undefined]);
+        return ['image:abc'];
+      },
+    };
+    (app as unknown as {deps: {images: ImageService}}).deps.images = service;
+
+    const newImage = {
+      id: 'image:abc',
+      width: 10,
+      height: 20,
+      bytes: 30,
+      caption: null,
+    };
+    expect(app.addImage(newImage)).toEqual(image);
+    expect(app.getImage('image:abc')).toEqual(image);
+    expect(app.updateImage({id: 'image:abc', caption: 'New'})).toEqual(image);
+    const now = new Date('2026-12-27T08:00:00.000Z');
+    expect(app.expiredImages(now)).toEqual(['image:abc']);
+    app.purgeImages(['image:abc']);
+    expect(app.imageIds()).toEqual(['image:abc']);
+    expect(seen).toEqual([
+      ['add', newImage],
+      ['get', 'image:abc'],
+      ['setCaption', {id: 'image:abc', caption: 'New'}],
+      ['expired', now],
+      ['purge', ['image:abc']],
+      ['ids', undefined],
+    ]);
+  });
+
   it('createCrumb returns a CrumbApp', () => {
     const {app} = setupFlow();
     expect(app).toBeInstanceOf(CrumbApp);

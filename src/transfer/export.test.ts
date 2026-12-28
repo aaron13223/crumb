@@ -668,6 +668,8 @@ describe('exportAll', () => {
     expect(Object.keys(crumb).sort()).toEqual([
       'entries',
       'goals',
+      'image_links',
+      'images',
       'import_ids',
       'learned_names',
       'own_foods',
@@ -881,6 +883,56 @@ describe('exportAll', () => {
     expect(
       entries.find(entry => entry['id'] === 'entry:a000000002'),
     ).toMatchObject({logged_from: null, log_group: null});
+  });
+
+  it('exports every image row and its links', () => {
+    const db = seedMain();
+    const addImage = db.prepare(
+      `INSERT INTO images
+         (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    addImage.run('image:img0000001', 100, 200, 3000, 'Cover', NOW, NOW, null);
+    addImage.run('image:img0000002', 50, 60, 700, null, NOW, NOW, NOW);
+    db.prepare(
+      'INSERT INTO image_links (target_id, image_id, position) VALUES (?, ?, ?)',
+    ).run('entry:a000000001', 'image:img0000001', 0);
+    const dir = makeDir();
+    exportAll({main: db, dir, imagesDir: path.join(dir, 'images')});
+    const crumb = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(crumb['images']).toEqual([
+      {
+        id: 'image:img0000001',
+        width: 100,
+        height: 200,
+        bytes: 3000,
+        caption: 'Cover',
+        deleted: false,
+        deleted_at: null,
+        created_at: NOW,
+        updated_at: NOW,
+      },
+      {
+        id: 'image:img0000002',
+        width: 50,
+        height: 60,
+        bytes: 700,
+        caption: null,
+        deleted: true,
+        deleted_at: NOW,
+        created_at: NOW,
+        updated_at: NOW,
+      },
+    ]);
+    expect(crumb['image_links']).toEqual([
+      {
+        target_id: 'entry:a000000001',
+        image_id: 'image:img0000001',
+        position: 0,
+      },
+    ]);
   });
 
   it('omits restaurant data when no restaurant database is passed', () => {

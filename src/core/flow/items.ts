@@ -23,6 +23,8 @@ function notFound(id: string, label: string): CrumbError {
 function listQuery(input: GetItemInput): ListQuery {
   return {
     ...(input.text === undefined ? {} : {text: input.text}),
+    ...(input.sort === undefined ? {} : {sort: input.sort}),
+    ...(input.tag === undefined ? {} : {tag: input.tag}),
     include_deleted: input.include_deleted ?? false,
     limit: input.limit ?? 25,
     offset: input.offset ?? 0,
@@ -34,6 +36,12 @@ function getById(
   id: string,
   input: GetItemInput,
 ): GetItemOutput {
+  if (input.sort !== undefined || input.tag !== undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'sort and tag work only with a list. Remove them from a call with an ID.',
+    );
+  }
   const kind = kindOfId(id);
   if (input.scale !== undefined && kind !== 'recipe') {
     throw new CrumbError(
@@ -68,6 +76,9 @@ function getById(
   if (kind === 'water') {
     return {water: deps.water.get(id), total: 1};
   }
+  if (kind === 'image') {
+    return {image: deps.images.get(id), total: 1};
+  }
   throw new CrumbError('not_found', `Item ${id} was not found.`);
 }
 
@@ -76,6 +87,18 @@ function getList(deps: CrumbDeps, input: GetItemInput): GetItemOutput {
     throw new CrumbError(
       'invalid_input',
       'scale only works with a recipe ID, not a list.',
+    );
+  }
+  if (input.tag !== undefined && input.list !== 'recipe') {
+    throw new CrumbError(
+      'invalid_input',
+      'tag works only with list recipe. Use list recipe or remove tag.',
+    );
+  }
+  if (input.sort !== undefined && input.list === 'menu') {
+    throw new CrumbError(
+      'invalid_input',
+      'sort does not work with list menu. Remove sort or use another list.',
     );
   }
   const query = listQuery(input);
@@ -144,6 +167,19 @@ function removeOrRestore(
       changed,
       name: 'Water',
       day: deps.history.day(water.food_day),
+    };
+  }
+  if (kind === 'image') {
+    const image = deps.images.get(id);
+    const changed = deleteAfter
+      ? deps.images.remove(id)
+      : deps.images.restore(id);
+    return {
+      id,
+      deleted: deleteAfter,
+      changed,
+      name: image.caption ?? 'Image',
+      day: null,
     };
   }
   if (kind === 'own') {

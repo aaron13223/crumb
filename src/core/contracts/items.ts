@@ -21,6 +21,8 @@ import type {FoodProvider} from './food_lookup.ts';
 /** Which items of a kind to list. */
 export interface ListQuery {
   readonly text?: string;
+  readonly sort?: 'name' | 'newest' | 'last_eaten' | 'most_eaten';
+  readonly tag?: string;
   readonly include_deleted: boolean;
   readonly limit: number;
   readonly offset: number;

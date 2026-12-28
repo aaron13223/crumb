@@ -1,5 +1,6 @@
 /** @fileoverview Recipes and saved meals. */
 import {z} from 'zod';
+import {imageIdsSchema, imageRefSchema} from './images.ts';
 import {
   amountSchema,
   foodKeySchema,
@@ -69,6 +70,12 @@ export const recipeSchema = z.object({
   total: nutritionSumSchema,
   per_serving: nutrientsSchema.nullable(),
   per_100g: nutrientsSchema.nullable(),
+  images: z.array(imageRefSchema),
+  times_logged: z.int(),
+  last_logged: z
+    .string()
+    .nullable()
+    .describe('Time last eaten, or the food day if there is no time.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -112,6 +119,7 @@ export const saveRecipeInputSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(50)).max(50).optional(),
   notes: z.string().max(5000).nullable().optional(),
   source_url: z.url().nullable().optional(),
+  image_ids: imageIdsSchema.optional(),
 });
 
 /** Schema of: nutrient change. */
@@ -147,6 +155,12 @@ export const savedMealSchema = z.object({
   items: z.array(ingredientSchema),
   notes: z.string().nullable(),
   total: nutritionSumSchema,
+  images: z.array(imageRefSchema),
+  times_logged: z.int(),
+  last_logged: z
+    .string()
+    .nullable()
+    .describe('Time last eaten, or the food day if there is no time.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -161,6 +175,7 @@ export const saveMealInputSchema = z.object({
   aliases: z.array(nameSchema).max(50).optional(),
   items: z.array(ingredientInputSchema).min(1).max(50).optional(),
   notes: z.string().max(5000).nullable().optional(),
+  image_ids: imageIdsSchema.optional(),
 });
 
 /** Type of: ingredient input. */

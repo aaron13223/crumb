@@ -16,7 +16,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
 
 describe('migrate', () => {
   it.each([
-    ['main', 4],
+    ['main', 5],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -26,7 +26,7 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(4);
+    expect(newestVersion('main')).toBe(5);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
   });
@@ -54,8 +54,8 @@ describe('migrate', () => {
         now,
         now,
       );
-      expect(migrate(db, 'main')).toBe(2);
-      expect(db.pragma('user_version', {simple: true})).toBe(4);
+      expect(migrate(db, 'main')).toBe(3);
+      expect(db.pragma('user_version', {simple: true})).toBe(5);
       const row = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000001') as Record<string, unknown>;
@@ -102,8 +102,8 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(migrate(db, 'main')).toBe(1);
-      expect(db.pragma('user_version', {simple: true})).toBe(4);
+      expect(migrate(db, 'main')).toBe(2);
+      expect(db.pragma('user_version', {simple: true})).toBe(5);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
@@ -158,6 +158,91 @@ describe('migrate', () => {
       );
       addRow.run('client-1', 'entry:abc', 0);
       expect(() => addRow.run('client-1', 'water:def', 0)).toThrow(/UNIQUE/);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('migrates a version 4 database and keeps an old entry unchanged', () => {
+    const db = new Database(':memory:');
+    try {
+      const dir = path.join(MIGRATIONS, 'main');
+      db.exec(fs.readFileSync(path.join(dir, '001_init.sql'), 'utf8'));
+      db.pragma('user_version = 1');
+      db.exec(fs.readFileSync(path.join(dir, '002_replaces.sql'), 'utf8'));
+      db.pragma('user_version = 2');
+      db.exec(fs.readFileSync(path.join(dir, '003_time.sql'), 'utf8'));
+      db.pragma('user_version = 3');
+      db.exec(fs.readFileSync(path.join(dir, '004_import.sql'), 'utf8'));
+      db.pragma('user_version = 4');
+      const now = '2026-12-27T08:00:00.000Z';
+      db.prepare(
+        `INSERT INTO log_entries
+           (id, food_day, eaten_at, meal, name, source, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        'entry:old0000003',
+        '2026-12-26',
+        '2026-12-27T01:30:00+05:30',
+        'dinner',
+        'Old Rice',
+        'manual',
+        now,
+        now,
+      );
+      const before = db
+        .prepare('SELECT * FROM log_entries WHERE id = ?')
+        .get('entry:old0000003');
+      expect(migrate(db, 'main')).toBe(1);
+      expect(db.pragma('user_version', {simple: true})).toBe(5);
+      const after = db
+        .prepare('SELECT * FROM log_entries WHERE id = ?')
+        .get('entry:old0000003');
+      expect(after).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks image rows and links', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db, 'main');
+      db.pragma('foreign_keys = ON');
+      const addImage = db.prepare(
+        `INSERT INTO images
+           (id, width, height, bytes, caption, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
+      );
+      expect(() =>
+        addImage.run('own:abc', 1, 1, 1, null, 'now', 'now'),
+      ).toThrow(/CHECK/);
+      expect(() =>
+        addImage.run('image:abc', 0, 1, 1, null, 'now', 'now'),
+      ).toThrow(/CHECK/);
+      expect(() =>
+        addImage.run('image:abc', 1, 0, 1, null, 'now', 'now'),
+      ).toThrow(/CHECK/);
+      expect(() =>
+        addImage.run('image:abc', 1, 1, 0, null, 'now', 'now'),
+      ).toThrow(/CHECK/);
+      addImage.run('image:one0000001', 10, 20, 30, 'Test', 'now', 'now');
+      const addLink = db.prepare(
+        'INSERT INTO image_links (target_id, image_id, position) VALUES (?, ?, ?)',
+      );
+      expect(() => addLink.run('water:abc', 'image:one0000001', 0)).toThrow(
+        /CHECK/,
+      );
+      expect(() => addLink.run('entry:abc', 'image:missing001', 0)).toThrow(
+        /FOREIGN KEY/,
+      );
+      expect(() => addLink.run('entry:abc', 'image:one0000001', -1)).toThrow(
+        /CHECK/,
+      );
+      addLink.run('entry:abc', 'image:one0000001', 0);
+      expect(() => addLink.run('entry:abc', 'image:one0000001', 1)).toThrow(
+        /UNIQUE|PRIMARY KEY/,
+      );
     } finally {
       db.close();
     }

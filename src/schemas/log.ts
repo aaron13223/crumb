@@ -1,5 +1,6 @@
 /** @fileoverview Food log, water, goals and history. */
 import {z} from 'zod';
+import {imageIdsSchema, imageRefSchema} from './images.ts';
 import {
   amountSchema,
   eatenAtSchema,
@@ -35,6 +36,7 @@ export const logEntrySchema = z.object({
     .describe('Where the values are from: a food kind, "stated" or "import".'),
   exact_words: z.string().nullable(),
   flags: z.array(z.string()),
+  images: z.array(imageRefSchema),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -155,6 +157,7 @@ export const logItemShape = {
     .optional()
     .describe('Only for a recipe or saved meal: changes for this log.'),
   exact_words: z.string().max(1000).optional(),
+  image_ids: imageIdsSchema.optional(),
   ...whenShape,
 };
 
@@ -176,6 +179,7 @@ export const logItemSchema = z
 export const logFoodInputSchema = z.object({
   items: z.array(logItemSchema).min(1).max(15),
   ...whenShape,
+  image_ids: imageIdsSchema.optional(),
   repeat_key: repeatKeySchema.optional(),
 });
 
@@ -244,6 +248,7 @@ export const updateEntryInputSchema = z.object({
     .boolean()
     .optional()
     .describe('With food_key: remember this food for the words of the entry.'),
+  image_ids: imageIdsSchema.optional(),
   repeat_key: repeatKeySchema.optional(),
 });
 

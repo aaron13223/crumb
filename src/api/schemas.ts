@@ -193,6 +193,8 @@ export function createApiSchemas() {
         .object({
           list: getItemInputSchema.shape.list.unwrap(),
           text: getItemInputSchema.shape.text,
+          sort: getItemInputSchema.shape.sort,
+          tag: getItemInputSchema.shape.tag,
           include_deleted: queryBoolean(
             getItemInputSchema.shape.include_deleted,
           ),

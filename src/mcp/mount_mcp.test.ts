@@ -86,6 +86,7 @@ function logEntry(changes: Partial<LogEntry> = {}): LogEntry {
     source: 'catalog',
     exact_words: 'dal',
     flags: [],
+    images: [],
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -159,6 +160,9 @@ function recipe(): Recipe {
     total: {nutrients: nutrients({kcal: 220}), missing: []},
     per_serving: nutrients({kcal: 110}),
     per_100g: nutrients({kcal: 73.333}),
+    images: [],
+    times_logged: 0,
+    last_logged: null,
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -174,6 +178,9 @@ function savedMeal(): SavedMeal {
     items: [ingredient()],
     notes: null,
     total: {nutrients: nutrients({kcal: 110}), missing: []},
+    images: [],
+    times_logged: 0,
+    last_logged: null,
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -186,6 +193,9 @@ function ownFood(changes: Partial<OwnFood> = {}): OwnFood {
     id: 'own:testfood01',
     replaces: null,
     source_url: null,
+    images: [],
+    times_logged: 0,
+    last_logged: null,
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -233,12 +243,32 @@ function removeOutput(deleted: boolean): RemoveOutput {
   };
 }
 
+const IMAGE: ReturnType<Crumb['getImage']> = {
+  id: 'image:testimage01',
+  width: 10,
+  height: 20,
+  bytes: 30,
+  caption: 'Test image',
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+};
+
 type CrumbMethod = keyof Crumb;
 type CrumbOutputs = {
   [K in CrumbMethod]: ReturnType<Crumb[K]>;
 };
 
-const REST_ONLY_METHODS: readonly CrumbMethod[] = ['getSettings', 'importLog'];
+const REST_ONLY_METHODS: readonly CrumbMethod[] = [
+  'getSettings',
+  'importLog',
+  'addImage',
+  'getImage',
+  'updateImage',
+  'expiredImages',
+  'purgeImages',
+  'imageIds',
+];
 
 const DEFAULT_OUTPUTS: CrumbOutputs = {
   searchFood: searchOutput(),
@@ -303,6 +333,12 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   deleteItem: removeOutput(true),
   restoreItem: removeOutput(false),
   listSources: {built_at: null, sources: []},
+  addImage: IMAGE,
+  getImage: IMAGE,
+  updateImage: IMAGE,
+  expiredImages: [],
+  purgeImages: undefined,
+  imageIds: [],
 };
 
 class FakeCrumb implements Crumb {
@@ -395,6 +431,30 @@ class FakeCrumb implements Crumb {
 
   restoreItem(input: Parameters<Crumb['restoreItem']>[0]) {
     return this.run('restoreItem', input, DEFAULT_OUTPUTS.restoreItem);
+  }
+
+  addImage(input: Parameters<Crumb['addImage']>[0]) {
+    return this.run('addImage', input, DEFAULT_OUTPUTS.addImage);
+  }
+
+  getImage(id: string) {
+    return this.run('getImage', id, DEFAULT_OUTPUTS.getImage);
+  }
+
+  updateImage(input: Parameters<Crumb['updateImage']>[0]) {
+    return this.run('updateImage', input, DEFAULT_OUTPUTS.updateImage);
+  }
+
+  expiredImages(now: Date) {
+    return this.run('expiredImages', now, DEFAULT_OUTPUTS.expiredImages);
+  }
+
+  purgeImages(ids: readonly string[]) {
+    return this.run('purgeImages', ids, DEFAULT_OUTPUTS.purgeImages);
+  }
+
+  imageIds() {
+    return this.run('imageIds', {}, DEFAULT_OUTPUTS.imageIds);
   }
 }
 
@@ -763,6 +823,18 @@ describe('tools/list', () => {
         expect.arrayContaining(['built_at', 'sources']),
       );
 
+      const size = new TextEncoder().encode(JSON.stringify(list)).length;
+      expect(size).toBeLessThan(60 * 1024);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('keeps the real tools/list answer below 60 KB', async () => {
+    const {app, writeToken} = makeApp(new FakeCrumb());
+    const client = await connect(app, writeToken);
+    try {
+      const list = await client.listTools();
       const size = new TextEncoder().encode(JSON.stringify(list)).length;
       expect(size).toBeLessThan(60 * 1024);
     } finally {

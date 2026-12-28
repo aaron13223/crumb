@@ -1,11 +1,14 @@
 /** @fileoverview Starts the Crumb HTTP server. */
 import fs from 'node:fs';
 import {serve} from '@hono/node-server';
+import {mountImageRoutes} from '../api/image_routes.ts';
 import {mountApi} from '../api/routes.ts';
 import {SqliteTokenService} from '../auth/token_service.ts';
 import {FileCatalogStore} from '../catalog/catalog_store.ts';
 import {openDatabase} from '../core/db/open.ts';
 import {createCrumb} from '../core/flow/create_crumb.ts';
+import {cleanUpImages} from '../images/cleanup.ts';
+import {SharpImageFiles} from '../images/image_files.ts';
 import {mountMcp} from '../mcp/mount_mcp.ts';
 import {createApp} from './app.ts';
 import {loadConfig} from './config.ts';
@@ -25,6 +28,7 @@ const crumb = createCrumb({
   settings: config.settings,
   clock,
 });
+const imageFiles = new SharpImageFiles(config.imagesDir);
 
 const app = createApp({
   config,
@@ -32,9 +36,17 @@ const app = createApp({
   health: () => ({ok: true, catalog: catalog.current() !== null}),
   mount: routes => {
     mountApi(routes, crumb);
+    mountImageRoutes(routes, {crumb, files: imageFiles});
     mountMcp(routes, crumb);
   },
 });
+
+void cleanUpImages({crumb, files: imageFiles, now: clock.now()}).catch(
+  error => {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Image cleanup failed: ${message}`);
+  },
+);
 
 const server = serve(
   {fetch: app.fetch, port: config.port, hostname: config.host},

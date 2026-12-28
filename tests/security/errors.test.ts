@@ -121,7 +121,7 @@ describe('error answers', () => {
     expect((JSON.parse(missingText) as ErrorBody).error.code).toBe('not_found');
     expect(hasInternalDetail(missingText, app.writeToken)).toBe(false);
 
-    const invalid = await apiRequest(app, '/api/items?list=own&sort=name', {
+    const invalid = await apiRequest(app, '/api/items?list=own&tag=quick', {
       token: app.readToken,
     });
     expect(invalid.status).toBe(400);

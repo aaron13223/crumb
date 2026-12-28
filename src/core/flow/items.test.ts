@@ -1,10 +1,16 @@
 import {describe, expect, it} from 'vitest';
+import type {OwnFood} from '../../schemas/foods.ts';
+import type {Image} from '../../schemas/images.ts';
+import type {Recipe} from '../../schemas/recipes.ts';
 import {
   deleteItemInputSchema,
   getItemInputSchema,
   restoreItemInputSchema,
 } from '../../schemas/items.ts';
 import {logFoodInputSchema, logWaterInputSchema} from '../../schemas/log.ts';
+import {CrumbError} from '../contracts/errors.ts';
+import type {ImageService} from '../contracts/images.ts';
+import type {ListQuery, Page} from '../contracts/items.ts';
 import {errorCode, setupFlow} from './test_helpers.ts';
 
 const DAY = '2026-12-27';
@@ -273,6 +279,228 @@ describe('deleteItem and restoreItem', () => {
     expect(errorCode(() => restore(app, 'water:missing00'))).toBe('not_found');
     expect(errorCode(() => remove(app, 'own:missing00'))).toBe('not_found');
     expect(errorCode(() => remove(app, 'menu:none/none'))).toBe('not_found');
+  });
+});
+
+function fakeImageService(images: Map<string, Image>): ImageService {
+  const find = (id: string): Image => {
+    const image = images.get(id);
+    if (image === undefined) {
+      throw new CrumbError('not_found', `Image ${id} was not found.`);
+    }
+    return image;
+  };
+  return {
+    add() {
+      throw new CrumbError('invalid_input', 'Not used in this test.');
+    },
+    get: find,
+    setCaption() {
+      throw new CrumbError('invalid_input', 'Not used in this test.');
+    },
+    remove(id) {
+      const image = find(id);
+      if (image.deleted) return false;
+      images.set(id, {...image, deleted: true});
+      return true;
+    },
+    restore(id) {
+      const image = find(id);
+      if (!image.deleted) return false;
+      images.set(id, {...image, deleted: false});
+      return true;
+    },
+    setLinks() {},
+    forTargets(targetIds) {
+      return new Map(targetIds.map(id => [id, []]));
+    },
+    copyLinks() {},
+    expired() {
+      return [];
+    },
+    purge() {},
+    ids() {
+      return [...images.keys()];
+    },
+  };
+}
+
+function injectImages(
+  app: ReturnType<typeof setupFlow>['app'],
+  images: ImageService,
+): void {
+  const holder = app as unknown as {deps: {images: ImageService}};
+  holder.deps.images = images;
+}
+
+describe('image items and list queries', () => {
+  it('reads, deletes and restores an image through the image service', () => {
+    const {app} = setupFlow();
+    const cover: Image = {
+      id: 'image:cover00001',
+      width: 100,
+      height: 200,
+      bytes: 3000,
+      caption: 'Cover',
+      deleted: false,
+      created_at: '2026-12-27T08:00:00.000Z',
+      updated_at: '2026-12-27T08:00:00.000Z',
+    };
+    const noCaption: Image = {...cover, id: 'image:nocap00001', caption: null};
+    injectImages(
+      app,
+      fakeImageService(
+        new Map([
+          [cover.id, cover],
+          [noCaption.id, noCaption],
+        ]),
+      ),
+    );
+
+    expect(get(app, {id: cover.id})).toEqual({image: cover, total: 1});
+    expect(remove(app, cover.id)).toEqual({
+      id: cover.id,
+      deleted: true,
+      changed: true,
+      name: 'Cover',
+      day: null,
+    });
+    expect(get(app, {id: cover.id}).image?.deleted).toBe(true);
+    expect(restore(app, cover.id)).toMatchObject({
+      id: cover.id,
+      deleted: false,
+      changed: true,
+      name: 'Cover',
+      day: null,
+    });
+    expect(restore(app, cover.id).changed).toBe(false);
+    expect(remove(app, noCaption.id).name).toBe('Image');
+    expect(errorCode(() => get(app, {id: 'image:missing001'}))).toBe(
+      'not_found',
+    );
+  });
+
+  it('passes sort and tag to the item list', () => {
+    const {app} = setupFlow();
+    const holder = app as unknown as {
+      deps: {
+        foods: {list: (query: ListQuery) => Page<OwnFood>};
+        recipes: {list: (query: ListQuery) => Page<Recipe>};
+      };
+    };
+    let foodQuery: ListQuery | undefined;
+    let recipeQuery: ListQuery | undefined;
+    holder.deps.foods.list = query => {
+      foodQuery = query;
+      return {items: [], total: 0};
+    };
+    holder.deps.recipes.list = query => {
+      recipeQuery = query;
+      return {items: [], total: 0};
+    };
+
+    app.getItem(
+      getItemInputSchema.parse({list: 'own', sort: 'last_eaten', offset: 3}),
+    );
+    expect(foodQuery).toEqual({
+      sort: 'last_eaten',
+      include_deleted: false,
+      limit: 25,
+      offset: 3,
+    });
+
+    app.getItem(
+      getItemInputSchema.parse({
+        list: 'recipe',
+        sort: 'most_eaten',
+        tag: 'quick',
+      }),
+    );
+    expect(recipeQuery).toEqual({
+      sort: 'most_eaten',
+      tag: 'quick',
+      include_deleted: false,
+      limit: 25,
+      offset: 0,
+    });
+  });
+
+  it('refuses tag and sort with an incorrect list', () => {
+    const {app} = setupFlow();
+    expect(
+      errorCode(() =>
+        app.getItem({
+          list: 'menu',
+          sort: 'name',
+          include_deleted: false,
+          limit: 25,
+          offset: 0,
+        }),
+      ),
+    ).toBe('invalid_input');
+    expect(
+      errorCode(() =>
+        app.getItem({
+          list: 'own',
+          tag: 'quick',
+          include_deleted: false,
+          limit: 25,
+          offset: 0,
+        }),
+      ),
+    ).toBe('invalid_input');
+    expect(
+      errorCode(() =>
+        app.getItem({
+          id: 'own:testfood01',
+          sort: 'name',
+          include_deleted: false,
+          limit: 25,
+          offset: 0,
+        }),
+      ),
+    ).toBe('invalid_input');
+    expect(
+      errorCode(() =>
+        app.getItem({
+          id: 'own:testfood01',
+          tag: 'quick',
+          include_deleted: false,
+          limit: 25,
+          offset: 0,
+        }),
+      ),
+    ).toBe('invalid_input');
+  });
+
+  it('gives empty image lists and zero log counts until the services fill them', () => {
+    const {app} = setupFlow();
+    const own = app.saveFood({name: 'Test Toast', nutrients: {kcal: 100}});
+    expect(own).toMatchObject({
+      images: [],
+      times_logged: 0,
+      last_logged: null,
+    });
+    const recipe = app.saveRecipe({
+      name: 'Test Recipe',
+      ingredients: [{food_key: 'demo:1', amount: 150, unit: 'g'}],
+    }).recipe;
+    expect(recipe).toMatchObject({
+      images: [],
+      times_logged: 0,
+      last_logged: null,
+    });
+    const meal = app.saveMeal({
+      name: 'Test Meal',
+      items: [{food_key: 'demo:1', amount: 150, unit: 'g'}],
+    });
+    expect(meal).toMatchObject({
+      images: [],
+      times_logged: 0,
+      last_logged: null,
+    });
+    const entry = logEntry(app).entries[0];
+    expect(entry?.images).toEqual([]);
   });
 });
 

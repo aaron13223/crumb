@@ -132,7 +132,12 @@ function runExport(args: readonly string[], dataDir: string): void {
     if (fs.existsSync(restaurantsFile)) {
       restaurants = openDatabase(restaurantsFile, 'restaurants');
     }
-    exportAll({main, restaurants, dir: args[0] ?? ''});
+    exportAll({
+      main,
+      restaurants,
+      dir: args[0] ?? '',
+      imagesDir: path.join(dataDir, 'images'),
+    });
     console.log(`exported to ${path.resolve(args[0] ?? '')}`);
   } finally {
     main.close();

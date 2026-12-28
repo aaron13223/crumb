@@ -46,6 +46,7 @@ export const importEntrySchema = z
       .optional()
       .describe('Water instead of food. Send amount and unit.'),
   })
+  .omit({image_ids: true})
   .describe(
     'An entry to import. A food_day or eaten_at is necessary. A meal is necessary for food without a time.',
   );

@@ -34,7 +34,7 @@ export const eatenAtSchema = z.iso
   .datetime({offset: true})
   .describe('Time with offset, for example 2026-12-27T13:05:00+05:30.');
 const CATALOG_KEY =
-  /^(?!(?:entry|water|own|recipe|meal|menu):)[a-z][a-z0-9]*:[a-z0-9]+$/;
+  /^(?!(?:entry|water|image|own|recipe|meal|menu):)[a-z][a-z0-9]*:[a-z0-9]+$/;
 
 /** Schema of the key of a catalog food. Each database has its own prefix. */
 export const catalogKeySchema = z.string().regex(CATALOG_KEY);
@@ -48,7 +48,7 @@ export function isCatalogKey(key: string): boolean {
 export const foodKeySchema = z
   .string()
   .regex(
-    /^((?!(?:entry|water|menu):)[a-z][a-z0-9]*:[a-z0-9]+|menu:[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+)$/,
+    /^((?!(?:entry|water|image|menu):)[a-z][a-z0-9]*:[a-z0-9]+|menu:[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+)$/,
   )
   .describe(
     '<database>:<id> (for example usda:173944), own:<id>, recipe:<id>, meal:<id> or menu:<restaurant>/<item>/<size>.',

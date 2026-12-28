@@ -94,7 +94,14 @@ describe('FoodFileImporter', () => {
   });
 
   it('refuses reserved prefixes and empty files', () => {
-    for (const key of ['own:1', 'menu:a', 'entry:1', 'recipe:1', 'Demo:1']) {
+    for (const key of [
+      'own:1',
+      'menu:a',
+      'entry:1',
+      'recipe:1',
+      'image:1',
+      'Demo:1',
+    ]) {
       const file = foodFile({food_key: key, name: 'A'});
       expect(() => new FoodFileImporter(file), key).toThrow(/Line 1/);
     }

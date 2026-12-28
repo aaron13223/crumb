@@ -360,6 +360,9 @@ export class SqliteSavedMealService implements SavedMealService {
       total: sumNutrients(
         items.map(item => ({name: item.name, nutrients: item.nutrients})),
       ),
+      images: [],
+      times_logged: 0,
+      last_logged: null,
       deleted: row.deleted_at !== null,
       created_at: row.created_at,
       updated_at: row.updated_at,

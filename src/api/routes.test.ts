@@ -14,6 +14,8 @@ import {
 } from '../core/contracts/errors.ts';
 import {createApp} from '../server/app.ts';
 import {loadConfig} from '../server/config.ts';
+import {SharpImageFiles} from '../images/image_files.ts';
+import {mountImageRoutes} from './image_routes.ts';
 import {mountApi} from './routes.ts';
 
 type InputOf<K extends keyof Crumb> = Parameters<Crumb[K]>[0];
@@ -62,10 +64,24 @@ const OWN_FOOD = {
   id: 'own:testfood01',
   replaces: null,
   source_url: null,
+  images: [],
+  times_logged: 0,
+  last_logged: null,
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
 } satisfies ReturnType<Crumb['saveFood']>;
+
+const IMAGE = {
+  id: 'image:testimage01',
+  width: 10,
+  height: 20,
+  bytes: 30,
+  caption: 'Test image',
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['getImage']>;
 
 const LOG_ENTRY = {
   id: 'entry:testentry01',
@@ -81,6 +97,7 @@ const LOG_ENTRY = {
   source: 'own',
   exact_words: 'test food',
   flags: [],
+  images: [],
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
@@ -158,6 +175,9 @@ const RECIPE = {
   total: {nutrients: nutrients({kcal: 100}), missing: []},
   per_serving: nutrients({kcal: 50}),
   per_100g: null,
+  images: [],
+  times_logged: 0,
+  last_logged: null,
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
@@ -171,6 +191,9 @@ const SAVED_MEAL = {
   items: [INGREDIENT],
   notes: null,
   total: {nutrients: nutrients({kcal: 100}), missing: []},
+  images: [],
+  times_logged: 0,
+  last_logged: null,
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
@@ -436,6 +459,35 @@ class FakeCrumb implements Crumb {
     this.record('restoreItem', input);
     return this.restoreResult;
   }
+
+  addImage(input: InputOf<'addImage'>): ReturnType<Crumb['addImage']> {
+    this.record('addImage', input);
+    return IMAGE;
+  }
+
+  getImage(id: string): ReturnType<Crumb['getImage']> {
+    this.record('getImage', id);
+    return IMAGE;
+  }
+
+  updateImage(input: InputOf<'updateImage'>): ReturnType<Crumb['updateImage']> {
+    this.record('updateImage', input);
+    return IMAGE;
+  }
+
+  expiredImages(now: Date): ReturnType<Crumb['expiredImages']> {
+    this.record('expiredImages', now);
+    return [];
+  }
+
+  purgeImages(ids: readonly string[]): ReturnType<Crumb['purgeImages']> {
+    this.record('purgeImages', ids);
+  }
+
+  imageIds(): ReturnType<Crumb['imageIds']> {
+    this.record('imageIds', undefined);
+    return [];
+  }
 }
 
 const dbs: Array<ReturnType<typeof memoryMain>> = [];
@@ -453,7 +505,13 @@ function makeApp(crumb: Crumb, scope: 'read' | 'write' = 'write') {
     config,
     tokens,
     health: () => ({ok: true}),
-    mount: mounted => mountApi(mounted, crumb),
+    mount: mounted => {
+      mountApi(mounted, crumb);
+      mountImageRoutes(mounted, {
+        crumb,
+        files: new SharpImageFiles('unused'),
+      });
+    },
   });
   const issued = tokens.issue('test client', scope);
   return {app, token: issued.token};
@@ -501,6 +559,9 @@ interface RouteCase {
   readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   readonly write: boolean;
   readonly body?: unknown;
+  readonly rawBody?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly status?: number;
   readonly crumbMethod: keyof Crumb | null;
   readonly expectedInput: unknown;
 }
@@ -552,6 +613,56 @@ const ROUTE_TABLE: readonly RouteCase[] = [
       limit: 10,
       offset: 2,
     },
+  },
+  {
+    name: 'POST /api/images',
+    requestPath: '/api/images',
+    openApiPath: '/api/images',
+    method: 'POST',
+    write: true,
+    rawBody: 'image bytes',
+    headers: {'content-type': 'image/png'},
+    status: 400,
+    crumbMethod: null,
+    expectedInput: null,
+  },
+  {
+    name: 'GET /api/images/{id}',
+    requestPath: '/api/images/image%3Atestimage01?size=preview',
+    openApiPath: '/api/images/{id}',
+    method: 'GET',
+    write: false,
+    status: 400,
+    crumbMethod: null,
+    expectedInput: null,
+  },
+  {
+    name: 'PATCH /api/images/{id}',
+    requestPath: '/api/images/image%3Atestimage01',
+    openApiPath: '/api/images/{id}',
+    method: 'PATCH',
+    write: true,
+    body: {caption: 'New caption'},
+    crumbMethod: 'updateImage',
+    expectedInput: {caption: 'New caption', id: 'image:testimage01'},
+  },
+  {
+    name: 'DELETE /api/images/{id}',
+    requestPath: '/api/images/image%3Atestimage01',
+    openApiPath: '/api/images/{id}',
+    method: 'DELETE',
+    write: true,
+    crumbMethod: 'deleteItem',
+    expectedInput: {id: 'image:testimage01'},
+  },
+  {
+    name: 'POST /api/images/{id}/restore',
+    requestPath: '/api/images/image%3Atestimage01/restore',
+    openApiPath: '/api/images/{id}/restore',
+    method: 'POST',
+    write: true,
+    crumbMethod: 'restoreItem',
+    expectedInput: {id: 'image:testimage01'},
   },
   {
     name: 'POST /api/log/food',
@@ -905,18 +1016,26 @@ const ROUTE_TABLE: readonly RouteCase[] = [
 
 describe('every route', () => {
   for (const route of ROUTE_TABLE) {
-    it(`${route.name} calls Crumb and answers 200`, async () => {
+    it(`${route.name} answers with the route contract`, async () => {
       const fake = new FakeCrumb();
       const {app, token} = makeApp(fake);
       const res = await call(app, token, route.requestPath, {
         method: route.method,
         body: route.body,
+        rawBody: route.rawBody,
+        headers: route.headers,
       });
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(route.status ?? 200);
       if (route.crumbMethod === null) {
-        const doc = await responseJson<OpenApiDocLike>(res);
-        expect(doc.openapi).toBe('3.0.0');
         expect(fake.calls).toEqual([]);
+        if (route.status === undefined) {
+          const doc = await responseJson<OpenApiDocLike>(res);
+          expect(doc.openapi).toBe('3.0.0');
+        } else {
+          const error = await responseJson<ErrorResponseBody>(res);
+          expect(error.error.code).toBe('invalid_input');
+          expect(error.error.message).toContain('not ready');
+        }
         return;
       }
       expect(fake.calls).toEqual([
@@ -925,8 +1044,8 @@ describe('every route', () => {
     });
   }
 
-  it('has a route in the table for every Crumb method', () => {
-    const expected: readonly (keyof Crumb)[] = [
+  it('covers each Crumb method that has a route', () => {
+    const allMethods: readonly (keyof Crumb)[] = [
       'searchFood',
       'getItem',
       'logFood',
@@ -945,7 +1064,21 @@ describe('every route', () => {
       'deleteItem',
       'restoreItem',
       'listSources',
+      'addImage',
+      'getImage',
+      'updateImage',
+      'expiredImages',
+      'purgeImages',
+      'imageIds',
     ];
+    const noRoute: readonly (keyof Crumb)[] = [
+      'addImage',
+      'getImage',
+      'expiredImages',
+      'purgeImages',
+      'imageIds',
+    ];
+    const expected = allMethods.filter(method => !noRoute.includes(method));
     const covered = new Set(
       ROUTE_TABLE.flatMap(route =>
         route.crumbMethod === null ? [] : [route.crumbMethod],
@@ -967,7 +1100,7 @@ describe('write routes and read tokens', () => {
   const writeRoutes = ROUTE_TABLE.filter(route => route.write);
 
   it('covers all write routes', () => {
-    expect(writeRoutes).toHaveLength(16);
+    expect(writeRoutes).toHaveLength(20);
   });
 
   for (const route of writeRoutes) {
@@ -976,7 +1109,9 @@ describe('write routes and read tokens', () => {
       const {app, token} = makeApp(fake, 'read');
       const res = await call(app, token, route.requestPath, {
         method: route.method,
-        rawBody: route.body === undefined ? undefined : '{not json',
+        rawBody:
+          route.rawBody ?? (route.body === undefined ? undefined : '{not json'),
+        headers: route.headers,
       });
       expect(res.status).toBe(403);
       expect(fake.calls).toEqual([]);
@@ -1722,6 +1857,51 @@ describe('OpenAPI document', () => {
     expect(
       sources?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
     ).toBe('#/components/schemas/ListSourcesOutput');
+  });
+});
+
+describe('list query fields', () => {
+  it('passes sort and tag to the list', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(
+      app,
+      token,
+      '/api/items?list=recipe&sort=last_eaten&tag=quick',
+    );
+    expect(res.status).toBe(200);
+    expect(fake.calls).toEqual([
+      {
+        method: 'getItem',
+        input: {
+          list: 'recipe',
+          sort: 'last_eaten',
+          tag: 'quick',
+          include_deleted: false,
+          limit: 25,
+          offset: 0,
+        },
+      },
+    ]);
+  });
+});
+
+describe('image routes in OpenAPI', () => {
+  it('documents raw image content types and the image size query', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(app, token, '/api/openapi.json');
+    const doc = await responseJson<OpenApiDocLike>(res);
+    const add = doc.paths['/api/images']?.['post'];
+    expect(Object.keys(add?.requestBody?.content ?? {})).toEqual([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+    ]);
+    expect(doc.paths['/api/images/{id}']?.['get']).toBeDefined();
+    expect(doc.paths['/api/images/{id}']?.['patch']).toBeDefined();
+    expect(doc.paths['/api/images/{id}']?.['delete']).toBeDefined();
+    expect(doc.paths['/api/images/{id}/restore']?.['post']).toBeDefined();
   });
 });
 

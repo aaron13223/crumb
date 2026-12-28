@@ -69,6 +69,8 @@ export interface ExportOptions {
   readonly main: Database.Database;
   readonly restaurants?: Database.Database | null;
   readonly dir: string;
+  /** The image folder. It is not copied yet. */
+  readonly imagesDir?: string | null;
 }
 
 interface LogRow {
@@ -184,6 +186,23 @@ interface SavedMealRow {
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
+}
+
+interface ImageRow {
+  readonly id: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly caption: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly deleted_at: string | null;
+}
+
+interface ImageLinkRow {
+  readonly target_id: string;
+  readonly image_id: string;
+  readonly position: number;
 }
 
 interface LearnedRow {
@@ -422,6 +441,20 @@ function savedMealJson(
     items,
     notes: row.notes,
     total,
+    deleted: row.deleted_at !== null,
+    deleted_at: row.deleted_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function imageJson(row: ImageRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    width: row.width,
+    height: row.height,
+    bytes: row.bytes,
+    caption: row.caption,
     deleted: row.deleted_at !== null,
     deleted_at: row.deleted_at,
     created_at: row.created_at,
@@ -710,6 +743,19 @@ function crumbJson(
        FROM import_rows ORDER BY client_id, position`,
     )
     .all() as ImportRow[];
+  const imageRows = main
+    .prepare(
+      `SELECT id, width, height, bytes, caption, created_at, updated_at,
+         deleted_at
+       FROM images ORDER BY rowid`,
+    )
+    .all() as ImageRow[];
+  const imageLinks = main
+    .prepare(
+      `SELECT target_id, image_id, position
+       FROM image_links ORDER BY target_id, position`,
+    )
+    .all() as ImageLinkRow[];
   const rowIdsByClient = new Map<string, string[]>();
   for (const row of importRows) {
     const rowIds = rowIdsByClient.get(row.client_id) ?? [];
@@ -718,6 +764,8 @@ function crumbJson(
   }
 
   const result: Record<string, unknown> = {
+    images: imageRows.map(imageJson),
+    image_links: imageLinks,
     entries: entries.map(logEntryJson),
     water: water.map(waterJson),
     own_foods: ownFoods.map(ownFoodJson),

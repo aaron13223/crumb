@@ -66,6 +66,12 @@ describe('requireOwnPrefixes', () => {
       requireOwnPrefixes([sourceOf('demo'), sourceOf('demo')]),
     ).toThrow(/prefix "demo"/);
   });
+
+  it('refuses the image prefix', () => {
+    expect(() => requireOwnPrefixes([sourceOf('image')])).toThrow(
+      /prefix "image" is reserved/,
+    );
+  });
 });
 
 describe('createSources', () => {

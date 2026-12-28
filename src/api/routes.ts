@@ -1,14 +1,12 @@
 /** @fileoverview The REST routes and the OpenAPI document. */
 import {createRoute, type OpenAPIHono} from '@hono/zod-openapi';
-import type {Context, MiddlewareHandler} from 'hono';
+import type {Context} from 'hono';
 import {z, type ZodType} from 'zod';
-import {requireWrite} from '../auth/scope.ts';
-import type {TokenInfo} from '../core/contracts/access.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
-import {CrumbError, ERROR_STATUS} from '../core/contracts/errors.ts';
 import type {AppEnv} from '../server/app.ts';
 import * as commonSchemas from '../schemas/common.ts';
 import * as foodSchemas from '../schemas/foods.ts';
+import * as imageSchemas from '../schemas/images.ts';
 import * as importSchemas from '../schemas/import_log.ts';
 import * as itemSchemas from '../schemas/items.ts';
 import * as logSchemas from '../schemas/log.ts';
@@ -16,91 +14,16 @@ import * as recipeSchemas from '../schemas/recipes.ts';
 import * as restaurantSchemas from '../schemas/restaurants.ts';
 import * as settingsSchemas from '../schemas/settings.ts';
 import * as sourceSchemas from '../schemas/sources.ts';
+import {
+  jsonBody,
+  jsonBodyGuard,
+  okResponse,
+  runApi,
+  useInputErrors,
+  writeGuard,
+} from './http_helpers.ts';
 import {createApiSchemas} from './schemas.ts';
 import {VERSION} from '../version.ts';
-
-interface ErrorBody {
-  error: {code: string; message: string; details: unknown};
-}
-
-interface ZodIssueLike {
-  readonly path: ReadonlyArray<PropertyKey>;
-  readonly message: string;
-}
-
-function errorBody(
-  code: string,
-  message: string,
-  details: unknown = null,
-): ErrorBody {
-  return {error: {code, message, details}};
-}
-
-function formatZodIssues(issues: readonly ZodIssueLike[]): string {
-  return issues
-    .map(issue => {
-      const path = issue.path.map(String).join('.');
-      return path === '' ? issue.message : `${path}: ${issue.message}`;
-    })
-    .join('; ');
-}
-
-function crumbErrorResponse(c: Context<AppEnv>, error: unknown): Response {
-  if (!(error instanceof CrumbError)) throw error;
-  return c.json(
-    errorBody(error.code, error.message, error.details ?? null),
-    ERROR_STATUS[error.code],
-  );
-}
-
-function runApi<T extends object>(
-  c: Context<AppEnv>,
-  action: () => T,
-): Response {
-  try {
-    return c.json(action(), 200);
-  } catch (error) {
-    return crumbErrorResponse(c, error);
-  }
-}
-
-const writeGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const token: TokenInfo | undefined = c.get('token');
-  if (token === undefined || !requireWrite(token)) {
-    return c.json(
-      errorBody(
-        'forbidden',
-        'A token with write scope is required for this route.',
-        {required_scope: 'write'},
-      ),
-      403,
-    );
-  }
-  await next();
-};
-
-const jsonBodyGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const contentType = c.req.header('content-type') ?? '';
-  if (!/^application\/(?:[\w.+-]+\+)?json\s*(?:;|$)/i.test(contentType)) {
-    return c.json(
-      errorBody(
-        'invalid_input',
-        'Send the body as JSON with the header Content-Type: application/json.',
-      ),
-      415,
-    );
-  }
-  const raw = await c.req.text();
-  try {
-    JSON.parse(raw);
-  } catch {
-    return c.json(
-      errorBody('invalid_input', 'Request body must be valid JSON.'),
-      400,
-    );
-  }
-  await next();
-};
 
 function withRepeatKey<T extends {repeat_key?: string}>(
   c: Context<AppEnv>,
@@ -127,27 +50,9 @@ function componentName(exportName: string): string {
   return `${base.charAt(0).toUpperCase()}${base.slice(1)}`;
 }
 
-function jsonBody<T extends ZodType>(schema: T) {
-  return {required: true, content: {'application/json': {schema}}};
-}
-
-function okResponse<T extends ZodType>(schema: T, description = 'OK') {
-  return {description, content: {'application/json': {schema}}};
-}
-
 /** Builds and mounts every REST route and the OpenAPI document. */
 export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
-  app.defaultHook = (result, c) => {
-    if (result.success) return;
-    return c.json(
-      errorBody(
-        'invalid_input',
-        formatZodIssues(result.error.issues),
-        result.error.issues,
-      ),
-      400,
-    );
-  };
+  useInputErrors(app);
 
   const api = createApiSchemas();
   const registered = new Map<string, ZodType>();
@@ -205,6 +110,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   for (const module of [
     commonSchemas,
     foodSchemas,
+    imageSchemas,
     importSchemas,
     itemSchemas,
     logSchemas,

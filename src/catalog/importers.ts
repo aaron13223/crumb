@@ -67,15 +67,33 @@ function plainSource(
   };
 }
 
+const RESERVED_PREFIXES = new Set([
+  'entry',
+  'water',
+  'image',
+  'own',
+  'recipe',
+  'meal',
+  'menu',
+]);
+
 /**
- * Throws when two sources have the same key prefix. If `file` is given, the
- * message starts with that file name.
+ * Throws when a source prefix is reserved or two sources have the same prefix.
+ * If `file` is given, the message starts with that file name.
  */
 export function requireOwnPrefixes(
   sources: readonly CatalogSource[],
   file?: string,
 ): void {
   const prefixes = sources.map(({importer}) => importer.source);
+  const reserved = prefixes.find(name => RESERVED_PREFIXES.has(name));
+  if (reserved !== undefined) {
+    const message = `The source prefix "${reserved}" is reserved. Give the source another prefix.`;
+    throw new CrumbError(
+      'invalid_input',
+      file === undefined ? message : `${file}: ${message}`,
+    );
+  }
   const repeated = prefixes.find((name, i) => prefixes.indexOf(name) !== i);
   if (repeated !== undefined) {
     const message =

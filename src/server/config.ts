@@ -18,6 +18,7 @@ export interface ServerConfig {
   readonly mainDb: string;
   readonly restaurantsDb: string;
   readonly catalogDir: string;
+  readonly imagesDir: string;
 }
 
 function invalid(name: string, expected: string, value: string): Error {
@@ -127,5 +128,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): ServerConfig {
     mainDb: path.join(dataDir, 'main.db'),
     restaurantsDb: path.join(dataDir, 'restaurants.db'),
     catalogDir: path.join(dataDir, 'catalog'),
+    imagesDir: path.join(dataDir, 'images'),
   };
 }

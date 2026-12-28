@@ -36,10 +36,12 @@ import type {
   SaveRecipeInput,
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
+import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
 import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
 import type {ListSourcesOutput} from '../../schemas/sources.ts';
 import type {Crumb} from '../contracts/crumb.ts';
+import type {NewImage} from '../contracts/images.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {setGoal} from './goals.ts';
@@ -127,5 +129,29 @@ export class CrumbApp implements Crumb {
 
   listSources(): ListSourcesOutput {
     return this.deps.sources.list();
+  }
+
+  addImage(image: NewImage): Image {
+    return this.deps.images.add(image);
+  }
+
+  getImage(id: string): Image {
+    return this.deps.images.get(id);
+  }
+
+  updateImage(input: UpdateImageInput): Image {
+    return this.deps.images.setCaption(input.id, input.caption);
+  }
+
+  expiredImages(now: Date): string[] {
+    return this.deps.images.expired(now);
+  }
+
+  purgeImages(ids: readonly string[]): void {
+    this.deps.images.purge(ids);
+  }
+
+  imageIds(): string[] {
+    return this.deps.images.ids();
   }
 }

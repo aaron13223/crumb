@@ -1,5 +1,6 @@
 /** @fileoverview A food from any source, and the search for it. */
 import {z} from 'zod';
+import {imageIdsSchema, imageRefSchema} from './images.ts';
 import {
   FOOD_KINDS,
   amountSchema,
@@ -110,6 +111,7 @@ export const saveFoodInputSchema = z.object({
     ),
   source_url: z.url().nullable().optional(),
   source_note: z.string().max(1000).nullable().optional(),
+  image_ids: imageIdsSchema.optional(),
 });
 
 /** Schema of: own food. */
@@ -119,6 +121,12 @@ export const ownFoodSchema = foodItemSchema.extend({
     .nullable()
     .describe('Catalog food that this own food replaces.'),
   source_url: z.string().nullable(),
+  images: z.array(imageRefSchema),
+  times_logged: z.int(),
+  last_logged: z
+    .string()
+    .nullable()
+    .describe('Time last eaten, or the food day if there is no time.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),

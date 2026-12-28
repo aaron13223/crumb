@@ -19,6 +19,7 @@ describe('loadConfig defaults', () => {
       path.join(path.resolve('./var'), 'restaurants.db'),
     );
     expect(config.catalogDir).toBe(path.join(path.resolve('./var'), 'catalog'));
+    expect(config.imagesDir).toBe(path.join(path.resolve('./var'), 'images'));
   });
 
   it('treats explicitly missing values as absent', () => {
@@ -65,6 +66,7 @@ describe('loadConfig values', () => {
     expect(config.mainDb).toBe(path.join(DATA, 'main.db'));
     expect(config.restaurantsDb).toBe(path.join(DATA, 'restaurants.db'));
     expect(config.catalogDir).toBe(path.join(DATA, 'catalog'));
+    expect(config.imagesDir).toBe(path.join(DATA, 'images'));
   });
 
   it('accepts the top of the port range', () => {

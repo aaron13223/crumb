@@ -1,0 +1,51 @@
+/** @fileoverview Contracts for image rows and image files. */
+import type {Image, ImageRef} from '../../schemas/images.ts';
+
+/** Values of a new image. */
+export interface NewImage {
+  readonly id: string;
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+  readonly caption: string | null;
+}
+
+/** Rows and links of images. Synchronous. It does not touch files. */
+export interface ImageService {
+  /** Adds one image row. */
+  add(image: NewImage): Image;
+  /** Also returns a deleted image. Throws `not_found`. */
+  get(id: string): Image;
+  /** Throws `deleted` for a deleted image. */
+  setCaption(id: string, caption: string | null): Image;
+  /** Returns false when the image was already deleted. */
+  remove(id: string): boolean;
+  /** Returns false when the image was not deleted. */
+  restore(id: string): boolean;
+  /** Replaces the full list of a target. Throws `not_found` or `deleted` for a bad image that is not already linked. */
+  setLinks(targetId: string, imageIds: readonly string[]): void;
+  /** Links of each target in order, without deleted images. A target with no image has an empty list. */
+  forTargets(targetIds: readonly string[]): Map<string, ImageRef[]>;
+  /** Copies the links of one target to another target. */
+  copyLinks(fromId: string, toId: string): void;
+  /** IDs that cleanup must remove at `now`: no link and older than 24 hours, or deleted more than 30 days ago. */
+  expired(now: Date): string[];
+  /** Deletes rows and links. The caller deletes the files after this. */
+  purge(ids: readonly string[]): void;
+  /** Every image ID that has a row, also a deleted one. */
+  ids(): string[];
+}
+
+/** Converts and stores image files. Asynchronous. It is outside of the core. */
+export interface ImageFiles {
+  /** Converts the bytes, writes both files, then gives the values for the row. Throws CrumbError `invalid_input` for bad bytes. */
+  save(
+    bytes: Uint8Array,
+  ): Promise<{id: string; width: number; height: number; bytes: number}>;
+  /** null if the file does not exist. */
+  read(id: string, size: 'full' | 'preview'): Promise<Uint8Array | null>;
+  /** Removes both files of one image. */
+  remove(id: string): Promise<void>;
+  /** Stored IDs with the time of the file. */
+  list(): Promise<{id: string; modified: Date}[]>;
+}

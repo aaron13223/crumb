@@ -9,6 +9,8 @@ import type {
   ImportLogInput,
   ImportLogOutput,
 } from '../../schemas/import_log.ts';
+import type {NewImage} from './images.ts';
+import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {
   DeleteItemInput,
   GetItemInput,
@@ -64,4 +66,10 @@ export interface Crumb {
   deleteItem(input: DeleteItemInput): RemoveOutput;
   restoreItem(input: RestoreItemInput): RemoveOutput;
   listSources(): ListSourcesOutput;
+  addImage(image: NewImage): Image;
+  getImage(id: string): Image;
+  updateImage(input: UpdateImageInput): Image;
+  expiredImages(now: Date): string[];
+  purgeImages(ids: readonly string[]): void;
+  imageIds(): string[];
 }
