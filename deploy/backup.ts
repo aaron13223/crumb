@@ -1,10 +1,11 @@
-/** @fileoverview Online backup of main.db and restaurants.db with retention. */
+/** @fileoverview Online backup of the databases and data files with retention. */
 import fs from 'node:fs';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import Database from 'better-sqlite3';
 import {
   BACKUP_DATABASES,
+  BACKUP_FILES,
   MANIFEST_FILE,
   backupTimestamp,
   isBackupName,
@@ -13,8 +14,10 @@ import {
 } from './backup_manifest.ts';
 import type {
   BackupDatabase,
+  BackupFile,
   BackupFileInfo,
   BackupManifest,
+  BackupPlainFileInfo,
 } from './backup_manifest.ts';
 
 const DAILY_KEEP = 14;
@@ -89,6 +92,21 @@ function checkCopy(file: string): {
   }
 }
 
+function backupPlainFile(
+  sourcePath: string,
+  destPath: string,
+): BackupPlainFileInfo {
+  if (!fs.statSync(sourcePath).isFile()) {
+    throw new Error(`Cannot back up: ${sourcePath} is not a file.`);
+  }
+  fs.copyFileSync(sourcePath, destPath);
+  fs.chmodSync(destPath, 0o600);
+  return {
+    size: fs.statSync(destPath).size,
+    sha256: sha256File(destPath),
+  };
+}
+
 async function backupDatabase(
   sourcePath: string,
   destPath: string,
@@ -119,6 +137,18 @@ function isGoodBackup(folder: string): boolean {
       if (info === undefined) continue;
       const file = path.join(folder, name);
       if (!fs.existsSync(file) || fs.statSync(file).size !== info.size) {
+        return false;
+      }
+    }
+    for (const [name, info] of Object.entries(manifest.files ?? {})) {
+      if (info === undefined) continue;
+      const file = path.join(folder, name);
+      if (
+        !fs.existsSync(file) ||
+        !fs.statSync(file).isFile() ||
+        fs.statSync(file).size !== info.size ||
+        sha256File(file) !== info.sha256
+      ) {
         return false;
       }
     }
@@ -207,9 +237,16 @@ export async function runBackup(options: BackupOptions): Promise<string> {
         path.join(tempDir, source.name),
       );
     }
+    const files: Partial<Record<BackupFile, BackupPlainFileInfo>> = {};
+    for (const name of BACKUP_FILES) {
+      const source = path.join(dataDir, name);
+      if (!fs.existsSync(source)) continue;
+      files[name] = backupPlainFile(source, path.join(tempDir, name));
+    }
     const manifest: BackupManifest = {
       created_at: now.toISOString(),
       databases,
+      files,
     };
     const manifestPath = path.join(tempDir, MANIFEST_FILE);
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, {

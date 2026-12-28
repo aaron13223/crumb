@@ -13,6 +13,7 @@ import * as itemSchemas from '../schemas/items.ts';
 import * as logSchemas from '../schemas/log.ts';
 import * as recipeSchemas from '../schemas/recipes.ts';
 import * as restaurantSchemas from '../schemas/restaurants.ts';
+import * as sourceSchemas from '../schemas/sources.ts';
 import {createApiSchemas} from './schemas.ts';
 import {VERSION} from '../version.ts';
 
@@ -182,6 +183,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     menuItem: named('MenuItem', restaurantSchemas.menuItemSchema),
     setGoal: named('SetGoalOutput', logSchemas.setGoalOutputSchema),
     remove: named('RemoveOutput', itemSchemas.removeOutputSchema),
+    sources: named('ListSourcesOutput', sourceSchemas.listSourcesOutputSchema),
   };
   const errorSchema = named(
     'ErrorResponse',
@@ -201,6 +203,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     logSchemas,
     recipeSchemas,
     restaurantSchemas,
+    sourceSchemas,
   ]) {
     for (const [exportName, value] of Object.entries(module)) {
       if (isZodType(value)) named(componentName(exportName), value);
@@ -279,6 +282,17 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   app.openapi(listItemsRoute, c =>
     runApi(c, () => crumb.getItem(c.req.valid('query'))),
   );
+
+  const listSourcesRoute = createRoute({
+    method: 'get',
+    path: '/api/sources',
+    summary: 'List food sources',
+    responses: {
+      200: okResponse(output.sources, 'The food sources of the catalog.'),
+      ...commonErrors,
+    },
+  });
+  app.openapi(listSourcesRoute, c => runApi(c, () => crumb.listSources()));
 
   const logFoodRoute = createRoute({
     method: 'post',

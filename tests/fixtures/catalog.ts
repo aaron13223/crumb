@@ -4,7 +4,11 @@ import type {
   CatalogFood,
   CatalogStore,
 } from '../../src/core/contracts/catalog.ts';
-import {writeCatalog} from '../../src/core/db/catalog_writer.ts';
+import {
+  writeCatalog,
+  writeOldKeys,
+  writeSources,
+} from '../../src/core/db/catalog_writer.ts';
 import {migrate} from '../../src/core/db/migrate.ts';
 
 type Row = [
@@ -253,13 +257,32 @@ export const FIXTURE_FOODS: readonly CatalogFood[] = ROWS.map(row => {
   };
 });
 
-/** An open in-memory catalog with the invented foods. */
+/**
+ * An open in-memory catalog with the invented foods. The sources have the
+ * order of the foods. `oldKeys` goes from old key to present key.
+ */
 export function fixtureCatalog(
   foods: readonly CatalogFood[] = FIXTURE_FOODS,
+  oldKeys: ReadonlyMap<string, string> = new Map(),
 ): CatalogStore {
   const db = new Database(':memory:');
   migrate(db, 'catalog');
   writeCatalog(db, foods);
+  const prefixes = foods.map(food => food.food_key.split(':')[0] ?? '');
+  writeSources(
+    db,
+    [...new Set(prefixes)].map(prefix => ({
+      prefix,
+      type: 'food_file',
+      name: `Invented ${prefix}`,
+      version: null,
+      license: null,
+      attribution: null,
+      url: null,
+      sha256: '0'.repeat(64),
+    })),
+  );
+  writeOldKeys(db, oldKeys);
   return {
     current: () => db,
     reload: () => {},

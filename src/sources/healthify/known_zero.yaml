@@ -1,0 +1,15 @@
+# Exact names whose blank kcal is truly 0. The importer matches whole names
+# only, and uses them only when the source kcal is blank. The importer never
+# changes a stated value.
+- Water
+- Plain soda
+- Soda
+- Club Soda
+- Soda Water
+- Mineral Water
+- Green Tea
+- Plain Green Tea
+- Salt
+- Ice
+- Diet Coke
+- Diet Coca Cola

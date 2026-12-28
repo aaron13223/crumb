@@ -5,6 +5,7 @@ import type {
   CatalogFood,
   CatalogImporter,
   ImportCounts,
+  InputFile,
 } from '../../core/contracts/catalog.ts';
 import {normalizeText} from '../../core/text/normalize.ts';
 import type {Nutrients, ServingWeight} from '../../schemas/common.ts';
@@ -232,6 +233,7 @@ interface FoodMeta {
 
 interface SelectedFood {
   readonly fdcId: string;
+  readonly ndb: string;
   readonly description: string;
 }
 
@@ -698,6 +700,7 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
     if (meta === undefined || meta.description.trim() === '') continue;
     selected.push({
       fdcId: entry.fdcId,
+      ndb: entry.ndb.trim(),
       description: meta.description,
     });
   }
@@ -722,6 +725,10 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
     const servingWeights = portions.weightsByFood.get(item.fdcId) ?? [];
     if (servingWeights.length > 0) withWeights++;
     if (nutrients.kcal === null) noKcal++;
+    const stableId =
+      item.ndb === ''
+        ? null
+        : `${name === 'sr' ? 'sr_legacy' : 'foundation'}/${item.ndb}`;
     foods.push({
       food_key: `usda:${item.fdcId}`,
       name: item.description,
@@ -732,6 +739,7 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
       serving_weights: servingWeights,
       flags,
       blocked: false,
+      ...(stableId === null ? {} : {stable_id: stableId}),
     });
   }
 
@@ -742,6 +750,15 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
     droppedWeights: portions.droppedWeights,
   };
 }
+
+/** Files that the importer reads in each USDA folder. */
+const SHARED_FILES = [
+  'food.csv',
+  'food_nutrient.csv',
+  'food_portion.csv',
+  'measure_unit.csv',
+  'nutrient.csv',
+] as const;
 
 /** Imports SR Legacy and Foundation USDA CSV folders as catalog foods. */
 export class UsdaImporter implements CatalogImporter {
@@ -768,6 +785,22 @@ export class UsdaImporter implements CatalogImporter {
       this.recordCounts('sr', srResult);
     }
     return [...(srResult?.foods ?? []), ...(foundationResult?.foods ?? [])];
+  }
+
+  inputFiles(): readonly InputFile[] {
+    const files: InputFile[] = [];
+    const add = (prefix: string, dir: string | undefined, list: string) => {
+      if (dir === undefined) return;
+      for (const name of [list, ...SHARED_FILES]) {
+        const file = path.join(dir, name);
+        if (fs.existsSync(file)) {
+          files.push({name: `${prefix}/${name}`, path: file});
+        }
+      }
+    };
+    add('sr_legacy', this.srLegacyDir, 'sr_legacy_food.csv');
+    add('foundation', this.foundationDir, 'foundation_food.csv');
+    return files;
   }
 
   counts(): ImportCounts {

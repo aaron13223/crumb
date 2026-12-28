@@ -73,7 +73,7 @@ describe('backup', () => {
           throw new Error('main.db is missing from manifest.');
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(1);
+        expect(info.user_version).toBe(2);
         expect(info.tables).toEqual(expectedTableCounts(copy));
         expect(info.tables['log_entries']).toBe(2);
         expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
@@ -113,7 +113,7 @@ describe('backup', () => {
           throw new Error(`Missing manifest entry ${name}.`);
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(1);
+        expect(info.user_version).toBe(name === 'main.db' ? 2 : 1);
         expect(info.tables).toEqual(expectedTableCounts(copy));
       }
       expect(manifest.databases['restaurants.db']?.tables['menu_items']).toBe(
@@ -261,6 +261,90 @@ describe('backup', () => {
       );
       expect(usage.status).toBe(2);
       expect(String(usage.stderr)).toContain('Usage:');
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('copies sources.yaml and food_keys.json and records their size and hash', async () => {
+    const work = makeWorkDir('backup-files-');
+    try {
+      const dataDir = path.join(work, 'data');
+      fs.mkdirSync(dataDir);
+      writeMainFixture(path.join(dataDir, 'main.db'));
+      const sourcesText =
+        'sources:\n  - type: food_file\n    path: foods.jsonl\n';
+      const keysText = '{"version":1,"keys":{}}\n';
+      fs.writeFileSync(path.join(dataDir, 'sources.yaml'), sourcesText);
+      fs.writeFileSync(path.join(dataDir, 'food_keys.json'), keysText);
+      const backupDir = await runBackup({
+        dataDir,
+        outDir: path.join(work, 'backups'),
+        now: new Date('2026-12-27T12:00:00Z'),
+      });
+
+      expect(fs.readdirSync(backupDir).sort()).toEqual([
+        'food_keys.json',
+        'main.db',
+        'manifest.json',
+        'sources.yaml',
+      ]);
+      const manifest = readManifestFile(backupDir);
+      const files = manifest.files ?? {};
+      expect(Object.keys(files).sort()).toEqual([
+        'food_keys.json',
+        'sources.yaml',
+      ]);
+      for (const [name, expected] of [
+        ['sources.yaml', sourcesText],
+        ['food_keys.json', keysText],
+      ] as const) {
+        const copy = path.join(backupDir, name);
+        const info = files[name];
+        if (info === undefined)
+          throw new Error(`Missing manifest entry ${name}.`);
+        expect(info.size).toBe(fs.statSync(copy).size);
+        expect(info.sha256).toBe(fileHash(copy));
+        expect(fs.readFileSync(copy, 'utf8')).toBe(expected);
+        expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('records only the data files that are present', async () => {
+    const work = makeWorkDir('backup-one-file-');
+    try {
+      const dataDir = path.join(work, 'data');
+      fs.mkdirSync(dataDir);
+      writeMainFixture(path.join(dataDir, 'main.db'));
+      fs.writeFileSync(path.join(dataDir, 'sources.yaml'), 'sources: []\n');
+      const backupDir = await runBackup({
+        dataDir,
+        outDir: path.join(work, 'backups'),
+        now: new Date('2026-12-27T12:00:00Z'),
+      });
+      const manifest = readManifestFile(backupDir);
+      expect(Object.keys(manifest.files ?? {})).toEqual(['sources.yaml']);
+      expect(fs.existsSync(path.join(backupDir, 'food_keys.json'))).toBe(false);
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('writes an empty files object when there are no data files', async () => {
+    const work = makeWorkDir('backup-no-files-');
+    try {
+      const dataDir = path.join(work, 'data');
+      fs.mkdirSync(dataDir);
+      writeMainFixture(path.join(dataDir, 'main.db'));
+      const backupDir = await runBackup({
+        dataDir,
+        outDir: path.join(work, 'backups'),
+        now: new Date('2026-12-27T12:00:00Z'),
+      });
+      expect(readManifestFile(backupDir).files).toEqual({});
     } finally {
       fs.rmSync(work, {recursive: true, force: true});
     }

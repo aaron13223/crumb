@@ -9,6 +9,7 @@ import {
   foodItem,
   memoryMain,
   nutrients,
+  noReplacements,
 } from '../../../tests/fixtures/core.ts';
 import type {EatenBefore} from './eaten_before.ts';
 import {CatalogProvider} from './catalog_provider.ts';
@@ -81,6 +82,7 @@ function serviceOver(
   const db = memoryMain();
   const eatenBefore: EatenBefore = {get: () => null};
   return new FoodSearchService({
+    replacements: noReplacements,
     providers: [new CatalogProvider(fixtureCatalog(foods))],
     portions: fakePortions,
     synonyms: fakeSynonyms(brands),
@@ -100,6 +102,7 @@ function fixedService(items: readonly FoodItem[]): FoodSearchService {
     },
   };
   return new FoodSearchService({
+    replacements: noReplacements,
     providers: [catalog],
     portions: fakePortions,
     synonyms: fakeSynonyms(),
@@ -376,6 +379,7 @@ describe('sure rival rules', () => {
       },
     };
     const service = new FoodSearchService({
+      replacements: noReplacements,
       providers: [catalog],
       portions: fakePortions,
       synonyms: fakeSynonyms(),

@@ -7,6 +7,7 @@ Self-hosted food log for one user: food search, log, water, recipes and goals. R
 - `src/schemas/`: Zod schemas that REST, MCP and core share. Objects that cross a boundary have snake_case keys.
 - `src/core/contracts/`: one interface for each service. Code depends on the interface, never on the class of a different service.
 - `src/core/`: all logic. It must not import Hono or MCP.
+- `src/sources/`: one importer for each type of food database. `src/catalog/`: the build and the reader of `catalog.db`.
 - `src/core/text`, `nutrition`, `day`, `db`: shared helpers. Use them. Do not write your own.
 - `migrations/`: plain SQL for main.db, restaurants.db and catalog.db.
 - `tests/fixtures/`: invented foods, a fixed clock, in-memory databases and fakes.
@@ -24,7 +25,7 @@ Self-hosted food log for one user: food search, log, water, recipes and goals. R
 - Throw `CrumbError` for a mistake that the client can correct. The message says how.
 - Google TypeScript style: file names in snake_case, a JSDoc comment on each export, `private` and not `#`. No default export, no `any`, no `!`.
 - Tests are next to the code (`x.test.ts`) and use invented data.
-- Crumb does not depend on one food database. Do not add code, data or names of a private database. Such a database comes in through a food file (`docs/food-sources.md`).
+- Crumb does not depend on one food database. The repository can contain importer code for a database, and its name. It must not contain food data from it. A database without an importer comes in through a food file (`docs/food-sources.md`).
 - The repository is public. Do not commit personal data, private paths, email addresses, secrets or food databases. `plans/` is local and not in Git.
 - `npm run check` (format, lint, types, text, tests) must pass. `npx prettier --write <file>` corrects the format.
 

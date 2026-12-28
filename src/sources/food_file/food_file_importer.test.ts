@@ -75,6 +75,24 @@ describe('FoodFileImporter', () => {
     );
   });
 
+  it('rejects a rank that is not a whole SQLite integer', () => {
+    const good = {food_key: 'demo:1', name: 'Test Dal'};
+    const read = (rank: unknown) => () => [
+      ...new FoodFileImporter(
+        foodFile(good, {...good, food_key: 'demo:2', rank}),
+      ).foods(),
+    ];
+    expect(read(1.5)).toThrow(/Line 2/);
+    expect(read(1.5)).toThrow(/rank/);
+    expect(read(1e20)).toThrow(/Line 2/);
+    expect(read(2 ** 63)).toThrow(/Line 2/);
+    expect(read('4')).toThrow(/Line 2/);
+    expect(read(4)).not.toThrow();
+    expect(read(-5)).not.toThrow();
+    expect(read(null)).not.toThrow();
+    expect(read(Number.MAX_SAFE_INTEGER)).not.toThrow();
+  });
+
   it('refuses reserved prefixes and empty files', () => {
     for (const key of ['own:1', 'menu:a', 'entry:1', 'recipe:1', 'Demo:1']) {
       const file = foodFile({food_key: key, name: 'A'});

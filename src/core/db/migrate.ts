@@ -8,20 +8,36 @@ export type DatabaseName = 'main' | 'restaurants' | 'catalog';
 
 const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '../../../migrations');
 
+function migrationFiles(name: DatabaseName): string[] {
+  const dir = path.join(MIGRATIONS_DIR, name);
+  return fs
+    .readdirSync(dir)
+    .filter(file => /^\d{3}_\w+\.sql$/.test(file))
+    .sort();
+}
+
+/**
+ * Gives the version of the newest migration of `name`. This is the version of a
+ * database after `migrate` completes.
+ */
+export function newestVersion(name: DatabaseName): number {
+  const files = migrationFiles(name);
+  const newest = files.at(-1);
+  return newest === undefined ? 0 : Number(newest.slice(0, 3));
+}
+
 /**
  * Applies each `NNN_name.sql` file that is newer than `user_version`, in its
  * own transaction. Returns the number of files applied.
  */
 export function migrate(db: Database.Database, name: DatabaseName): number {
   const dir = path.join(MIGRATIONS_DIR, name);
-  const files = fs
-    .readdirSync(dir)
-    .filter(f => /^\d{3}_\w+\.sql$/.test(f))
-    .sort();
+  const files = migrationFiles(name);
   const current = Number(db.pragma('user_version', {simple: true}));
-  if (current > files.length) {
+  const newest = newestVersion(name);
+  if (current > newest) {
     throw new Error(
-      `${name}.db has version ${current}, but this Crumb knows only ${files.length}.`,
+      `${name}.db has version ${current}, but this Crumb knows only ${newest}.`,
     );
   }
   let applied = 0;

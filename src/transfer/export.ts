@@ -120,6 +120,8 @@ interface OwnFoodRow {
   readonly estimate: number;
   readonly source_url: string | null;
   readonly source_note: string | null;
+  readonly replaces: string | null;
+  readonly flags_json: string;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -425,9 +427,10 @@ function ownFoodJson(row: OwnFoodRow): Record<string, unknown> {
     nutrients: decodeStoredNutrients(row.nutrients_json),
     serving_weights: decodeServingWeights(row.serving_weights_json),
     estimate: row.estimate === 1,
-    flags: [],
+    flags: decodeStringArray(row.flags_json),
     source_note: row.source_note,
     source_url: row.source_url,
+    replaces: row.replaces,
     deleted: row.deleted_at !== null,
     deleted_at: row.deleted_at,
     created_at: row.created_at,
@@ -640,7 +643,7 @@ function crumbJson(
     .prepare(
       `SELECT id, name, aliases_json, brand, basis, serving_grams,
          nutrients_json, serving_weights_json, estimate, source_url,
-         source_note, created_at, updated_at, deleted_at
+         source_note, replaces, flags_json, created_at, updated_at, deleted_at
        FROM own_foods ORDER BY rowid`,
     )
     .all() as OwnFoodRow[];

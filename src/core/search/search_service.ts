@@ -12,11 +12,13 @@ import type {
   FoodProvider,
   LearnedNames,
   PortionService,
+  Replacements,
   SearchService,
   Synonyms,
 } from '../contracts/food_lookup.ts';
 import {nutrientsForPortion} from '../nutrition/nutrients.ts';
 import {normalizeText, wordsOf} from '../text/normalize.ts';
+import type {CatalogRankInfo} from './catalog_rank.ts';
 import {rankOf} from './catalog_rank.ts';
 import type {EatenBefore, EatenHistory} from './eaten_before.ts';
 import {sureRule} from './sure_rule.ts';
@@ -29,6 +31,7 @@ export interface FoodSearchOptions {
   readonly synonyms: Synonyms;
   readonly learned: LearnedNames;
   readonly eatenBefore: EatenBefore;
+  readonly replacements: Replacements;
 }
 
 /** Rivals to compare for "one clear winner", also when few are returned. */
@@ -40,6 +43,7 @@ interface FoundFood {
   readonly sourceIndex: number;
   readonly providerOrder: number;
   readonly learned: boolean;
+  readonly replacementBlocked: boolean;
 }
 
 interface CandidateRow {
@@ -49,7 +53,8 @@ interface CandidateRow {
   readonly eaten: EatenHistory | null;
   readonly learned: boolean;
   readonly exact: boolean;
-  readonly catalogRank: number | null | undefined;
+  readonly catalogRank: CatalogRankInfo | undefined;
+  readonly replacementBlocked: boolean;
 }
 
 function compareLastEaten(left: string | null, right: string | null): number {
@@ -111,6 +116,7 @@ export class FoodSearchService implements SearchService {
   private readonly synonyms: Synonyms;
   private readonly learned: LearnedNames;
   private readonly eatenBefore: EatenBefore;
+  private readonly replacements: Replacements;
 
   constructor(options: FoodSearchOptions) {
     this.providers = options.providers;
@@ -118,6 +124,7 @@ export class FoodSearchService implements SearchService {
     this.synonyms = options.synonyms;
     this.learned = options.learned;
     this.eatenBefore = options.eatenBefore;
+    this.replacements = options.replacements;
   }
 
   search(input: SearchFoodInput): SearchFoodOutput {
@@ -178,7 +185,13 @@ export class FoodSearchService implements SearchService {
 
     const byKey = new Map<string, FoundFood>();
     for (const item of found) {
-      if (!byKey.has(item.food.food_key)) byKey.set(item.food.food_key, item);
+      const known = byKey.get(item.food.food_key);
+      if (known === undefined) {
+        byKey.set(item.food.food_key, item);
+      } else if (known.match !== 'exact' && item.match === 'exact') {
+        // The catalog food that it replaces has the exact name.
+        byKey.set(item.food.food_key, {...known, match: 'exact'});
+      }
     }
 
     if (learnedFound !== null && learnedRecord !== null) {
@@ -189,6 +202,7 @@ export class FoodSearchService implements SearchService {
         sourceIndex: learnedFound.sourceIndex,
         providerOrder: -1,
         learned: true,
+        replacementBlocked: learnedFound.replacementBlocked,
       });
     }
 
@@ -215,7 +229,9 @@ export class FoodSearchService implements SearchService {
         !dryDemoted &&
         (item.match === 'exact' ||
           (item.match === 'words' && isExactName(food, normalized)));
-      const eaten = this.eatenBefore.get(food.food_key);
+      const eaten = this.eatenBefore.get(
+        this.replacements.keysOf(food.food_key),
+      );
       rows.push({
         candidate,
         sourceIndex: item.sourceIndex,
@@ -224,6 +240,7 @@ export class FoodSearchService implements SearchService {
         learned: item.learned,
         exact,
         catalogRank: rankOf(food),
+        replacementBlocked: item.replacementBlocked,
       });
     }
 
@@ -240,6 +257,7 @@ export class FoodSearchService implements SearchService {
             learned: top.learned ? learnedRecord : null,
             candidateRank: top.catalogRank,
             peerRanks: rows.map(row => row.catalogRank),
+            replacedByOwn: top.replacementBlocked,
           });
     return {
       query: input.query,
@@ -253,7 +271,22 @@ export class FoodSearchService implements SearchService {
     foodKey: string,
     providers: readonly {provider: FoodProvider; sourceIndex: number}[],
     kinds: ReadonlySet<FoodKind> | null,
-  ): {food: FoodItem; sourceIndex: number} | null {
+  ): {
+    food: FoodItem;
+    sourceIndex: number;
+    replacementBlocked: boolean;
+  } | null {
+    const replacementKey = this.replacements.ownKeyFor(foodKey);
+    if (replacementKey !== null) {
+      const own = this.lookupOwn(replacementKey, providers, kinds);
+      if (own !== null) {
+        return {
+          food: own.food,
+          sourceIndex: own.sourceIndex,
+          replacementBlocked: false,
+        };
+      }
+    }
     for (const {provider, sourceIndex} of providers) {
       const food = provider.get(foodKey);
       if (food === null) continue;
@@ -261,9 +294,59 @@ export class FoodSearchService implements SearchService {
         return null;
       }
       if (kinds !== null && !kinds.has(food.kind)) return null;
+      if (food.kind === 'catalog') {
+        const ownKey = this.replacements.ownKeyFor(food.food_key);
+        if (ownKey !== null) {
+          if (kinds !== null && !kinds.has('own')) {
+            return {food, sourceIndex, replacementBlocked: true};
+          }
+          const own = this.lookupOwn(ownKey, providers, kinds);
+          if (own !== null) {
+            return {
+              food: own.food,
+              sourceIndex: own.sourceIndex,
+              replacementBlocked: false,
+            };
+          }
+        }
+      }
+      return {food, sourceIndex, replacementBlocked: false};
+    }
+    return null;
+  }
+
+  private lookupOwn(
+    ownKey: string,
+    providers: readonly {provider: FoodProvider; sourceIndex: number}[],
+    kinds: ReadonlySet<FoodKind> | null,
+  ): {food: FoodItem; sourceIndex: number} | null {
+    if (kinds !== null && !kinds.has('own')) return null;
+    for (const {provider, sourceIndex} of providers) {
+      if (!provider.kinds.includes('own')) continue;
+      const food = provider.get(ownKey);
+      if (food === null || food.kind !== 'own') return null;
+      if (food.flags.includes('deleted') || food.flags.includes('blocked')) {
+        return null;
+      }
       return {food, sourceIndex};
     }
     return null;
+  }
+
+  private withReplacement(
+    item: FoundFood,
+    providers: readonly {provider: FoodProvider; sourceIndex: number}[],
+    kinds: ReadonlySet<FoodKind> | null,
+  ): FoundFood {
+    if (item.food.kind !== 'catalog') return item;
+    const ownKey = this.replacements.ownKeyFor(item.food.food_key);
+    if (ownKey === null) return item;
+    if (kinds !== null && !kinds.has('own')) {
+      return {...item, replacementBlocked: true};
+    }
+    const own = this.lookupOwn(ownKey, providers, kinds);
+    if (own === null) return item;
+    return {...item, food: own.food, replacementBlocked: false};
   }
 
   private collectWords(
@@ -313,13 +396,15 @@ export class FoodSearchService implements SearchService {
             : isExactName(food, query.text)
               ? 'exact'
               : 'words';
-        found.push({
+        const item: FoundFood = {
           food,
           match,
           sourceIndex,
           providerOrder,
           learned: false,
-        });
+          replacementBlocked: false,
+        };
+        found.push(this.withReplacement(item, providers, kinds));
       });
     }
     return found;

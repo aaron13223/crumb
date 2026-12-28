@@ -1,6 +1,6 @@
-/** @fileoverview The 14 MCP tools, their schemas and the Crumb method each calls. */
+/** @fileoverview The MCP tools, their schemas and the Crumb method each calls. */
 import type {StandardSchemaWithJSON} from '@modelcontextprotocol/server';
-import type {z} from 'zod';
+import {z} from 'zod';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import {
   ownFoodSchema,
@@ -39,6 +39,7 @@ import {
   menuItemSchema,
   saveMenuItemInputSchema,
 } from '../schemas/restaurants.ts';
+import {listSourcesOutputSchema} from '../schemas/sources.ts';
 import {strictSchema} from './strict_schema.ts';
 
 /** The four MCP tool hints, always all set. */
@@ -351,5 +352,20 @@ export const TOOLS: readonly ToolDefinition[] = [
       openWorldHint: false,
     },
     invoke: (crumb, input) => crumb.restoreItem(input),
+  }),
+  defineTool({
+    name: 'list_sources',
+    title: 'List sources',
+    description:
+      'Read the license, version and priority of the food databases. Use it when the user asks where the food data comes from.',
+    inputSchema: strictSchema(z.object({})),
+    outputSchema: listSourcesOutputSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    invoke: crumb => crumb.listSources(),
   }),
 ];

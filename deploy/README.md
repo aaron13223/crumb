@@ -52,31 +52,43 @@ This does not change the log.
 
 1. Put the sources under the host data folder, in `sources/`. The USDA
    data has two folders with CSV files: SR Legacy and Foundation Foods.
-2. Build the catalog inside the running container:
+2. Write `sources.yaml` in the host data folder. Use relative paths, for example
+   `sources/usda-sr`. They are correct on the host and in the container.
+   [Food sources](../docs/food-sources.md) describes the list.
+3. Build the catalog inside the running container:
    ```sh
-   docker compose -f deploy/compose.yaml exec crumb node src/catalog/build_command.ts \
-     --usda-sr /data/sources/usda-sr \
-     --usda-foundation /data/sources/usda-foundation
+   docker compose -f deploy/compose.yaml exec crumb node src/catalog/build_command.ts
    ```
-   For a different database, add `--db /data/sources/<file>`.
-   [Food sources](../docs/food-sources.md) describes the food file.
    The result goes to `/data/catalog`. The server opens it automatically.
 
 ## Update
 
 1. Make a backup first (see below).
-2. Pull the new code and rebuild:
+2. Pull the new code and build the image:
    ```sh
    cd /opt/crumb
    git pull
-   docker compose -f deploy/compose.yaml up -d --build
+   docker compose -f deploy/compose.yaml build
+   ```
+3. If the changelog says that a new catalog is necessary, build it before you
+   start the new server. The old server can read the new catalog. The build
+   reads `sources.yaml` in the data folder. If you update from version 0.1.0,
+   write this file first. See [Catalog build](#catalog-build).
+   ```sh
+   docker compose -f deploy/compose.yaml run --rm --no-deps \
+     --entrypoint node crumb src/catalog/build_command.ts
+   ```
+4. Start the new server:
+   ```sh
+   docker compose -f deploy/compose.yaml up -d
    ```
    The server applies new migrations when it starts. Your data stays.
 
 ## Backup
 
-The backup script copies `main.db` and `restaurants.db` to
-`<data folder>/backups/<date-time>/`. It examines each copy and writes a manifest
+The backup script copies `main.db`, `restaurants.db`, `sources.yaml` and
+`food_keys.json` to `<data folder>/backups/<date-time>/`. It does not copy the
+food databases in `sources/`. Keep your own copy of them. The script examines each copy and writes a manifest
 with sizes, hashes and row counts. Only the owner can read the files. The script
 keeps the newest 14 daily backups and 8 weekly backups.
 
@@ -122,9 +134,9 @@ the server runs.
      --entrypoint node crumb \
      deploy/restore.ts /data/backups/<date-time> /data --replace
    ```
-   The script examines the manifest and each hash, and copies the databases.
-   With `--replace`, it moves the old databases to
-   `/data/before-restore-<time>/`. If there are no old databases, do not use
+   The script examines the manifest and each hash, and copies the files.
+   With `--replace`, it moves the old files to
+   `/data/before-restore-<time>/`. If there are no old files, do not use
    `--replace`.
 3. Start Crumb again:
    ```sh

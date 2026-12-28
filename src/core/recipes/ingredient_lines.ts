@@ -2,17 +2,22 @@
  * @fileoverview Turns ingredient input into stored lines for recipes and
  * saved meals. A stored line keeps its own nutrient copy.
  */
-import {NUTRIENT_KEYS} from '../../schemas/common.ts';
+import {NUTRIENT_KEYS, isCatalogKey} from '../../schemas/common.ts';
 import type {Nutrients, NutrientsInput} from '../../schemas/common.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import type {LogChanges} from '../../schemas/log.ts';
 import type {
   Ingredient,
   IngredientInput,
+  NotRefreshed,
   NutrientChange,
 } from '../../schemas/recipes.ts';
 import {CrumbError} from '../contracts/errors.ts';
-import type {FoodLookup, PortionService} from '../contracts/food_lookup.ts';
+import type {
+  FoodLookup,
+  PortionService,
+  Replacements,
+} from '../contracts/food_lookup.ts';
 import {newId} from '../db/ids.ts';
 import {
   nutrientsForPortion,
@@ -25,12 +30,15 @@ import {
 export interface IngredientLineDeps {
   readonly foods: FoodLookup;
   readonly portions: PortionService;
+  /** Used by a refresh. Absent for lines that have no refresh. */
+  readonly replacements?: Replacements;
 }
 
 /** Lines after a nutrient refresh, with what changed. */
 export interface IngredientRefresh {
   readonly lines: Ingredient[];
   readonly changes: NutrientChange[];
+  readonly not_refreshed: NotRefreshed[];
 }
 
 /** One stored row of `ingredient_lines`. */
@@ -146,10 +154,12 @@ function nutrientChanges(
 export class IngredientLines {
   private readonly foods: FoodLookup;
   private readonly portions: PortionService;
+  private readonly replacements: Replacements | undefined;
 
   constructor(deps: IngredientLineDeps) {
     this.foods = deps.foods;
     this.portions = deps.portions;
+    this.replacements = deps.replacements;
   }
 
   /**
@@ -225,19 +235,35 @@ export class IngredientLines {
   }
 
   /**
-   * Looks up every food line again. A missing or deleted food keeps its stored
-   * values. Differences are returned as changes.
+   * Looks up every food line again. A catalog line uses its live replacement.
+   * A missing or deleted food keeps its stored values and goes to
+   * `not_refreshed`. Differences are returned as changes.
    */
   refresh(lines: readonly Ingredient[]): IngredientRefresh {
     const nextLines: Ingredient[] = [];
     const changes: NutrientChange[] = [];
+    const notRefreshed: NotRefreshed[] = [];
     for (const line of lines) {
       if (line.food_key === null) {
         nextLines.push(cloneIngredient(line));
         continue;
       }
-      const food = this.foods.get(line.food_key);
-      if (food === null || food.flags.includes('deleted')) {
+      const food = this.foods.get(this.refreshKey(line.food_key));
+      if (food === null) {
+        notRefreshed.push({
+          ingredient: line.name,
+          food_key: line.food_key,
+          reason: 'missing',
+        });
+        nextLines.push(cloneIngredient(line));
+        continue;
+      }
+      if (food.flags.includes('deleted')) {
+        notRefreshed.push({
+          ingredient: line.name,
+          food_key: line.food_key,
+          reason: 'deleted',
+        });
         nextLines.push(cloneIngredient(line));
         continue;
       }
@@ -254,7 +280,14 @@ export class IngredientLines {
       changes.push(...nutrientChanges(line.name, line.nutrients, nutrients));
       nextLines.push({...cloneIngredient(line), grams, nutrients});
     }
-    return {lines: nextLines, changes};
+    return {lines: nextLines, changes, not_refreshed: notRefreshed};
+  }
+
+  private refreshKey(foodKey: string): string {
+    if (this.replacements === undefined || !isCatalogKey(foodKey)) {
+      return foodKey;
+    }
+    return this.replacements.ownKeyFor(foodKey) ?? foodKey;
   }
 
   private resolveNew(input: IngredientInput, id: string): Ingredient {

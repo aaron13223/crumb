@@ -35,7 +35,7 @@ describe('SqliteEatenBefore', () => {
     addEntry(db, 'demo:1', '2026-12-20', '2026-12-20T13:00:00+05:30');
     addEntry(db, 'demo:1', '2026-12-25', null);
     const eaten = new SqliteEatenBefore(db);
-    expect(eaten.get('demo:1')).toEqual({
+    expect(eaten.get(['demo:1'])).toEqual({
       uses: 2,
       last_eaten_at: '2026-12-25',
     });
@@ -53,12 +53,13 @@ describe('SqliteEatenBefore', () => {
     );
     addEntry(db, null, '2026-12-27', '2026-12-27T10:00:00+05:30');
     const eaten = new SqliteEatenBefore(db);
-    expect(eaten.get('demo:2')).toEqual({
+    expect(eaten.get(['demo:2'])).toEqual({
       uses: 1,
       last_eaten_at: '2026-12-21T08:00:00+05:30',
     });
-    expect(eaten.get('demo:99')).toBeNull();
-    expect(eaten.get('')).toBeNull();
+    expect(eaten.get(['demo:99'])).toBeNull();
+    expect(eaten.get(['demo:99', 'demo:1'])).toEqual(eaten.get(['demo:1']));
+    expect(eaten.get([])).toBeNull();
   });
 
   it('returns null when every entry was deleted', () => {
@@ -70,6 +71,6 @@ describe('SqliteEatenBefore', () => {
       '2026-12-22T08:00:00+05:30',
       '2026-12-23T08:00:00.000Z',
     );
-    expect(new SqliteEatenBefore(db).get('demo:3')).toBeNull();
+    expect(new SqliteEatenBefore(db).get(['demo:3'])).toBeNull();
   });
 });

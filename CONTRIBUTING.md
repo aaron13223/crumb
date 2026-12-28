@@ -15,7 +15,7 @@
 5. Run `npm run check`.
 6. Open a pull request. Write what you changed and why.
 
-The Git hook runs `npm run check` before each commit. The GitHub workflow starts only when a maintainer starts it.
+The Git hook runs `npm run check` before each commit. One test measures the search speed. It can fail when the computer is busy. Then run the check again. The GitHub workflow starts only when a maintainer starts it.
 
 | Command                | Function                                  |
 | ---------------------- | ----------------------------------------- |
@@ -34,6 +34,16 @@ The Git hook runs `npm run check` before each commit. The GitHub workflow starts
 - Code in `src/core/` must not import Hono or MCP.
 - Throw a `CrumbError` for a mistake that the client can correct. The message must tell the client how to correct it.
 - Use invented data in tests. Do not put personal data in this repository.
+
+## Food sources
+
+An importer reads one database and gives foods to the catalog build. To add an importer:
+
+1. Make a folder in `src/sources/` with a class that implements `CatalogImporter`.
+2. Add the type to `src/schemas/sources.ts`, `src/catalog/source_list.ts`, and a new migration in `migrations/catalog/`.
+3. Describe the source and its license in `docs/food-sources.md`.
+
+Do not commit data from a food database. Tests use invented foods.
 
 ## Text rules
 

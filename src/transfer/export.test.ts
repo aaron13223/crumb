@@ -218,9 +218,9 @@ function seedMain(): Database.Database {
   db.prepare(
     `INSERT INTO own_foods
        (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
-        serving_weights_json, estimate, source_url, source_note, created_at,
-        updated_at, deleted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        serving_weights_json, estimate, source_url, source_note, replaces,
+        flags_json, created_at, updated_at, deleted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     'own:food000001',
     'Homemade Chutney',
@@ -241,6 +241,8 @@ function seedMain(): Database.Database {
     0,
     'https://example.test/chutney',
     'invented',
+    'demo:1',
+    '["dry_values","from:home"]',
     NOW,
     NOW,
     null,
@@ -248,11 +250,20 @@ function seedMain(): Database.Database {
   db.prepare(
     `INSERT INTO own_foods
        (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
-        serving_weights_json, estimate, source_url, source_note, created_at,
-        updated_at, deleted_at)
+        serving_weights_json, estimate, source_url, source_note, replaces,
+        flags_json, created_at, updated_at, deleted_at)
      VALUES (?, ?, '[]', NULL, 'per_100g', NULL, ?, '[]', 0, NULL, NULL, ?, ?,
-       ?)`,
-  ).run('own:food000002', 'Deleted Food', nutrientsJson({}), NOW, NOW, NOW);
+       ?, ?, ?)`,
+  ).run(
+    'own:food000002',
+    'Deleted Food',
+    nutrientsJson({}),
+    'demo:2',
+    '["manual"]',
+    NOW,
+    NOW,
+    NOW,
+  );
 
   const insertRecipe = db.prepare(
     `INSERT INTO recipes
@@ -691,13 +702,16 @@ describe('exportAll', () => {
     const chutney = ownFoods.find(row => row['id'] === 'own:food000001');
     expect(chutney?.['aliases']).toEqual(['chutney', 'sauce']);
     expect(chutney?.['deleted']).toBe(false);
+    expect(chutney?.['replaces']).toBe('demo:1');
+    expect(chutney?.['flags']).toEqual(['dry_values', 'from:home']);
     expect((chutney?.['nutrients'] as Record<string, unknown>)['kcal']).toBe(
       95,
     );
     expect(chutney?.['serving_weights']).toEqual([{unit: 'tbsp', grams: 15}]);
-    expect(
-      ownFoods.find(row => row['id'] === 'own:food000002')?.['deleted'],
-    ).toBe(true);
+    const deletedOwn = ownFoods.find(row => row['id'] === 'own:food000002');
+    expect(deletedOwn?.['deleted']).toBe(true);
+    expect(deletedOwn?.['replaces']).toBe('demo:2');
+    expect(deletedOwn?.['flags']).toEqual(['manual']);
 
     const recipes = crumb['recipes'] as Record<string, unknown>[];
     const dalBowl = recipes.find(row => row['id'] === 'recipe:r000000001');

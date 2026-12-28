@@ -1,3 +1,4 @@
+/** @fileoverview Tests for database migrations, catalog indexes and ids. */
 import Database from 'better-sqlite3';
 import {describe, expect, it} from 'vitest';
 import {
@@ -7,17 +8,24 @@ import {
 import {memoryRestaurants} from '../../../tests/fixtures/core.ts';
 import {foodKeySchema} from '../../schemas/common.ts';
 import {newId} from './ids.ts';
-import {migrate} from './migrate.ts';
+import {migrate, newestVersion} from './migrate.ts';
 
 describe('migrate', () => {
-  it.each(['main', 'restaurants', 'catalog'] as const)(
-    'creates %s once',
-    name => {
-      const db = new Database(':memory:');
-      expect(migrate(db, name)).toBe(1);
-      expect(migrate(db, name)).toBe(0);
-    },
-  );
+  it.each([
+    ['main', 2],
+    ['restaurants', 1],
+    ['catalog', 2],
+  ] as const)('creates %s once', (name, files) => {
+    const db = new Database(':memory:');
+    expect(migrate(db, name)).toBe(files);
+    expect(migrate(db, name)).toBe(0);
+  });
+
+  it('gives the newest version of each database', () => {
+    expect(newestVersion('main')).toBe(2);
+    expect(newestVersion('restaurants')).toBe(1);
+    expect(newestVersion('catalog')).toBe(2);
+  });
 
   it('refuses a database from a newer version', () => {
     const db = new Database(':memory:');

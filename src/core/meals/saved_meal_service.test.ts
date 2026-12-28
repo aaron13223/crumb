@@ -7,6 +7,7 @@ import {
   foodItem,
   memoryMain,
   nutrients,
+  noReplacements,
 } from '../../../tests/fixtures/core.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
@@ -309,6 +310,7 @@ describe('SqliteSavedMealService forLog and provider', () => {
     expect(inMeal.message).toContain('Usual breakfast line');
 
     const recipes = new SqliteRecipeService({
+      replacements: noReplacements,
       db,
       clock: new FixedClock(),
       foods: fakeLookup(foods),

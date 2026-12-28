@@ -33,6 +33,7 @@ import type {
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+import type {ListSourcesOutput} from '../../schemas/sources.ts';
 import type {Crumb} from '../contracts/crumb.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
@@ -104,5 +105,9 @@ export class CrumbApp implements Crumb {
 
   restoreItem(input: RestoreItemInput): RemoveOutput {
     return restoreItem(this.deps, input);
+  }
+
+  listSources(): ListSourcesOutput {
+    return this.deps.sources.list();
   }
 }

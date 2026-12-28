@@ -1,4 +1,5 @@
 /** @fileoverview The finished services that the flow methods join. */
+import type {SourceService} from '../contracts/catalog.ts';
 import type {
   FoodLookup,
   LearnedNames,
@@ -36,4 +37,5 @@ export interface CrumbDeps {
   readonly repeatKeys: RepeatKeys;
   readonly goals: GoalService;
   readonly history: HistoryService;
+  readonly sources: SourceService;
 }

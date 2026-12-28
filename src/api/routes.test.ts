@@ -60,6 +60,7 @@ const FOOD = foodItem();
 const OWN_FOOD = {
   ...FOOD,
   id: 'own:testfood01',
+  replaces: null,
   source_url: null,
   deleted: false,
   created_at: NOW,
@@ -250,6 +251,7 @@ const GET_LOG_OUTPUT = {
 const SAVE_RECIPE_OUTPUT = {
   recipe: RECIPE,
   changes: [],
+  not_refreshed: [],
 } satisfies ReturnType<Crumb['saveRecipe']>;
 
 const SET_GOAL_OUTPUT = {
@@ -269,6 +271,23 @@ const RESTORE_OUTPUT = {
   deleted: false,
 } satisfies ReturnType<Crumb['restoreItem']>;
 
+const LIST_SOURCES_OUTPUT = {
+  built_at: NOW,
+  sources: [
+    {
+      prefix: 'demo',
+      type: 'food_file',
+      name: 'Invented Food File',
+      version: '1.0',
+      license: 'CC0 1.0',
+      attribution: null,
+      url: null,
+      sha256: 'a'.repeat(64),
+      food_count: 3,
+    },
+  ],
+} satisfies ReturnType<Crumb['listSources']>;
+
 class FakeCrumb implements Crumb {
   readonly calls: CallRecord[] = [];
   error: CrumbError | null = null;
@@ -276,6 +295,7 @@ class FakeCrumb implements Crumb {
   logFoodResult: ReturnType<Crumb['logFood']> = LOG_FOOD_OUTPUT;
   removeResult: ReturnType<Crumb['deleteItem']> = REMOVE_OUTPUT;
   restoreResult: ReturnType<Crumb['restoreItem']> = RESTORE_OUTPUT;
+  listSourcesResult: ReturnType<Crumb['listSources']> = LIST_SOURCES_OUTPUT;
 
   private record(method: keyof Crumb, input: unknown): void {
     this.calls.push({method, input});
@@ -347,6 +367,11 @@ class FakeCrumb implements Crumb {
   deleteItem(input: InputOf<'deleteItem'>): ReturnType<Crumb['deleteItem']> {
     this.record('deleteItem', input);
     return this.removeResult;
+  }
+
+  listSources(): ReturnType<Crumb['listSources']> {
+    this.record('listSources', undefined);
+    return this.listSourcesResult;
   }
 
   restoreItem(input: InputOf<'restoreItem'>): ReturnType<Crumb['restoreItem']> {
@@ -748,6 +773,15 @@ const ROUTE_TABLE: readonly RouteCase[] = [
     expectedInput: {id: 'menu:cafe/latte'},
   },
   {
+    name: 'GET /api/sources',
+    requestPath: '/api/sources',
+    openApiPath: '/api/sources',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'listSources',
+    expectedInput: undefined,
+  },
+  {
     name: 'GET /api/openapi.json',
     requestPath: '/api/openapi.json',
     openApiPath: '/api/openapi.json',
@@ -796,6 +830,7 @@ describe('every route', () => {
       'setGoal',
       'deleteItem',
       'restoreItem',
+      'listSources',
     ];
     const covered = new Set(
       ROUTE_TABLE.flatMap(route =>
@@ -1467,6 +1502,8 @@ describe('OpenAPI document', () => {
       'Goal',
       'Nutrients',
       'ErrorResponse',
+      'FoodSource',
+      'ListSourcesOutput',
     ];
     for (const name of componentNames) {
       expect(doc.components.schemas).toHaveProperty(name);
@@ -1487,6 +1524,24 @@ describe('OpenAPI document', () => {
     expect(
       search?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
     ).toBe('#/components/schemas/SearchFoodOutput');
+
+    const sources = doc.paths['/api/sources']?.['get'];
+    expect(
+      sources?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/ListSourcesOutput');
+  });
+});
+
+describe('food sources route', () => {
+  it('serves the source list to a read token', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(app, token, '/api/sources');
+    expect(res.status).toBe(200);
+    expect(await responseJson<ReturnType<Crumb['listSources']>>(res)).toEqual(
+      LIST_SOURCES_OUTPUT,
+    );
+    expect(fake.calls).toEqual([{method: 'listSources', input: undefined}]);
   });
 });
 

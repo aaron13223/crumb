@@ -24,22 +24,23 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 
 ## Functions
 
-| MCP tool         | REST route                                     | Function                              |
-| ---------------- | ---------------------------------------------- | ------------------------------------- |
-| `search_food`    | `GET /api/foods/search`                        | Find foods                            |
-| `get_item`       | `GET /api/items/{id}`, `GET /api/items`        | Read one item, or list one kind       |
-| `log_food`       | `POST /api/log/food`                           | Log 1 to 15 foods                     |
-| `log_water`      | `POST /api/log/water`                          | Log water                             |
-| `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry              |
-| `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day        |
-| `get_log`        | `GET /api/log`                                 | Read days, totals, goals and averages |
-| `save_food`      | `POST /api/foods`, `PATCH /api/foods/{id}`     | Save an own food                      |
-| `save_recipe`    | `POST /api/recipes`, `PATCH /api/recipes/{id}` | Save a recipe                         |
-| `save_meal`      | `POST /api/meals`, `PATCH /api/meals/{id}`     | Save a meal                           |
-| `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item           |
-| `set_goal`       | `PUT /api/goals`                               | Set daily goals                       |
-| `delete_item`    | `DELETE /api/items/{id}`                       | Delete an item                        |
-| `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item             |
+| MCP tool         | REST route                                     | Function                                 |
+| ---------------- | ---------------------------------------------- | ---------------------------------------- |
+| `search_food`    | `GET /api/foods/search`                        | Find foods                               |
+| `get_item`       | `GET /api/items/{id}`, `GET /api/items`        | Read one item, or list one kind          |
+| `log_food`       | `POST /api/log/food`                           | Log 1 to 15 foods                        |
+| `log_water`      | `POST /api/log/water`                          | Log water                                |
+| `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry                 |
+| `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day           |
+| `get_log`        | `GET /api/log`                                 | Read days, totals, goals and averages    |
+| `save_food`      | `POST /api/foods`, `PATCH /api/foods/{id}`     | Save an own food                         |
+| `save_recipe`    | `POST /api/recipes`, `PATCH /api/recipes/{id}` | Save a recipe                            |
+| `save_meal`      | `POST /api/meals`, `PATCH /api/meals/{id}`     | Save a meal                              |
+| `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item              |
+| `set_goal`       | `PUT /api/goals`                               | Set daily goals                          |
+| `delete_item`    | `DELETE /api/items/{id}`                       | Delete an item                           |
+| `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item                |
+| `list_sources`   | `GET /api/sources`                             | Read the food sources and their licenses |
 
 `GET /health` shows if the server runs and if it has a catalog. It is the only route without a token.
 
@@ -66,6 +67,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `own:<id>`                                   | An own food            |
 | `recipe:<id>`, `meal:<id>`                   | A recipe, a saved meal |
 | `menu:<restaurant>/<item>/<size>`            | A size of a menu item  |
+
+The key of a USDA food can change in a new release. The old key then finds the same food. See [Food sources](food-sources.md#usda).
 
 ## Repeated calls
 

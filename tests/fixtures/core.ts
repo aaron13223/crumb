@@ -5,6 +5,7 @@ import type {FoodItem} from '../../src/schemas/foods.ts';
 import type {
   FoodLookup,
   PortionService,
+  Replacements,
 } from '../../src/core/contracts/food_lookup.ts';
 import type {Clock} from '../../src/core/contracts/platform.ts';
 import {openDatabase} from '../../src/core/db/open.ts';
@@ -71,6 +72,12 @@ export function foodItem(changes: Partial<FoodItem> = {}): FoodItem {
 export function fakeLookup(foods: FoodItem[]): FoodLookup {
   return {get: key => foods.find(f => f.food_key === key) ?? null};
 }
+
+/** No own food replaces a catalog food, and each food has one key. */
+export const noReplacements: Replacements = {
+  ownKeyFor: () => null,
+  keysOf: key => [key],
+};
 
 /** Knows g, serving and the serving weights of the food. Nothing else. */
 export const fakePortions: PortionService = {

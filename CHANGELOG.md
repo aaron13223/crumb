@@ -4,12 +4,30 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- **A new catalog is necessary.** The server refuses a catalog from version 0.1.0. Write `sources.yaml`, build the catalog with the new code, and then restart the server. See [Update](deploy/README.md#update).
+- `npm run catalog:build` without source options reads `sources.yaml` in the data folder. The old options stay.
+- If two catalog foods are an equal match, the order in `sources.yaml` decides. Crumb compares the rank of two foods only in one source.
+- Search for words that are in many food names is faster.
+- A backup also contains `sources.yaml` and `food_keys.json`. You can still restore an old backup.
+- If a restore fails, the script puts the old files back.
+
 ### Added
 
+- Importers for Healthify and for the Indian Nutrient Databank. The repository contains no data from them.
+- An own food can replace a catalog food with `replaces`. `copy_from` takes a catalog food. Own foods have `flags`.
+- A recipe refresh lists the ingredients that it could not refresh in `not_refreshed`.
+- `GET /api/sources` and the MCP tool `list_sources` show the food sources, their versions and their licenses.
+- An old USDA food key finds the food after USDA gives it a new ID.
+- The build report shows saved food keys that the new catalog does not have.
 - `docs/transfer.md`, which describes the files for import and export.
 
 ### Fixed
 
+- Two catalog builds at the same time could delete the files of each other. Now the second build stops.
+- A build that stopped suddenly could leave temporary files. The next build removes them.
+- A food file with a `rank` that is not a whole number gave an error without a line number.
 - The documents gave an incorrect location for the Docker settings file. Compose reads `deploy/.env`. If your `.env` is in the project folder, move it.
 - `deploy/README.md` set the data folder for one terminal only. A later update could start Crumb with a different data folder.
 - `docs/search.md` now shows the correct order of the results.

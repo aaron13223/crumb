@@ -21,7 +21,9 @@ import {SqliteRestaurantService} from '../restaurants/restaurant_service.ts';
 import {CatalogProvider} from '../search/catalog_provider.ts';
 import {SqliteEatenBefore} from '../search/eaten_before.ts';
 import {SqliteLearnedNames} from '../search/learned_names.ts';
+import {SqliteReplacements} from '../search/replacements.ts';
 import {FoodSearchService} from '../search/search_service.ts';
+import {CatalogSourceService} from '../sources/source_service.ts';
 import {SqliteWaterService} from '../water/water_service.ts';
 import {CrumbApp} from './crumb_app.ts';
 import type {CrumbDeps} from './flow_types.ts';
@@ -59,12 +61,17 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
   const lookup = new ProviderFoodLookup();
   const learned = new SqliteLearnedNames(main, clock);
   const eatenBefore = new SqliteEatenBefore(main);
-  const foods = new SqliteFoodService(main, clock);
+  const replacements = new SqliteReplacements(main, catalog);
+  const foods = new SqliteFoodService(main, clock, {
+    foods: lookup,
+    replacements,
+  });
   const recipes = new SqliteRecipeService({
     db: main,
     clock,
     foods: lookup,
     portions,
+    replacements,
   });
   const meals = new SqliteSavedMealService({
     db: main,
@@ -85,6 +92,7 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     synonyms,
     learned,
     eatenBefore,
+    replacements,
   });
   const log = new SqliteLogService(main, clock);
   const water = new SqliteWaterService(main, clock, settings);
@@ -106,6 +114,7 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     repeatKeys,
     goals,
     history,
+    sources: new CatalogSourceService(catalog),
   };
   return new CrumbApp(deps);
 }
