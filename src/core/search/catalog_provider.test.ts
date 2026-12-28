@@ -1,0 +1,275 @@
+import Database from 'better-sqlite3';
+import {describe, expect, it} from 'vitest';
+import type {FoodItem} from '../../schemas/foods.ts';
+import type {CatalogFood, CatalogStore} from '../contracts/catalog.ts';
+import {writeCatalog} from '../db/catalog_writer.ts';
+import {migrate} from '../db/migrate.ts';
+import {normalizeText} from '../text/normalize.ts';
+import {similarity} from '../text/match.ts';
+import {fixtureCatalog} from '../../../tests/fixtures/catalog.ts';
+import {nutrients} from '../../../tests/fixtures/core.ts';
+import {CatalogProvider} from './catalog_provider.ts';
+
+function catalogFood(
+  key: string,
+  name: string,
+  options: Partial<CatalogFood> = {},
+): CatalogFood {
+  return {
+    food_key: key,
+    name,
+    aliases: [],
+    brand: null,
+    rank: null,
+    nutrients: nutrients({kcal: 100}),
+    serving_weights: [{unit: 'serving', grams: 100}],
+    flags: [],
+    blocked: false,
+    ...options,
+  };
+}
+
+function search(
+  provider: CatalogProvider,
+  text: string,
+  wordGroups: readonly (readonly string[])[],
+  mode: 'words' | 'typo' = 'words',
+  limit = 10,
+) {
+  return provider.find({text, wordGroups, mode, limit});
+}
+
+describe('CatalogProvider', () => {
+  it('reads one food with its names, nutrients and weights', () => {
+    const provider = new CatalogProvider(fixtureCatalog());
+    expect(provider.get('demo:1')).toEqual({
+      food_key: 'demo:1',
+      kind: 'catalog',
+      name: 'Dal',
+      aliases: ['Cooked Tur Dal'],
+      brand: null,
+      basis: 'per_100g',
+      serving_grams: null,
+      nutrients: {
+        kcal: 110,
+        protein_g: 6.8,
+        carbs_g: 15,
+        fat_g: 3,
+        fibre_g: null,
+        sugar_g: null,
+        sodium_mg: null,
+        micros: {},
+      },
+      serving_weights: [
+        {unit: 'katori', grams: 150},
+        {unit: 'bowl', grams: 250},
+      ],
+      estimate: false,
+      flags: [],
+      source_note: null,
+    });
+    expect(provider.get('usda:105')?.kind).toBe('catalog');
+  });
+
+  it('returns a blocked food with the blocked flag, and null for missing handles or keys', () => {
+    const provider = new CatalogProvider(fixtureCatalog());
+    expect(provider.get('demo:41')?.flags).toContain('blocked');
+    expect(provider.get('demo:999')).toBeNull();
+    expect(provider.get('own:abc')).toBeNull();
+
+    const missing = new CatalogProvider({
+      current: () => null,
+      reload: () => {},
+      close: () => {},
+    });
+    expect(missing.get('demo:1')).toBeNull();
+    expect(search(missing, 'dal', [['dal']])).toEqual([]);
+  });
+
+  it('matches one row per food, with OR inside a group and AND between groups', () => {
+    const provider = new CatalogProvider(fixtureCatalog());
+    const dahi = search(provider, 'dahi', [['dahi', 'curd', 'yogurt']]);
+    expect(dahi[0]?.food_key).toBe('demo:9');
+    expect(new Set(dahi.map(food => food.food_key)).size).toBe(dahi.length);
+
+    const dalTadka = search(provider, 'dal tadka', [['dal'], ['tadka']]);
+    expect(dalTadka.map(food => food.food_key)).toEqual(['demo:2']);
+  });
+
+  it('matches multiword synonyms as phrases and simple plurals with singular', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Green Gram Salad'),
+      catalogFood('demo:2', 'Green Salad Gram'),
+      catalogFood('demo:3', 'Moong Dal'),
+      catalogFood('demo:4', 'Boiled Egg'),
+      catalogFood('demo:5', 'Chickpeas, dry'),
+    ]);
+    const provider = new CatalogProvider(store);
+    const phrases = search(provider, 'moong', [['moong', 'green gram']]);
+    expect(phrases.map(food => food.food_key)).toContain('demo:1');
+    expect(phrases.map(food => food.food_key)).not.toContain('demo:2');
+    expect(
+      search(provider, 'green gram', [['green gram']]).map(
+        food => food.food_key,
+      ),
+    ).toEqual(['demo:1']);
+
+    expect(
+      search(provider, 'eggs', [['eggs']]).map(food => food.food_key),
+    ).toContain('demo:4');
+    expect(
+      search(provider, 'chickpea', [['chickpea']]).map(food => food.food_key),
+    ).toContain('demo:5');
+  });
+
+  it('ranks exact, fewer extra words, bm25, then rank as a small help only', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Alpha Beta', {rank: 1}),
+      catalogFood('demo:2', 'Alpha Beta Alpha', {rank: 100}),
+      catalogFood('demo:3', 'Alpha Beta Gamma', {rank: 1}),
+      catalogFood('demo:4', 'Alpha Beta Delta', {rank: 100}),
+      catalogFood('demo:5', 'Alpha', {rank: 9}),
+    ]);
+    const provider = new CatalogProvider(store);
+    const found = search(provider, 'alpha', [['alpha']], 'words', 10);
+    expect(found.map(food => food.food_key)).toEqual([
+      'demo:5',
+      'demo:2',
+      'demo:1',
+      'demo:3',
+      'demo:4',
+    ]);
+  });
+
+  it('finds a food whose brand is in the brand field, not the name', () => {
+    const provider = new CatalogProvider(fixtureCatalog());
+    const found = search(provider, 'nibblewell granola', [
+      ['nibblewell'],
+      ['granola'],
+    ]);
+    expect(found.map(food => food.food_key)).toEqual(['demo:38']);
+  });
+
+  it('finds typos with name_trigrams candidates and ranks by similarity', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Omelette'),
+      catalogFood('demo:2', 'Omlette'),
+      catalogFood('demo:3', 'Zzzzz'),
+      catalogFood('demo:4', 'Omelette', {blocked: true}),
+    ]);
+    const provider = new CatalogProvider(store);
+    const found = search(provider, 'omlete', [['omlete']], 'typo', 5);
+    expect(found[0]?.name).toBe('Omlette');
+    expect(found.map(food => food.name)).not.toContain('Zzzzz');
+    expect(found.every(food => !food.flags.includes('blocked'))).toBe(true);
+    for (const food of found) {
+      expect(
+        similarity('omlete', normalizeText(food.name)),
+      ).toBeGreaterThanOrEqual(0.45);
+    }
+  });
+
+  it('honours the limit and keeps one row per food', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Dal'),
+      catalogFood('demo:2', 'Dal', {aliases: ['Dal', 'Daal']}),
+      catalogFood('demo:3', 'Dal Tadka'),
+    ]);
+    const found = search(
+      new CatalogProvider(store),
+      'dal',
+      [['dal']],
+      'words',
+      2,
+    );
+    expect(found).toHaveLength(2);
+    expect(new Set(found.map(food => food.food_key)).size).toBe(2);
+  });
+
+  it('never lets hostile text break FTS syntax', () => {
+    const provider = new CatalogProvider(fixtureCatalog());
+    const hostile = ['"* OR (', '"', 'NEAR(', '🍕', 'a', 'a'.repeat(200), '%'];
+    for (const text of hostile) {
+      expect(() => search(provider, text, [[text]])).not.toThrow();
+      expect(() => search(provider, text, [[text]], 'typo')).not.toThrow();
+      expect(() => search(provider, text, [], 'words')).not.toThrow();
+    }
+    expect(search(provider, '"* OR (', [['"* OR (']])).toEqual([]);
+    expect(search(provider, 'a', [['a']])).toEqual([]);
+    expect(search(provider, '🍕', [['🍕']])).toEqual([]);
+  });
+
+  it('does not keep a prepared statement across a changed handle', () => {
+    const first = new Database(':memory:');
+    migrate(first, 'catalog');
+    writeCatalog(first, [catalogFood('demo:1', 'Alpha')]);
+    const second = new Database(':memory:');
+    migrate(second, 'catalog');
+    writeCatalog(second, [catalogFood('demo:2', 'Beta')]);
+    let current: Database.Database | null = first;
+    const store: CatalogStore = {
+      current: () => current,
+      reload: () => {},
+      close: () => {},
+    };
+    const provider = new CatalogProvider(store);
+    expect(search(provider, 'alpha', [['alpha']])[0]?.food_key).toBe('demo:1');
+    first.close();
+    current = second;
+    expect(search(provider, 'beta', [['beta']])[0]?.food_key).toBe('demo:2');
+    expect(provider.get('demo:1')).toBeNull();
+    expect(provider.get('demo:2')?.name).toBe('Beta');
+  });
+
+  it('answers over 20,000 generated foods in under 100 ms', () => {
+    const db = new Database(':memory:');
+    migrate(db, 'catalog');
+    const foods: CatalogFood[] = [];
+    for (let index = 0; index < 20_000; index++) {
+      foods.push(
+        catalogFood(`demo:${index + 1}`, `Generated Food ${index + 1}`, {
+          aliases: [`Maker ${index % 100} Item ${index + 1}`],
+          rank: index % 50,
+          nutrients: nutrients({kcal: 100 + (index % 300)}),
+        }),
+      );
+    }
+    writeCatalog(db, foods);
+    const provider = new CatalogProvider({
+      current: () => db,
+      reload: () => {},
+      close: () => {},
+    });
+    const exactQuery = {
+      text: 'generated food 12345',
+      wordGroups: [['generated'], ['food'], ['12345']],
+      mode: 'words' as const,
+      limit: 5,
+    };
+    const broadQuery = {
+      text: 'generated',
+      wordGroups: [['generated']],
+      mode: 'words' as const,
+      limit: 5,
+    };
+    provider.find(exactQuery);
+    provider.find(broadQuery);
+    // CPU milliseconds of this thread, the least of three tries, so that
+    // other work on the machine does not count.
+    const timed = (search: () => FoodItem[]) => {
+      let found: FoodItem[] = [];
+      const times = [1, 2, 3].map(() => {
+        const started = process.threadCpuUsage();
+        found = search();
+        const used = process.threadCpuUsage(started);
+        return (used.user + used.system) / 1000;
+      });
+      expect(Math.min(...times)).toBeLessThan(100);
+      return found;
+    };
+    const exact = timed(() => provider.find(exactQuery));
+    const broad = timed(() => provider.find(broadQuery));
+    expect(exact[0]?.name).toBe('Generated Food 12345');
+    expect(broad).toHaveLength(5);
+  }, 20_000);
+});

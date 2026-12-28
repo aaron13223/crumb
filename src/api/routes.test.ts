@@ -1,0 +1,1528 @@
+import {afterEach, describe, expect, it} from 'vitest';
+import {
+  FixedClock,
+  foodItem,
+  memoryMain,
+  nutrients,
+} from '../../tests/fixtures/core.ts';
+import {SqliteTokenService} from '../auth/token_service.ts';
+import type {Crumb} from '../core/contracts/crumb.ts';
+import {
+  CrumbError,
+  ERROR_STATUS,
+  type ErrorCode,
+} from '../core/contracts/errors.ts';
+import {createApp} from '../server/app.ts';
+import {loadConfig} from '../server/config.ts';
+import {mountApi} from './routes.ts';
+
+type InputOf<K extends keyof Crumb> = Parameters<Crumb[K]>[0];
+
+interface CallRecord {
+  readonly method: keyof Crumb;
+  readonly input: unknown;
+}
+
+interface ErrorResponseBody {
+  error: {code: string; message: string; details: unknown};
+}
+
+interface SchemaLike {
+  $ref?: string;
+  additionalProperties?: unknown;
+}
+
+interface MediaLike {
+  schema?: SchemaLike;
+}
+
+interface ResponseLike {
+  description?: string;
+  content?: Record<string, MediaLike>;
+}
+
+interface OperationLike {
+  summary?: string;
+  requestBody?: {content?: Record<string, MediaLike>};
+  responses?: Record<string, ResponseLike>;
+}
+
+interface OpenApiDocLike {
+  openapi: string;
+  info: {title: string; version: string};
+  paths: Record<string, Record<string, OperationLike | undefined>>;
+  components: {schemas: Record<string, SchemaLike>};
+}
+
+const NOW = '2026-12-27T07:35:00.000Z';
+const FOOD = foodItem();
+
+const OWN_FOOD = {
+  ...FOOD,
+  id: 'own:testfood01',
+  source_url: null,
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['saveFood']>;
+
+const LOG_ENTRY = {
+  id: 'entry:testentry01',
+  food_day: '2026-12-27',
+  eaten_at: '2026-12-27T13:05:00+05:30',
+  meal: 'lunch',
+  name: 'Test Food',
+  amount: 1,
+  unit: 'serving',
+  grams: 100,
+  nutrients: nutrients({kcal: 100, protein_g: 10, carbs_g: 10, fat_g: 2}),
+  food_key: 'own:testfood01',
+  source: 'own',
+  exact_words: 'test food',
+  flags: [],
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['getLog']>['entries'][number];
+
+const WATER_ENTRY = {
+  id: 'water:testwater01',
+  food_day: '2026-12-27',
+  eaten_at: '2026-12-27T13:05:00+05:30',
+  ml: 250,
+  exact_words: null,
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['getLog']>['water'][number];
+
+const GOAL = {
+  metric: 'kcal',
+  kind: 'target',
+  amount: 2000,
+  start_date: '2026-12-27',
+} satisfies ReturnType<Crumb['setGoal']>['goals'][number];
+
+const DAY_SUMMARY = {
+  food_day: '2026-12-27',
+  entry_count: 1,
+  total: {nutrients: nutrients({kcal: 100}), missing: []},
+  water_ml: null,
+  goals: [GOAL],
+} satisfies ReturnType<Crumb['getLog']>['days'][number];
+
+const INGREDIENT = {
+  id: 'line:testline01',
+  food_key: 'own:testfood01',
+  name: 'Test Food',
+  amount: 100,
+  unit: 'g',
+  grams: 100,
+  state: null,
+  note: null,
+  nutrients: nutrients({kcal: 100}),
+} satisfies ReturnType<Crumb['saveRecipe']>['recipe']['ingredients'][number];
+
+const RECIPE = {
+  id: 'recipe:testrecipe01',
+  version: 1,
+  name: 'Test Recipe',
+  aliases: [],
+  ingredients: [INGREDIENT],
+  steps: ['Mix'],
+  prep_min: null,
+  cook_min: null,
+  total_min: null,
+  servings: 2,
+  cooked_grams: null,
+  tags: [],
+  notes: null,
+  source_url: null,
+  total: {nutrients: nutrients({kcal: 100}), missing: []},
+  per_serving: nutrients({kcal: 50}),
+  per_100g: null,
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['saveRecipe']>['recipe'];
+
+const SAVED_MEAL = {
+  id: 'meal:testmeal01',
+  version: 1,
+  name: 'Test Meal',
+  aliases: [],
+  items: [INGREDIENT],
+  notes: null,
+  total: {nutrients: nutrients({kcal: 100}), missing: []},
+  deleted: false,
+  created_at: NOW,
+  updated_at: NOW,
+} satisfies ReturnType<Crumb['saveMeal']>;
+
+const MENU_ITEM = {
+  id: 'menu:cafe/latte',
+  restaurant: 'Cafe',
+  name: 'Latte',
+  aliases: [],
+  category: null,
+  allergens: null,
+  active: true,
+  sizes: [
+    {
+      food: foodItem({
+        food_key: 'menu:cafe/latte/regular',
+        kind: 'menu',
+        name: 'Latte',
+        basis: 'per_serving',
+        serving_grams: 250,
+      }),
+      label: 'Regular',
+      is_default: true,
+      ml: 250,
+      price_inr: null,
+      source_kind: 'estimate',
+      source_url: null,
+      checked_on: '2026-12-27',
+    },
+  ],
+} satisfies ReturnType<Crumb['saveMenuItem']>;
+
+const SEARCH_OUTPUT = {
+  query: 'test',
+  sure: true,
+  not_sure_because: [],
+  candidates: [
+    {
+      food: FOOD,
+      match: 'exact',
+      portion: {grams: 100, servings: null, known: true, assumed: null},
+      nutrients: nutrients({kcal: 100}),
+      warnings: [],
+    },
+  ],
+} satisfies ReturnType<Crumb['searchFood']>;
+
+const GET_ITEM_OUTPUT = {
+  own_foods: [OWN_FOOD],
+  total: 1,
+} satisfies ReturnType<Crumb['getItem']>;
+
+const LOG_FOOD_OUTPUT = {
+  logged: true,
+  entries: [LOG_ENTRY],
+  unsure: [],
+  assumed: [],
+  notes: [],
+  day: DAY_SUMMARY,
+} satisfies ReturnType<Crumb['logFood']>;
+
+const LOG_WATER_OUTPUT = {
+  entry: WATER_ENTRY,
+  assumed: [],
+  notes: [],
+  day: DAY_SUMMARY,
+} satisfies ReturnType<Crumb['logWater']>;
+
+const UPDATE_ENTRY_OUTPUT = {
+  entry: LOG_ENTRY,
+  water: null,
+  notes: [],
+  days: [DAY_SUMMARY],
+} satisfies ReturnType<Crumb['updateEntry']>;
+
+const COPY_ENTRIES_OUTPUT = {
+  entries: [LOG_ENTRY],
+  water: [],
+  notes: [],
+  day: DAY_SUMMARY,
+} satisfies ReturnType<Crumb['copyEntries']>;
+
+const GET_LOG_OUTPUT = {
+  from: '2026-12-27',
+  to: '2026-12-27',
+  entries: [LOG_ENTRY],
+  water: [WATER_ENTRY],
+  days: [DAY_SUMMARY],
+  averages: [],
+  next_cursor: null,
+} satisfies ReturnType<Crumb['getLog']>;
+
+const SAVE_RECIPE_OUTPUT = {
+  recipe: RECIPE,
+  changes: [],
+} satisfies ReturnType<Crumb['saveRecipe']>;
+
+const SET_GOAL_OUTPUT = {
+  goals: [GOAL],
+} satisfies ReturnType<Crumb['setGoal']>;
+
+const REMOVE_OUTPUT = {
+  id: 'own:testfood01',
+  deleted: true,
+  changed: true,
+  name: 'Test Food',
+  day: null,
+} satisfies ReturnType<Crumb['deleteItem']>;
+
+const RESTORE_OUTPUT = {
+  ...REMOVE_OUTPUT,
+  deleted: false,
+} satisfies ReturnType<Crumb['restoreItem']>;
+
+class FakeCrumb implements Crumb {
+  readonly calls: CallRecord[] = [];
+  error: CrumbError | null = null;
+  getItemResult: ReturnType<Crumb['getItem']> = GET_ITEM_OUTPUT;
+  logFoodResult: ReturnType<Crumb['logFood']> = LOG_FOOD_OUTPUT;
+  removeResult: ReturnType<Crumb['deleteItem']> = REMOVE_OUTPUT;
+  restoreResult: ReturnType<Crumb['restoreItem']> = RESTORE_OUTPUT;
+
+  private record(method: keyof Crumb, input: unknown): void {
+    this.calls.push({method, input});
+    if (this.error !== null) throw this.error;
+  }
+
+  searchFood(input: InputOf<'searchFood'>): ReturnType<Crumb['searchFood']> {
+    this.record('searchFood', input);
+    return SEARCH_OUTPUT;
+  }
+
+  getItem(input: InputOf<'getItem'>): ReturnType<Crumb['getItem']> {
+    this.record('getItem', input);
+    return this.getItemResult;
+  }
+
+  logFood(input: InputOf<'logFood'>): ReturnType<Crumb['logFood']> {
+    this.record('logFood', input);
+    return this.logFoodResult;
+  }
+
+  logWater(input: InputOf<'logWater'>): ReturnType<Crumb['logWater']> {
+    this.record('logWater', input);
+    return LOG_WATER_OUTPUT;
+  }
+
+  updateEntry(input: InputOf<'updateEntry'>): ReturnType<Crumb['updateEntry']> {
+    this.record('updateEntry', input);
+    return UPDATE_ENTRY_OUTPUT;
+  }
+
+  copyEntries(input: InputOf<'copyEntries'>): ReturnType<Crumb['copyEntries']> {
+    this.record('copyEntries', input);
+    return COPY_ENTRIES_OUTPUT;
+  }
+
+  getLog(input: InputOf<'getLog'>): ReturnType<Crumb['getLog']> {
+    this.record('getLog', input);
+    return GET_LOG_OUTPUT;
+  }
+
+  saveFood(input: InputOf<'saveFood'>): ReturnType<Crumb['saveFood']> {
+    this.record('saveFood', input);
+    return OWN_FOOD;
+  }
+
+  saveRecipe(input: InputOf<'saveRecipe'>): ReturnType<Crumb['saveRecipe']> {
+    this.record('saveRecipe', input);
+    return SAVE_RECIPE_OUTPUT;
+  }
+
+  saveMeal(input: InputOf<'saveMeal'>): ReturnType<Crumb['saveMeal']> {
+    this.record('saveMeal', input);
+    return SAVED_MEAL;
+  }
+
+  saveMenuItem(
+    input: InputOf<'saveMenuItem'>,
+  ): ReturnType<Crumb['saveMenuItem']> {
+    this.record('saveMenuItem', input);
+    return MENU_ITEM;
+  }
+
+  setGoal(input: InputOf<'setGoal'>): ReturnType<Crumb['setGoal']> {
+    this.record('setGoal', input);
+    return SET_GOAL_OUTPUT;
+  }
+
+  deleteItem(input: InputOf<'deleteItem'>): ReturnType<Crumb['deleteItem']> {
+    this.record('deleteItem', input);
+    return this.removeResult;
+  }
+
+  restoreItem(input: InputOf<'restoreItem'>): ReturnType<Crumb['restoreItem']> {
+    this.record('restoreItem', input);
+    return this.restoreResult;
+  }
+}
+
+const dbs: Array<ReturnType<typeof memoryMain>> = [];
+
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close();
+});
+
+function makeApp(crumb: Crumb, scope: 'read' | 'write' = 'write') {
+  const db = memoryMain();
+  dbs.push(db);
+  const tokens = new SqliteTokenService(db, new FixedClock());
+  const config = loadConfig({CRUMB_ALLOWED_HOSTS: 'crumb.local'});
+  const app = createApp({
+    config,
+    tokens,
+    health: () => ({ok: true}),
+    mount: mounted => mountApi(mounted, crumb),
+  });
+  const issued = tokens.issue('test client', scope);
+  return {app, token: issued.token};
+}
+
+interface RequestSpec {
+  readonly method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  readonly body?: unknown;
+  readonly rawBody?: string;
+  readonly headers?: Record<string, string>;
+}
+
+async function call(
+  app: ReturnType<typeof createApp>,
+  token: string,
+  path: string,
+  spec: RequestSpec = {},
+): Promise<Response> {
+  const headers = new Headers();
+  headers.set('Host', 'localhost');
+  headers.set('Authorization', `Bearer ${token}`);
+  for (const [name, value] of Object.entries(spec.headers ?? {})) {
+    headers.set(name, value);
+  }
+  let body: string | undefined;
+  if (spec.rawBody !== undefined) body = spec.rawBody;
+  else if (spec.body !== undefined) body = JSON.stringify(spec.body);
+  if (body !== undefined && !headers.has('content-type')) {
+    headers.set('content-type', 'application/json');
+  }
+  const init: RequestInit = {headers};
+  if (spec.method !== undefined) init.method = spec.method;
+  if (body !== undefined) init.body = body;
+  return app.request(path, init);
+}
+
+async function responseJson<T>(res: Response): Promise<T> {
+  return (await res.json()) as T;
+}
+
+interface RouteCase {
+  readonly name: string;
+  readonly requestPath: string;
+  readonly openApiPath: string;
+  readonly method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  readonly write: boolean;
+  readonly body?: unknown;
+  readonly crumbMethod: keyof Crumb | null;
+  readonly expectedInput: unknown;
+}
+
+const ROUTE_TABLE: readonly RouteCase[] = [
+  {
+    name: 'GET /api/foods/search',
+    requestPath:
+      '/api/foods/search?query=dal&amount=1&unit=katori&kinds=catalog,own&limit=3',
+    openApiPath: '/api/foods/search',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'searchFood',
+    expectedInput: {
+      query: 'dal',
+      amount: 1,
+      unit: 'katori',
+      kinds: ['catalog', 'own'],
+      limit: 3,
+    },
+  },
+  {
+    name: 'GET /api/items/{id}',
+    requestPath:
+      '/api/items/menu%3Acafe%2Flatte?include_deleted=true&limit=10&offset=2',
+    openApiPath: '/api/items/{id}',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getItem',
+    expectedInput: {
+      include_deleted: true,
+      limit: 10,
+      offset: 2,
+      id: 'menu:cafe/latte',
+    },
+  },
+  {
+    name: 'GET /api/items?list=own',
+    requestPath:
+      '/api/items?list=own&text=test&include_deleted=false&limit=10&offset=2',
+    openApiPath: '/api/items',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getItem',
+    expectedInput: {
+      list: 'own',
+      text: 'test',
+      include_deleted: false,
+      limit: 10,
+      offset: 2,
+    },
+  },
+  {
+    name: 'POST /api/log/food',
+    requestPath: '/api/log/food',
+    openApiPath: '/api/log/food',
+    method: 'POST',
+    write: true,
+    body: {
+      items: [{words: 'test food', amount: 1, unit: 'serving'}],
+      meal: 'lunch',
+    },
+    crumbMethod: 'logFood',
+    expectedInput: {
+      items: [{words: 'test food', amount: 1, unit: 'serving'}],
+      meal: 'lunch',
+    },
+  },
+  {
+    name: 'POST /api/log/water',
+    requestPath: '/api/log/water',
+    openApiPath: '/api/log/water',
+    method: 'POST',
+    write: true,
+    body: {amount: 1, unit: 'glass', food_day: '2026-12-27'},
+    crumbMethod: 'logWater',
+    expectedInput: {amount: 1, unit: 'glass', food_day: '2026-12-27'},
+  },
+  {
+    name: 'PATCH /api/log/{id}',
+    requestPath: '/api/log/entry%3Atestentry01',
+    openApiPath: '/api/log/{id}',
+    method: 'PATCH',
+    write: true,
+    body: {
+      name: 'Test Food',
+      eaten_at: null,
+      grams: null,
+      exact_words: null,
+    },
+    crumbMethod: 'updateEntry',
+    expectedInput: {
+      name: 'Test Food',
+      eaten_at: null,
+      grams: null,
+      exact_words: null,
+      id: 'entry:testentry01',
+    },
+  },
+  {
+    name: 'POST /api/log/copy',
+    requestPath: '/api/log/copy',
+    openApiPath: '/api/log/copy',
+    method: 'POST',
+    write: true,
+    body: {
+      entry_id: 'entry:testentry01',
+      to_day: '2026-12-28',
+      include_water: true,
+    },
+    crumbMethod: 'copyEntries',
+    expectedInput: {
+      entry_id: 'entry:testentry01',
+      to_day: '2026-12-28',
+      include_water: true,
+    },
+  },
+  {
+    name: 'GET /api/log',
+    requestPath:
+      '/api/log?from=2026-12-27&to=2026-12-27&view=day&include_deleted=false&limit=10',
+    openApiPath: '/api/log',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getLog',
+    expectedInput: {
+      from: '2026-12-27',
+      to: '2026-12-27',
+      view: 'day',
+      include_deleted: false,
+      limit: 10,
+    },
+  },
+  {
+    name: 'POST /api/foods',
+    requestPath: '/api/foods',
+    openApiPath: '/api/foods',
+    method: 'POST',
+    write: true,
+    body: {
+      name: 'New Food',
+      brand: null,
+      basis: 'per_100g',
+      serving_grams: null,
+      nutrients: {kcal: 100, protein_g: null},
+      serving_weights: [{unit: 'piece', grams: 50}],
+      source_url: null,
+      source_note: null,
+    },
+    crumbMethod: 'saveFood',
+    expectedInput: {
+      name: 'New Food',
+      brand: null,
+      basis: 'per_100g',
+      serving_grams: null,
+      nutrients: {kcal: 100, protein_g: null},
+      serving_weights: [{unit: 'piece', grams: 50}],
+      source_url: null,
+      source_note: null,
+    },
+  },
+  {
+    name: 'PATCH /api/foods/{id}',
+    requestPath: '/api/foods/own%3Atestfood01',
+    openApiPath: '/api/foods/{id}',
+    method: 'PATCH',
+    write: true,
+    body: {name: 'Changed Food', brand: null},
+    crumbMethod: 'saveFood',
+    expectedInput: {name: 'Changed Food', brand: null, id: 'own:testfood01'},
+  },
+  {
+    name: 'POST /api/recipes',
+    requestPath: '/api/recipes',
+    openApiPath: '/api/recipes',
+    method: 'POST',
+    write: true,
+    body: {
+      name: 'New Recipe',
+      ingredients: [
+        {
+          food_key: 'own:testfood01',
+          amount: 1,
+          unit: 'serving',
+          nutrients: {kcal: 100},
+        },
+      ],
+      servings: 2,
+    },
+    crumbMethod: 'saveRecipe',
+    expectedInput: {
+      name: 'New Recipe',
+      ingredients: [
+        {
+          food_key: 'own:testfood01',
+          amount: 1,
+          unit: 'serving',
+          nutrients: {kcal: 100},
+        },
+      ],
+      servings: 2,
+    },
+  },
+  {
+    name: 'PATCH /api/recipes/{id}',
+    requestPath: '/api/recipes/recipe%3Atestrecipe01',
+    openApiPath: '/api/recipes/{id}',
+    method: 'PATCH',
+    write: true,
+    body: {version: 1, name: 'Changed Recipe'},
+    crumbMethod: 'saveRecipe',
+    expectedInput: {
+      version: 1,
+      name: 'Changed Recipe',
+      id: 'recipe:testrecipe01',
+    },
+  },
+  {
+    name: 'POST /api/meals',
+    requestPath: '/api/meals',
+    openApiPath: '/api/meals',
+    method: 'POST',
+    write: true,
+    body: {
+      name: 'New Meal',
+      items: [{food_key: 'own:testfood01', amount: 1, unit: 'serving'}],
+    },
+    crumbMethod: 'saveMeal',
+    expectedInput: {
+      name: 'New Meal',
+      items: [{food_key: 'own:testfood01', amount: 1, unit: 'serving'}],
+    },
+  },
+  {
+    name: 'PATCH /api/meals/{id}',
+    requestPath: '/api/meals/meal%3Atestmeal01',
+    openApiPath: '/api/meals/{id}',
+    method: 'PATCH',
+    write: true,
+    body: {version: 1, name: 'Changed Meal'},
+    crumbMethod: 'saveMeal',
+    expectedInput: {version: 1, name: 'Changed Meal', id: 'meal:testmeal01'},
+  },
+  {
+    name: 'PUT /api/menu-items',
+    requestPath: '/api/menu-items',
+    openApiPath: '/api/menu-items',
+    method: 'PUT',
+    write: true,
+    body: {
+      restaurant: {name: 'Cafe', slug: 'cafe'},
+      slug: 'latte',
+      name: 'Latte',
+      category: null,
+      allergens: null,
+      sizes: [
+        {
+          label: 'Regular',
+          is_default: true,
+          ml: 250,
+          nutrients: {kcal: 100},
+          source: {kind: 'estimate', checked_on: '2026-12-27'},
+        },
+      ],
+    },
+    crumbMethod: 'saveMenuItem',
+    expectedInput: {
+      restaurant: {name: 'Cafe', slug: 'cafe'},
+      slug: 'latte',
+      name: 'Latte',
+      category: null,
+      allergens: null,
+      sizes: [
+        {
+          label: 'Regular',
+          is_default: true,
+          ml: 250,
+          nutrients: {kcal: 100},
+          source: {kind: 'estimate', checked_on: '2026-12-27'},
+        },
+      ],
+    },
+  },
+  {
+    name: 'PUT /api/goals',
+    requestPath: '/api/goals',
+    openApiPath: '/api/goals',
+    method: 'PUT',
+    write: true,
+    body: {
+      goals: [
+        {
+          metric: 'kcal',
+          kind: 'target',
+          amount: 2000,
+          start_date: '2026-12-27',
+        },
+      ],
+    },
+    crumbMethod: 'setGoal',
+    expectedInput: {
+      goals: [
+        {
+          metric: 'kcal',
+          kind: 'target',
+          amount: 2000,
+          start_date: '2026-12-27',
+        },
+      ],
+    },
+  },
+  {
+    name: 'DELETE /api/items/{id}',
+    requestPath: '/api/items/own%3Atestfood01',
+    openApiPath: '/api/items/{id}',
+    method: 'DELETE',
+    write: true,
+    crumbMethod: 'deleteItem',
+    expectedInput: {id: 'own:testfood01'},
+  },
+  {
+    name: 'POST /api/items/{id}/restore',
+    requestPath: '/api/items/menu%3Acafe%2Flatte/restore',
+    openApiPath: '/api/items/{id}/restore',
+    method: 'POST',
+    write: true,
+    crumbMethod: 'restoreItem',
+    expectedInput: {id: 'menu:cafe/latte'},
+  },
+  {
+    name: 'GET /api/openapi.json',
+    requestPath: '/api/openapi.json',
+    openApiPath: '/api/openapi.json',
+    method: 'GET',
+    write: false,
+    crumbMethod: null,
+    expectedInput: null,
+  },
+];
+
+describe('every route', () => {
+  for (const route of ROUTE_TABLE) {
+    it(`${route.name} calls Crumb and answers 200`, async () => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake);
+      const res = await call(app, token, route.requestPath, {
+        method: route.method,
+        body: route.body,
+      });
+      expect(res.status).toBe(200);
+      if (route.crumbMethod === null) {
+        const doc = await responseJson<OpenApiDocLike>(res);
+        expect(doc.openapi).toBe('3.0.0');
+        expect(fake.calls).toEqual([]);
+        return;
+      }
+      expect(fake.calls).toEqual([
+        {method: route.crumbMethod, input: route.expectedInput},
+      ]);
+    });
+  }
+
+  it('has a route in the table for every Crumb method', () => {
+    const expected: readonly (keyof Crumb)[] = [
+      'searchFood',
+      'getItem',
+      'logFood',
+      'logWater',
+      'updateEntry',
+      'copyEntries',
+      'getLog',
+      'saveFood',
+      'saveRecipe',
+      'saveMeal',
+      'saveMenuItem',
+      'setGoal',
+      'deleteItem',
+      'restoreItem',
+    ];
+    const covered = new Set(
+      ROUTE_TABLE.flatMap(route =>
+        route.crumbMethod === null ? [] : [route.crumbMethod],
+      ),
+    );
+    expect([...covered].sort()).toEqual([...expected].sort());
+  });
+
+  it('lets a read token call a read route', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(app, token, '/api/foods/search?query=dal');
+    expect(res.status).toBe(200);
+    expect(fake.calls).toHaveLength(1);
+  });
+});
+
+describe('write routes and read tokens', () => {
+  const writeRoutes = ROUTE_TABLE.filter(route => route.write);
+
+  it('covers all write routes', () => {
+    expect(writeRoutes).toHaveLength(14);
+  });
+
+  for (const route of writeRoutes) {
+    it(`${route.method} ${route.openApiPath} returns 403 before reading the body`, async () => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake, 'read');
+      const res = await call(app, token, route.requestPath, {
+        method: route.method,
+        rawBody: route.body === undefined ? undefined : '{not json',
+      });
+      expect(res.status).toBe(403);
+      expect(fake.calls).toEqual([]);
+      expect(await responseJson<ErrorResponseBody>(res)).toEqual({
+        error: {
+          code: 'forbidden',
+          message: 'A token with write scope is required for this route.',
+          details: {required_scope: 'write'},
+        },
+      });
+    });
+  }
+});
+
+describe('URL-encoded item IDs', () => {
+  it('decodes a menu item ID with a slash in one path segment', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const getRes = await call(app, token, '/api/items/menu%3Acafe%2Flatte');
+    expect(getRes.status).toBe(200);
+    expect(fake.calls.at(-1)).toEqual({
+      method: 'getItem',
+      input: {
+        include_deleted: false,
+        limit: 25,
+        offset: 0,
+        id: 'menu:cafe/latte',
+      },
+    });
+
+    const deleteRes = await call(app, token, '/api/items/menu%3Acafe%2Flatte', {
+      method: 'DELETE',
+    });
+    expect(deleteRes.status).toBe(200);
+    expect(fake.calls.at(-1)).toEqual({
+      method: 'deleteItem',
+      input: {id: 'menu:cafe/latte'},
+    });
+
+    const restoreRes = await call(
+      app,
+      token,
+      '/api/items/menu%3Acafe%2Flatte/restore',
+      {method: 'POST'},
+    );
+    expect(restoreRes.status).toBe(200);
+    expect(fake.calls.at(-1)).toEqual({
+      method: 'restoreItem',
+      input: {id: 'menu:cafe/latte'},
+    });
+  });
+
+  it('decodes a colon in an own food ID', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/foods/own%3Atestfood01', {
+      method: 'PATCH',
+      body: {name: 'Changed'},
+    });
+    expect(res.status).toBe(200);
+    expect(fake.calls.at(-1)).toEqual({
+      method: 'saveFood',
+      input: {name: 'Changed', id: 'own:testfood01'},
+    });
+  });
+});
+
+describe('query coercion', () => {
+  it('turns query numbers into numbers and kinds into a comma list', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(
+      app,
+      token,
+      '/api/foods/search?query=dal&amount=2.5&kinds=catalog,own&limit=7',
+    );
+    expect(res.status).toBe(200);
+    expect(fake.calls[0]?.input).toEqual({
+      query: 'dal',
+      amount: 2.5,
+      kinds: ['catalog', 'own'],
+      limit: 7,
+    });
+  });
+
+  it('fills query defaults from the base schemas', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const search = await call(app, token, '/api/foods/search?query=dal');
+    expect(search.status).toBe(200);
+    expect(fake.calls[0]?.input).toEqual({query: 'dal', limit: 5});
+
+    const items = await call(app, token, '/api/items?list=own');
+    expect(items.status).toBe(200);
+    expect(fake.calls[1]?.input).toEqual({
+      list: 'own',
+      include_deleted: false,
+      limit: 25,
+      offset: 0,
+    });
+
+    const log = await call(app, token, '/api/log?from=2026-12-27');
+    expect(log.status).toBe(200);
+    expect(fake.calls[2]?.input).toEqual({
+      from: '2026-12-27',
+      view: 'entries',
+      include_deleted: false,
+      limit: 100,
+    });
+  });
+
+  it('parses the string "false" as false, not as truthy', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(
+      app,
+      token,
+      '/api/items?list=own&include_deleted=false',
+    );
+    expect(res.status).toBe(200);
+    const input = fake.calls[0]?.input as {include_deleted?: unknown};
+    expect(input.include_deleted).toBe(false);
+  });
+
+  const invalidQueries: ReadonlyArray<{path: string; field: string}> = [
+    {path: '/api/foods/search', field: 'query'},
+    {path: '/api/foods/search?query=dal&amount=abc', field: 'amount'},
+    {path: '/api/foods/search?query=dal&kinds=bad', field: 'kinds'},
+    {path: '/api/foods/search?query=dal&wrong=1', field: 'wrong'},
+    {
+      path: '/api/items?list=own&include_deleted=nope',
+      field: 'include_deleted',
+    },
+    {path: '/api/items?list=own&limit=0', field: 'limit'},
+    {path: '/api/log?from=not-a-date', field: 'from'},
+  ];
+
+  for (const query of invalidQueries) {
+    it(`returns 400 and names ${query.field} for ${query.path}`, async () => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake, 'read');
+      const res = await call(app, token, query.path);
+      expect(res.status).toBe(400);
+      const body = await responseJson<ErrorResponseBody>(res);
+      expect(body.error.code).toBe('invalid_input');
+      expect(body.error.message).toContain(query.field);
+      expect(Array.isArray(body.error.details)).toBe(true);
+      expect(fake.calls).toEqual([]);
+    });
+  }
+});
+
+describe('Crumb errors', () => {
+  const errorCases = Object.entries(ERROR_STATUS) as ReadonlyArray<
+    [ErrorCode, number]
+  >;
+
+  for (const [code, status] of errorCases) {
+    it(`maps ${code} to HTTP ${status} and keeps the details`, async () => {
+      const fake = new FakeCrumb();
+      fake.error = new CrumbError(code, `How to fix ${code}.`, {code});
+      const {app, token} = makeApp(fake, 'read');
+      const res = await call(app, token, '/api/foods/search?query=dal');
+      expect(res.status).toBe(status);
+      expect(await responseJson<ErrorResponseBody>(res)).toEqual({
+        error: {
+          code,
+          message: `How to fix ${code}.`,
+          details: {code},
+        },
+      });
+    });
+  }
+
+  it('returns 409 deleted when an update touches a deleted entry', async () => {
+    const fake = new FakeCrumb();
+    fake.error = new CrumbError(
+      'deleted',
+      'The entry is deleted. Restore it first.',
+    );
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/log/entry%3Atestentry01', {
+      method: 'PATCH',
+      body: {name: 'Changed'},
+    });
+    expect(res.status).toBe(409);
+    expect(await responseJson<ErrorResponseBody>(res)).toEqual({
+      error: {
+        code: 'deleted',
+        message: 'The entry is deleted. Restore it first.',
+        details: null,
+      },
+    });
+  });
+});
+
+describe('request validation', () => {
+  it('returns 400 in the error shape and names a missing field', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/log/water', {
+      method: 'POST',
+      body: {unit: 'glass'},
+    });
+    expect(res.status).toBe(400);
+    const body = await responseJson<ErrorResponseBody>(res);
+    expect(body.error.code).toBe('invalid_input');
+    expect(body.error.message).toContain('amount');
+    expect(Array.isArray(body.error.details)).toBe(true);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('returns 400 for a body that is valid JSON but not an object', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/foods', {
+      method: 'POST',
+      rawBody: 'null',
+    });
+    expect(res.status).toBe(400);
+    const body = await responseJson<ErrorResponseBody>(res);
+    expect(body.error.code).toBe('invalid_input');
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('returns 400 with the same shape for malformed JSON', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/foods', {
+      method: 'POST',
+      rawBody: '{"name":',
+    });
+    expect(res.status).toBe(400);
+    expect(await responseJson<ErrorResponseBody>(res)).toEqual({
+      error: {
+        code: 'invalid_input',
+        message: 'Request body must be valid JSON.',
+        details: null,
+      },
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  const invalidBodies: ReadonlyArray<{
+    name: string;
+    path: string;
+    method: 'POST' | 'PATCH' | 'PUT';
+    body: unknown;
+    field: string;
+  }> = [
+    {
+      name: 'unknown top-level food field',
+      path: '/api/foods',
+      method: 'POST',
+      body: {name: 'Test', nmae: 'bad'},
+      field: 'nmae',
+    },
+    {
+      name: 'unknown food nutrients field',
+      path: '/api/foods',
+      method: 'POST',
+      body: {name: 'Test', nutrients: {kcal: 1, oops: 1}},
+      field: 'oops',
+    },
+    {
+      name: 'unknown serving weight field',
+      path: '/api/foods',
+      method: 'POST',
+      body: {
+        name: 'Test',
+        serving_weights: [{unit: 'g', grams: 1, oops: 1}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown log item field',
+      path: '/api/log/food',
+      method: 'POST',
+      body: {items: [{words: 'dal', oops: 1}]},
+      field: 'oops',
+    },
+    {
+      name: 'unknown log item nutrients field',
+      path: '/api/log/food',
+      method: 'POST',
+      body: {items: [{words: 'dal', nutrients: {kcal: 1, oops: 1}}]},
+      field: 'oops',
+    },
+    {
+      name: 'unknown log changes field',
+      path: '/api/log/food',
+      method: 'POST',
+      body: {
+        items: [{words: 'dal', changes: {add: [{name: 'x', oops: 1}]}}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown recipe ingredient field',
+      path: '/api/recipes',
+      method: 'POST',
+      body: {
+        name: 'Recipe',
+        ingredients: [{food_key: 'own:testfood01', oops: 1}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown recipe scale field',
+      path: '/api/recipes',
+      method: 'POST',
+      body: {name: 'Recipe', scale: {servings: 2, oops: 1}},
+      field: 'oops',
+    },
+    {
+      name: 'unknown meal item field',
+      path: '/api/meals',
+      method: 'POST',
+      body: {
+        name: 'Meal',
+        items: [{food_key: 'own:testfood01', oops: 1}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown menu restaurant field',
+      path: '/api/menu-items',
+      method: 'PUT',
+      body: {
+        restaurant: {name: 'Cafe', oops: 1},
+        name: 'Latte',
+        sizes: [{label: 'Regular'}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown menu size field',
+      path: '/api/menu-items',
+      method: 'PUT',
+      body: {
+        restaurant: {name: 'Cafe'},
+        name: 'Latte',
+        sizes: [{label: 'Regular', oops: 1}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown menu source field',
+      path: '/api/menu-items',
+      method: 'PUT',
+      body: {
+        restaurant: {name: 'Cafe'},
+        name: 'Latte',
+        sizes: [
+          {
+            label: 'Regular',
+            source: {
+              kind: 'estimate',
+              checked_on: '2026-12-27',
+              oops: 1,
+            },
+          },
+        ],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown goal field',
+      path: '/api/goals',
+      method: 'PUT',
+      body: {
+        goals: [
+          {
+            metric: 'kcal',
+            kind: 'target',
+            amount: 2000,
+            start_date: '2026-12-27',
+            oops: 1,
+          },
+        ],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown update nutrients field',
+      path: '/api/log/entry%3Atestentry01',
+      method: 'PATCH',
+      body: {nutrients: {kcal: 1, oops: 1}},
+      field: 'oops',
+    },
+  ];
+
+  for (const testCase of invalidBodies) {
+    it(`rejects ${testCase.name}`, async () => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake);
+      const res = await call(app, token, testCase.path, {
+        method: testCase.method,
+        body: testCase.body,
+      });
+      expect(res.status).toBe(400);
+      const body = await responseJson<ErrorResponseBody>(res);
+      expect(body.error.code).toBe('invalid_input');
+      expect(body.error.message).toContain(testCase.field);
+      expect(Array.isArray(body.error.details)).toBe(true);
+      expect(fake.calls).toEqual([]);
+    });
+  }
+});
+
+describe('null, deleted and repeated requests', () => {
+  it('keeps nulls in a request and in a response, never turning them into 0', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/foods', {
+      method: 'POST',
+      body: {
+        name: 'Null Food',
+        brand: null,
+        serving_grams: null,
+        nutrients: {kcal: null},
+        source_url: null,
+        source_note: null,
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(fake.calls[0]?.input).toEqual({
+      name: 'Null Food',
+      brand: null,
+      serving_grams: null,
+      nutrients: {kcal: null},
+      source_url: null,
+      source_note: null,
+    });
+    const body = await responseJson<{brand: unknown; source_url: unknown}>(res);
+    expect(body.brand).toBeNull();
+    expect(body.source_url).toBeNull();
+
+    const patch = await call(app, token, '/api/log/entry%3Atestentry01', {
+      method: 'PATCH',
+      body: {grams: null, nutrients: {kcal: null}},
+    });
+    expect(patch.status).toBe(200);
+    expect(fake.calls[1]?.input).toEqual({
+      id: 'entry:testentry01',
+      grams: null,
+      nutrients: {kcal: null},
+    });
+  });
+
+  it('returns a deleted item when include_deleted is true', async () => {
+    const fake = new FakeCrumb();
+    fake.getItemResult = {
+      own_foods: [{...OWN_FOOD, deleted: true}],
+      total: 1,
+    };
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(
+      app,
+      token,
+      '/api/items/own%3Atestfood01?include_deleted=true',
+    );
+    expect(res.status).toBe(200);
+    expect(fake.calls[0]?.input).toMatchObject({
+      id: 'own:testfood01',
+      include_deleted: true,
+    });
+    const body = await responseJson<{
+      own_foods: Array<{deleted: boolean}>;
+    }>(res);
+    expect(body.own_foods[0]?.deleted).toBe(true);
+  });
+
+  it('reports changed false when deleting an item that is already deleted', async () => {
+    const fake = new FakeCrumb();
+    fake.removeResult = {...REMOVE_OUTPUT, deleted: true, changed: false};
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/items/own%3Atestfood01', {
+      method: 'DELETE',
+    });
+    expect(res.status).toBe(200);
+    const body = await responseJson<{deleted: boolean; changed: boolean}>(res);
+    expect(body.deleted).toBe(true);
+    expect(body.changed).toBe(false);
+  });
+
+  it('returns 200 with logged false when log_food wrote nothing', async () => {
+    const fake = new FakeCrumb();
+    fake.logFoodResult = {
+      logged: false,
+      entries: [],
+      unsure: [
+        {
+          index: 0,
+          words: 'dal',
+          sure: false,
+          not_sure_because: ['several foods match'],
+          candidates: [],
+        },
+      ],
+      assumed: [],
+      notes: [],
+      day: null,
+    };
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, '/api/log/food', {
+      method: 'POST',
+      body: {items: [{words: 'dal'}]},
+    });
+    expect(res.status).toBe(200);
+    const body = await responseJson<{logged: boolean}>(res);
+    expect(body.logged).toBe(false);
+    expect(fake.calls).toHaveLength(1);
+  });
+
+  const repeatCases = [
+    {
+      name: 'log food',
+      path: '/api/log/food',
+      method: 'POST' as const,
+      headerBody: {items: [{words: 'dal'}]},
+      body: {items: [{words: 'dal'}], repeat_key: 'body-key'},
+    },
+    {
+      name: 'log water',
+      path: '/api/log/water',
+      method: 'POST' as const,
+      headerBody: {amount: 1, unit: 'glass'},
+      body: {amount: 1, unit: 'glass', repeat_key: 'body-key'},
+    },
+    {
+      name: 'update log',
+      path: '/api/log/entry%3Atestentry01',
+      method: 'PATCH' as const,
+      headerBody: {name: 'Changed'},
+      body: {name: 'Changed', repeat_key: 'body-key'},
+    },
+    {
+      name: 'copy log',
+      path: '/api/log/copy',
+      method: 'POST' as const,
+      headerBody: {from_day: '2026-12-27', to_day: '2026-12-28'},
+      body: {
+        from_day: '2026-12-27',
+        to_day: '2026-12-28',
+        repeat_key: 'body-key',
+      },
+    },
+  ];
+
+  for (const repeatCase of repeatCases) {
+    it(`uses Idempotency-Key as repeat_key for ${repeatCase.name}`, async () => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake);
+      const headerRes = await call(app, token, repeatCase.path, {
+        method: repeatCase.method,
+        body: repeatCase.headerBody,
+        headers: {'Idempotency-Key': 'header-key'},
+      });
+      expect(headerRes.status).toBe(200);
+      expect(fake.calls[0]?.input).toMatchObject({
+        repeat_key: 'header-key',
+      });
+
+      const bodyRes = await call(app, token, repeatCase.path, {
+        method: repeatCase.method,
+        body: repeatCase.body,
+        headers: {'Idempotency-Key': 'header-key'},
+      });
+      expect(bodyRes.status).toBe(200);
+      expect(fake.calls[1]?.input).toMatchObject({repeat_key: 'body-key'});
+    });
+  }
+});
+
+describe('OpenAPI document', () => {
+  it('contains every route and passes a basic structure check', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(app, token, '/api/openapi.json');
+    expect(res.status).toBe(200);
+    const doc = await responseJson<OpenApiDocLike>(res);
+
+    expect(doc.openapi).toMatch(/^3\./);
+    expect(doc.info.title).toBeTypeOf('string');
+    expect(doc.info.version).toBeTypeOf('string');
+    expect(doc.paths).toBeTypeOf('object');
+    expect(doc.components.schemas).toBeTypeOf('object');
+
+    const expectedOperations = [
+      ...new Set(
+        ROUTE_TABLE.map(route => `${route.method} ${route.openApiPath}`),
+      ),
+    ].sort();
+    const actualOperations = Object.entries(doc.paths)
+      .flatMap(([path, item]) =>
+        Object.entries(item).map(
+          ([method]) => `${method.toUpperCase()} ${path}`,
+        ),
+      )
+      .sort();
+    expect(actualOperations).toEqual(expectedOperations);
+
+    for (const route of ROUTE_TABLE) {
+      const operation =
+        doc.paths[route.openApiPath]?.[route.method.toLowerCase()];
+      expect(operation).toBeDefined();
+      expect(operation?.summary).toEqual(expect.any(String));
+      expect(operation?.summary?.length).toBeGreaterThan(0);
+      expect(operation?.responses?.['200']).toBeDefined();
+      for (const status of ['400', '401', '404', '409', '422', '500', '503']) {
+        expect(operation?.responses?.[status]).toBeDefined();
+      }
+      if (route.write) {
+        expect(operation?.responses?.['403']).toBeDefined();
+      } else {
+        expect(operation?.responses?.['403']).toBeUndefined();
+      }
+      for (const response of Object.values(operation?.responses ?? {})) {
+        expect(response.description).toEqual(expect.any(String));
+      }
+      expect(
+        operation?.responses?.['400']?.content?.['application/json']?.schema
+          ?.$ref,
+      ).toBe('#/components/schemas/ErrorResponse');
+    }
+
+    const componentNames = [
+      'FoodItem',
+      'SearchFoodOutput',
+      'LogFoodInput',
+      'LogEntry',
+      'WaterEntry',
+      'Recipe',
+      'SavedMeal',
+      'MenuItem',
+      'Goal',
+      'Nutrients',
+      'ErrorResponse',
+    ];
+    for (const name of componentNames) {
+      expect(doc.components.schemas).toHaveProperty(name);
+    }
+    expect(doc.components.schemas['SaveFoodInput']?.additionalProperties).toBe(
+      false,
+    );
+
+    const saveFood = doc.paths['/api/foods']?.['post'];
+    expect(
+      saveFood?.requestBody?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/SaveFoodInput');
+    expect(
+      saveFood?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/OwnFood');
+
+    const search = doc.paths['/api/foods/search']?.['get'];
+    expect(
+      search?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
+    ).toBe('#/components/schemas/SearchFoodOutput');
+  });
+});
+
+describe('a recipe shown scaled', () => {
+  it.each([
+    ['servings=4', {servings: 4}],
+    ['factor=0.5', {factor: 0.5}],
+  ])('passes %s on', async (query, scale) => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake, 'read');
+    const res = await call(app, token, `/api/items/recipe%3Aabc?${query}`);
+    expect(res.status).toBe(200);
+    expect(JSON.parse(JSON.stringify(fake.calls))).toMatchObject([
+      {input: {id: 'recipe:abc', scale}},
+    ]);
+  });
+
+  it.each(['servings=4&factor=2', 'servings=0', 'factor=many'])(
+    'refuses %s',
+    async query => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake, 'read');
+      const res = await call(app, token, `/api/items/recipe%3Aabc?${query}`);
+      expect(res.status).toBe(400);
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it('the document says that every route needs a bearer token', async () => {
+    const {app, token} = makeApp(new FakeCrumb(), 'read');
+    const res = await call(app, token, '/api/openapi.json');
+    expect(await res.json()).toMatchObject({
+      security: [{bearer: []}],
+      components: {
+        securitySchemes: {bearer: {type: 'http', scheme: 'bearer'}},
+      },
+    });
+  });
+});

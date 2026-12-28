@@ -1,0 +1,175 @@
+/** @fileoverview Recipes and saved meals. */
+import {z} from 'zod';
+import {
+  amountSchema,
+  foodKeySchema,
+  nameSchema,
+  nutrientsInputSchema,
+  nutrientsSchema,
+  unitSchema,
+} from './common.ts';
+
+/**
+ * A food with an amount, inside a recipe or a saved meal. In an edit, send the
+ * whole list in the new order. A line with only `id` keeps the old line.
+ */
+export const ingredientInputSchema = z.object({
+  id: z.string().optional().describe('Line ID of an existing ingredient.'),
+  food_key: foodKeySchema.optional(),
+  name: nameSchema.optional().describe('Required when there is no food_key.'),
+  amount: amountSchema.nullable().optional(),
+  unit: unitSchema.nullable().optional(),
+  grams: z.number().positive().nullable().optional(),
+  state: z.enum(['raw', 'cooked']).nullable().optional(),
+  note: z.string().max(500).nullable().optional(),
+  nutrients: nutrientsInputSchema
+    .optional()
+    .describe('Values for this amount. They win over the values of the food.'),
+});
+
+/** Schema of: ingredient. */
+export const ingredientSchema = z.object({
+  id: z.string(),
+  food_key: foodKeySchema.nullable(),
+  name: z.string(),
+  amount: z.number().nullable(),
+  unit: z.string().nullable(),
+  grams: z.number().nullable(),
+  state: z.enum(['raw', 'cooked']).nullable(),
+  note: z.string().nullable(),
+  nutrients: nutrientsSchema.describe('A stored copy, for this amount.'),
+});
+
+/** Nutrients with the names of the lines that have no value for them. */
+export const nutritionSumSchema = z.object({
+  nutrients: nutrientsSchema.describe(
+    'Sum of the known values. The value is null when no line has one.',
+  ),
+  missing: z
+    .array(z.object({nutrient: z.string(), names: z.array(z.string())}))
+    .describe('A nutrient listed here is a minimum, not a full total.'),
+});
+
+/** Schema of: recipe. */
+export const recipeSchema = z.object({
+  id: foodKeySchema,
+  version: z.int(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+  ingredients: z.array(ingredientSchema),
+  steps: z.array(z.string()),
+  prep_min: z.number().nullable(),
+  cook_min: z.number().nullable(),
+  total_min: z.number().nullable(),
+  servings: z.number().nullable(),
+  cooked_grams: z.number().nullable(),
+  tags: z.array(z.string()),
+  notes: z.string().nullable(),
+  source_url: z.string().nullable(),
+  total: nutritionSumSchema,
+  per_serving: nutrientsSchema.nullable(),
+  per_100g: nutrientsSchema.nullable(),
+  deleted: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/** Schema of: scale. */
+export const scaleSchema = z
+  .object({
+    servings: z.number().positive().optional(),
+    factor: z.number().positive().optional(),
+  })
+  .refine(s => (s.servings === undefined) !== (s.factor === undefined), {
+    message: 'Give servings or factor, not both.',
+  });
+
+/** Create a recipe, or edit it when `id` and `version` are given. */
+export const saveRecipeInputSchema = z.object({
+  id: foodKeySchema.optional().describe('recipe:<id> to edit that recipe.'),
+  version: z
+    .int()
+    .optional()
+    .describe(
+      'Required with id: the version you read. An old one is an error.',
+    ),
+  copy_from: foodKeySchema
+    .optional()
+    .describe('Save as a copy of this recipe.'),
+  scale: scaleSchema.optional().describe('With copy_from: scale the copy.'),
+  refresh_nutrients: z
+    .boolean()
+    .optional()
+    .describe('With id: get new values for the ingredients and show changes.'),
+  name: nameSchema.optional(),
+  aliases: z.array(nameSchema).max(50).optional(),
+  ingredients: z.array(ingredientInputSchema).min(1).max(100).optional(),
+  steps: z.array(z.string().trim().min(1).max(2000)).max(100).optional(),
+  prep_min: z.number().nonnegative().nullable().optional(),
+  cook_min: z.number().nonnegative().nullable().optional(),
+  servings: z.number().positive().nullable().optional(),
+  cooked_grams: z.number().positive().nullable().optional(),
+  tags: z.array(z.string().trim().min(1).max(50)).max(50).optional(),
+  notes: z.string().max(5000).nullable().optional(),
+  source_url: z.url().nullable().optional(),
+});
+
+/** Schema of: nutrient change. */
+export const nutrientChangeSchema = z.object({
+  ingredient: z.string(),
+  nutrient: z.string(),
+  before: z.number().nullable(),
+  after: z.number().nullable(),
+});
+
+/** Schema of: save recipe output. */
+export const saveRecipeOutputSchema = z.object({
+  recipe: recipeSchema,
+  changes: z.array(nutrientChangeSchema).describe('Filled by a refresh.'),
+});
+
+/** Schema of: saved meal. */
+export const savedMealSchema = z.object({
+  id: foodKeySchema,
+  version: z.int(),
+  name: z.string(),
+  aliases: z.array(z.string()),
+  items: z.array(ingredientSchema),
+  notes: z.string().nullable(),
+  total: nutritionSumSchema,
+  deleted: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+/** Create a saved meal, or edit it when `id` and `version` are given. */
+export const saveMealInputSchema = z.object({
+  id: foodKeySchema.optional().describe('meal:<id> to edit that saved meal.'),
+  version: z.int().optional().describe('Required with id.'),
+  copy_from: foodKeySchema.optional(),
+  name: nameSchema.optional(),
+  aliases: z.array(nameSchema).max(50).optional(),
+  items: z.array(ingredientInputSchema).min(1).max(50).optional(),
+  notes: z.string().max(5000).nullable().optional(),
+});
+
+/** Type of: ingredient input. */
+export type IngredientInput = z.infer<typeof ingredientInputSchema>;
+/** Type of: ingredient. */
+export type Ingredient = z.infer<typeof ingredientSchema>;
+/** Type of: nutrition sum. */
+export type NutritionSum = z.infer<typeof nutritionSumSchema>;
+/** Type of: recipe. */
+export type Recipe = z.infer<typeof recipeSchema>;
+/** Type of: scale. */
+export type Scale = z.infer<typeof scaleSchema>;
+/** Type of: save recipe input. */
+export type SaveRecipeInput = z.infer<typeof saveRecipeInputSchema>;
+/** Type of: save recipe output. */
+export type SaveRecipeOutput = z.infer<typeof saveRecipeOutputSchema>;
+/** Type of: nutrient change. */
+export type NutrientChange = z.infer<typeof nutrientChangeSchema>;
+/** Type of: saved meal. */
+export type SavedMeal = z.infer<typeof savedMealSchema>;
+/** Type of: save meal input. */
+export type SaveMealInput = z.infer<typeof saveMealInputSchema>;

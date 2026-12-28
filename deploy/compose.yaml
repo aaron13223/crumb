@@ -1,0 +1,40 @@
+name: crumb
+
+services:
+  crumb:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8484:8484"
+    environment:
+      HOST: 0.0.0.0
+      CRUMB_DATA_DIR: /data
+      CRUMB_ALLOWED_HOSTS: ${CRUMB_ALLOWED_HOSTS:-crumb}
+      CRUMB_TIMEZONE: ${CRUMB_TIMEZONE:-Asia/Kolkata}
+      CRUMB_GLASS_ML: ${CRUMB_GLASS_ML:-250}
+      CRUMB_BOTTLE_ML: ${CRUMB_BOTTLE_ML:-1000}
+      # restore.ts, in its own container, asks here if the server is stopped.
+      CRUMB_HEALTH_URL: http://crumb:8484/health
+    volumes:
+      - ${CRUMB_DATA_DIR:-../var}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - crumb
+
+networks:
+  crumb:
+    name: crumb

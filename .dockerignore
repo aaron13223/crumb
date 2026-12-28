@@ -1,0 +1,17 @@
+node_modules
+.git
+.github
+.husky
+.mini-runs
+plans
+tests
+**/*.test.ts
+coverage
+dist
+var
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+.env
+npm-debug.log

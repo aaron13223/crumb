@@ -1,0 +1,232 @@
+import {describe, expect, it} from 'vitest';
+import {getItemInputSchema} from '../../schemas/items.ts';
+import {getLogInputSchema, setGoalInputSchema} from '../../schemas/log.ts';
+import {
+  copyEntriesInputSchema,
+  logFoodInputSchema,
+  logWaterInputSchema,
+} from '../../schemas/log.ts';
+import {CrumbApp} from './crumb_app.ts';
+import {setupFlow} from './test_helpers.ts';
+
+const DAY = '2026-12-27';
+const NEXT = '2026-12-28';
+
+function getLog(
+  app: ReturnType<typeof setupFlow>['app'],
+  data: Record<string, unknown>,
+): ReturnType<typeof app.getLog> {
+  return app.getLog(getLogInputSchema.parse(data));
+}
+
+describe('CrumbApp setup and goals', () => {
+  it('createCrumb returns a CrumbApp', () => {
+    const {app} = setupFlow();
+    expect(app).toBeInstanceOf(CrumbApp);
+  });
+
+  it('defaults a goal start date to today and leaves old days alone', () => {
+    const {app} = setupFlow();
+    const result = app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [
+          {metric: 'kcal', kind: 'target', amount: 2000},
+          {metric: 'water_ml', kind: 'target', amount: 3000},
+        ],
+      }),
+    );
+    expect(result.goals).toHaveLength(2);
+    expect(result.goals.every(goal => goal.start_date === DAY)).toBe(true);
+    expect(result.goals.map(goal => goal.metric)).toEqual(['kcal', 'water_ml']);
+
+    const future = app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [
+          {
+            metric: 'protein_g',
+            kind: 'minimum',
+            amount: 100,
+            start_date: NEXT,
+          },
+        ],
+      }),
+    );
+    expect(future.goals.map(goal => goal.metric)).toEqual(['kcal', 'water_ml']);
+
+    app.logWater(
+      logWaterInputSchema.parse({amount: 1, unit: 'glass', food_day: DAY}),
+    );
+    app.logWater(
+      logWaterInputSchema.parse({
+        amount: 1,
+        unit: 'glass',
+        food_day: '2026-12-20',
+      }),
+    );
+    const oldDay = getLog(app, {from: '2026-12-20', view: 'day'});
+    expect(oldDay.days[0]?.goals).toEqual([]);
+    const today = getLog(app, {from: DAY, view: 'day'});
+    expect(today.days[0]?.goals).toHaveLength(2);
+  });
+
+  it('replaces a goal with the same metric and start date', () => {
+    const {app} = setupFlow();
+    app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [{metric: 'kcal', kind: 'target', amount: 2000}],
+      }),
+    );
+    const result = app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [{metric: 'kcal', kind: 'maximum', amount: 1800}],
+      }),
+    );
+    expect(result.goals).toEqual([
+      {metric: 'kcal', kind: 'maximum', amount: 1800, start_date: DAY},
+    ]);
+  });
+});
+
+describe('CrumbApp integration totals', () => {
+  it('combines a saved meal, water, a copied day and a week average with missing values', () => {
+    const {app} = setupFlow();
+    app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [{metric: 'kcal', kind: 'target', amount: 2000}],
+      }),
+    );
+    const meal = app.saveMeal({
+      name: 'Dal Meal',
+      items: [
+        {food_key: 'demo:1', amount: 150, unit: 'g'},
+        {food_key: 'demo:2', amount: 150, unit: 'g'},
+      ],
+    });
+    const weekStart = '2026-12-28';
+    const weekEnd = '2026-12-29';
+    app.logFood(
+      logFoodInputSchema.parse({
+        items: [{food_key: meal.id, amount: 1}],
+        food_day: weekStart,
+        meal: 'lunch',
+      }),
+    );
+    app.logWater(
+      logWaterInputSchema.parse({
+        amount: 2,
+        unit: 'glass',
+        food_day: weekStart,
+      }),
+    );
+    app.copyEntries(
+      copyEntriesInputSchema.parse({
+        from_day: weekStart,
+        to_day: weekEnd,
+        include_water: true,
+      }),
+    );
+
+    const log = getLog(app, {from: weekStart, to: weekEnd, view: 'week'});
+    expect(log.days).toEqual([]);
+    expect(log.averages).toHaveLength(1);
+    const average = log.averages[0];
+    expect(average?.days_with_food).toBe(2);
+    expect(average?.average.kcal).toBe(360);
+    expect(average?.water_ml).toBe(500);
+    expect(average?.days_with_water).toBe(2);
+    expect(average?.incomplete).toContainEqual({
+      nutrient: 'fibre_g',
+      days: [weekStart, weekEnd],
+    });
+    expect(average?.incomplete).toContainEqual({
+      nutrient: 'sugar_g',
+      days: [weekStart, weekEnd],
+    });
+  });
+
+  it('runs a recipe through create, edit, copy, scale, log, delete and restore', () => {
+    const {app} = setupFlow();
+    const created = app.saveRecipe({
+      name: 'My Dal',
+      servings: 2,
+      ingredients: [{food_key: 'demo:1', amount: 150, unit: 'g'}],
+    }).recipe;
+    const logged = app.logFood(
+      logFoodInputSchema.parse({
+        items: [{food_key: created.id, amount: 1, unit: 'serving'}],
+        food_day: DAY,
+        meal: 'lunch',
+      }),
+    );
+    const original = logged.entries[0];
+
+    const edited = app.saveRecipe({
+      id: created.id,
+      version: created.version,
+      name: 'Edited Dal',
+      ingredients: [{food_key: 'demo:2', amount: 150, unit: 'g'}],
+    }).recipe;
+    expect(edited.version).toBe(2);
+    const copied = app.saveRecipe({
+      copy_from: created.id,
+      name: 'Dal Copy',
+    }).recipe;
+    expect(copied.id).not.toBe(created.id);
+    const scaled = app.getItem(
+      getItemInputSchema.parse({id: created.id, scale: {factor: 2}}),
+    );
+    expect(scaled.recipes?.[0]?.ingredients[0]?.amount).toBe(300);
+
+    const deleted = app.deleteItem({id: created.id});
+    expect(deleted.changed).toBe(true);
+    expect(
+      app.getItem(getItemInputSchema.parse({id: created.id})).recipes?.[0]
+        ?.deleted,
+    ).toBe(true);
+    expect(app.restoreItem({id: created.id}).changed).toBe(true);
+
+    const past = app.getItem(
+      getItemInputSchema.parse({id: original?.id ?? ''}),
+    );
+    expect(past.entry?.name).toBe('My Dal');
+    expect(past.entry?.nutrients.kcal).toBe(original?.nutrients.kcal);
+  });
+
+  it('passes searchFood and getLog through and shows water and total goals', () => {
+    const {app} = setupFlow();
+    app.setGoal(
+      setGoalInputSchema.parse({
+        goals: [{metric: 'water_ml', kind: 'target', amount: 2000}],
+      }),
+    );
+    const search = app.searchFood({query: 'dal', limit: 5});
+    expect(search.sure).toBe(true);
+    app.logWater(
+      logWaterInputSchema.parse({amount: 1, unit: 'glass', food_day: DAY}),
+    );
+    const log = getLog(app, {from: DAY, view: 'day'});
+    expect(log.days[0]?.water_ml).toBe(250);
+    expect(log.days[0]?.goals[0]).toMatchObject({
+      metric: 'water_ml',
+      amount: 2000,
+    });
+  });
+
+  it('passes own food, recipe and saved meal saves through', () => {
+    const {app} = setupFlow();
+    const own = app.saveFood({name: 'Toast', nutrients: {kcal: 100}});
+    expect(own.food_key).toMatch(/^own:/);
+    const recipe = app.saveRecipe({
+      name: 'Toast Meal',
+      ingredients: [{food_key: own.id, amount: 100, unit: 'g'}],
+    });
+    expect(recipe.recipe.id).toMatch(/^recipe:/);
+    expect(recipe.recipe.name).toBe('Toast Meal');
+    const meal = app.saveMeal({
+      name: 'Toast Plate',
+      items: [{food_key: own.id, amount: 100, unit: 'g'}],
+    });
+    expect(meal.id).toMatch(/^meal:/);
+    expect(meal.total.nutrients.kcal).toBe(100);
+  });
+});

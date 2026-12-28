@@ -1,0 +1,82 @@
+# Crumb
+
+Crumb is a self-hosted food log for one user. You can find foods, log food and water, and keep recipes, saved meals and goals. Crumb has a REST API and an MCP server. It has no user interface and no AI model.
+
+An AI agent or an app is the client. The client reads the message of the user, and Crumb finds the food and calculates the nutrients.
+
+## Features
+
+- **One food search.** One search finds foods in the catalog, your own foods, recipes, saved meals and restaurant menus.
+- **Sure or not sure.** Crumb tells the client if a match is sure. If a match is not sure, Crumb writes nothing and gives the candidates.
+- **No false zeros.** A value that is not known stays `null`. A day total shows which values are missing.
+- **Household units.** Crumb knows units such as katori, cup, piece and tablespoon.
+- **Safe repeats.** A client can send the same call again with a `repeat_key`. Crumb does the work only one time.
+- **History that does not change.** A log entry is a copy. A new catalog or a changed recipe does not change an old day.
+- **Two interfaces, one core.** The REST API and the 14 MCP tools have the same functions.
+
+## Requirements
+
+- Node.js 26, or Docker
+- A food database. Crumb reads the USDA databases, which are free, and the [food file](docs/food-sources.md#food-file) of any other database.
+
+## Quick start
+
+1. Get the code and install the packages.
+
+   ```sh
+   git clone https://github.com/aaron13223/crumb.git
+   cd crumb
+   npm ci
+   ```
+
+2. Download the CSV files of "SR Legacy" and "Foundation Foods" from [USDA FoodData Central](https://fdc.nal.usda.gov/download-datasets). Extract them into two folders.
+
+3. Build the food catalog.
+
+   ```sh
+   npm run catalog:build -- --usda-sr <folder> --usda-foundation <folder>
+   ```
+
+4. Make a token. Crumb shows the token only one time.
+
+   ```sh
+   npm run token -- create my-client write
+   ```
+
+5. Start the server.
+
+   ```sh
+   npm start
+   ```
+
+6. Search for a food in a second terminal.
+
+   ```sh
+   curl -H "Authorization: Bearer <token>" \
+     "http://127.0.0.1:8484/api/foods/search?query=banana"
+   ```
+
+To connect an MCP client, use the URL `http://127.0.0.1:8484/mcp` and the same `Authorization` header.
+
+## Documentation
+
+| Document                               | Contents                                        |
+| -------------------------------------- | ----------------------------------------------- |
+| [Configuration](docs/configuration.md) | Settings, files and commands                    |
+| [API and MCP](docs/api.md)             | Routes, tools, tokens and errors                |
+| [Data rules](docs/data-rules.md)       | Food days, recipes, goals and unknown values    |
+| [Search](docs/search.md)               | How Crumb finds a food and when a match is sure |
+| [Food sources](docs/food-sources.md)   | The catalog, its sources and the menu files     |
+| [Architecture](docs/architecture.md)   | The parts of the code and the databases         |
+| [Deployment](deploy/README.md)         | Docker, backup and restore                      |
+| [Writing rules](docs/writing.md)       | ASD-STE100 for all text in this project         |
+| [Contributing](CONTRIBUTING.md)        | How to change the code                          |
+| [Changelog](CHANGELOG.md)              | The changes in each version                     |
+
+## Security
+
+Crumb has no TLS and is for one user. By default, only the same computer can connect to it. Read [SECURITY.md](SECURITY.md) before you connect Crumb to a network.
+
+## License
+
+[MIT](LICENSE). The food databases are not part of this project and have their own licenses.

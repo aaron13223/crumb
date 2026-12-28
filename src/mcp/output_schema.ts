@@ -1,0 +1,147 @@
+/** @fileoverview Keeps the advertised output schema small while validating the full one. */
+import type {StandardSchemaWithJSON} from '@modelcontextprotocol/server';
+
+interface JsonObject {
+  [key: string]: Json;
+}
+
+type Json = null | boolean | number | string | Json[] | JsonObject;
+
+const DROP_ON_OUTPUT = new Set([
+  'additionalProperties',
+  'default',
+  'exclusiveMinimum',
+  'format',
+  'maxItems',
+  'maxLength',
+  'maximum',
+  'minItems',
+  'minLength',
+  'minimum',
+  'pattern',
+  'propertyNames',
+]);
+
+const SUMMARY_DEPTH = 2;
+
+function isObject(value: Json): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNullableBranch(value: Json): boolean {
+  return (
+    isObject(value) &&
+    Object.keys(value).length === 1 &&
+    value['type'] === 'null'
+  );
+}
+
+function compactNullable(node: Json): Json {
+  if (Array.isArray(node)) return node.map(compactNullable);
+  if (!isObject(node)) return node;
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(node)) {
+    out[key] = compactNullable(value);
+  }
+  const anyOf = out['anyOf'];
+  if (Array.isArray(anyOf) && anyOf.length === 2) {
+    const nullIndex = anyOf.findIndex(isNullableBranch);
+    if (nullIndex >= 0) {
+      const other = anyOf[1 - nullIndex];
+      if (
+        other !== undefined &&
+        isObject(other) &&
+        typeof other['type'] === 'string'
+      ) {
+        const merged: JsonObject = {
+          ...other,
+          type: [other['type'], 'null'],
+        };
+        const description = out['description'];
+        for (const [key, value] of Object.entries(out)) {
+          if (key !== 'anyOf' && key !== 'description' && !(key in merged)) {
+            merged[key] = value;
+          }
+        }
+        if (description !== undefined) merged['description'] = description;
+        return merged;
+      }
+    }
+  }
+  return out;
+}
+
+function summarize(node: Json, depth: number): Json {
+  if (Array.isArray(node)) return node.map(item => summarize(item, depth));
+  if (!isObject(node)) return node;
+  const type = node['type'];
+  const isArray =
+    type === 'array' || (Array.isArray(type) && type.includes('array'));
+  if (isArray) {
+    const out: JsonObject = {type};
+    if (node['description'] !== undefined) {
+      out['description'] = node['description'];
+    }
+    if (node['items'] !== undefined) {
+      out['items'] = summarize(node['items'], depth + 1);
+    }
+    return out;
+  }
+  const isPlainObject =
+    type === 'object' || (Array.isArray(type) && type.includes('object'));
+  if (isPlainObject && depth >= SUMMARY_DEPTH) {
+    const out: JsonObject = {type};
+    if (node['description'] !== undefined) {
+      out['description'] = node['description'];
+    }
+    return out;
+  }
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (DROP_ON_OUTPUT.has(key)) {
+      if (key === 'additionalProperties' && depth === 0) {
+        out[key] = value;
+      }
+      continue;
+    }
+    if (key === 'properties' && isObject(value)) {
+      const properties: JsonObject = {};
+      for (const [name, property] of Object.entries(value)) {
+        properties[name] = summarize(property, depth + 1);
+      }
+      out[key] = properties;
+    } else {
+      out[key] = summarize(value, depth);
+    }
+  }
+  return out;
+}
+
+function summarizeJsonSchema(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const summary = summarize(compactNullable(schema as Json), 0);
+  return isObject(summary) ? summary : {type: 'object'};
+}
+
+/**
+ * Wraps an output schema so tools/list shows a compact summary of it while
+ * validation still runs against the full schema.
+ */
+export function advertisedOutputSchema(
+  schema: StandardSchemaWithJSON,
+): StandardSchemaWithJSON {
+  const standard = schema['~standard'];
+  return {
+    '~standard': {
+      version: standard.version,
+      vendor: standard.vendor,
+      validate: value => standard.validate(value),
+      jsonSchema: {
+        input: options => standard.jsonSchema.input(options),
+        output: options =>
+          summarizeJsonSchema(standard.jsonSchema.output(options)),
+      },
+    },
+  };
+}

@@ -1,0 +1,35 @@
+# An example of a menu file. The restaurant and its values are invented.
+# Copy this file, change it, and import it with `npm run menu:import -- <file>`.
+# Do not include a value that you do not know. A blank value means "not known".
+restaurant:
+  slug: example-cafe
+  name: Example Cafe
+  aliases: [The Example Cafe]
+# The source of each size that has no source of its own.
+source:
+  kind: menu_photo
+  note: Printed menu
+  checked_on: "2026-12-28"
+items:
+  - name: "Paneer Wrap"
+    category: "Wraps"
+    sizes:
+      - label: Regular
+        is_default: true
+        nutrients: {kcal: 420, protein_g: 18}
+        price_inr: 199
+
+  - name: "Cold Coffee"
+    category: "Drinks"
+    sizes:
+      - label: Small
+        ml: 250
+        nutrients: {kcal: 160}
+      - label: Large
+        ml: 400
+        nutrients: {kcal: 255}
+        # An estimate is never a sure match.
+        source:
+          kind: estimate
+          note: Calculated from the small size
+          checked_on: "2026-12-28"

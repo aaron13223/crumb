@@ -1,0 +1,82 @@
+{
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "ignorePatterns": ["tests/lint/fixtures/**", "plans/**"],
+  "options": {
+    "typeAware": true
+  },
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "no-var": "error",
+    "eqeqeq": "error",
+    "no-eval": "error",
+    "no-new-func": "error",
+    "default-case": "error",
+    "no-array-constructor": "error",
+    "no-new-wrappers": "error",
+    "import/no-default-export": "error",
+    "import/no-mutable-exports": "error",
+    "unicorn/filename-case": [
+      "error",
+      {
+        "case": "snakeCase"
+      }
+    ],
+    "oxc/no-const-enum": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/consistent-type-definitions": ["error", "interface"],
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "prefer": "type-imports"
+      }
+    ],
+    "typescript/no-floating-promises": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/explicit-member-accessibility": [
+      "error",
+      {
+        "accessibility": "no-public"
+      }
+    ],
+    "google/no-private-identifier": "error",
+    "google/no-array-constructor": "error",
+    "google/naming": "error",
+    "google/export-jsdoc": "error",
+    "typescript/switch-exhaustiveness-check": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/core/**", "**/src/core/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "hono",
+                "message": "src/core must not import hono"
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["hono/**", "@hono/**"],
+                "message": "src/core must not import hono"
+              },
+              {
+                "group": ["@modelcontextprotocol/**"],
+                "message": "src/core must not import @modelcontextprotocol/*"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "jsPlugins": ["./tools/google_style.cjs"]
+}

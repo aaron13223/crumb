@@ -1,0 +1,100 @@
+# API and MCP
+
+The REST API and the MCP server have the same functions. The server gives a full OpenAPI document at `/api/openapi.json`.
+
+## Tokens
+
+Send a token with each request: `Authorization: Bearer <token>`. A `read` token can read and search. A `write` token can also change data. Use a different token for each client.
+
+## MCP
+
+The URL is `/mcp`. The server uses the Streamable HTTP transport. This example shows a client configuration:
+
+```json
+{
+  "mcpServers": {
+    "crumb": {
+      "type": "http",
+      "url": "http://127.0.0.1:8484/mcp",
+      "headers": {"Authorization": "Bearer <token>"}
+    }
+  }
+}
+```
+
+## Functions
+
+| MCP tool         | REST route                                     | Function                              |
+| ---------------- | ---------------------------------------------- | ------------------------------------- |
+| `search_food`    | `GET /api/foods/search`                        | Find foods                            |
+| `get_item`       | `GET /api/items/{id}`, `GET /api/items`        | Read one item, or list one kind       |
+| `log_food`       | `POST /api/log/food`                           | Log 1 to 15 foods                     |
+| `log_water`      | `POST /api/log/water`                          | Log water                             |
+| `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry              |
+| `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day        |
+| `get_log`        | `GET /api/log`                                 | Read days, totals, goals and averages |
+| `save_food`      | `POST /api/foods`, `PATCH /api/foods/{id}`     | Save an own food                      |
+| `save_recipe`    | `POST /api/recipes`, `PATCH /api/recipes/{id}` | Save a recipe                         |
+| `save_meal`      | `POST /api/meals`, `PATCH /api/meals/{id}`     | Save a meal                           |
+| `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item           |
+| `set_goal`       | `PUT /api/goals`                               | Set daily goals                       |
+| `delete_item`    | `DELETE /api/items/{id}`                       | Delete an item                        |
+| `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item             |
+
+`GET /health` shows if the server runs and if it has a catalog. It is the only route without a token.
+
+## Log a food
+
+1. Send the words of the user with an amount and a unit.
+
+   ```sh
+   curl -X POST http://127.0.0.1:8484/api/log/food \
+     -H "Authorization: Bearer <token>" \
+     -H "Content-Type: application/json" \
+     -d '{"items": [{"words": "banana", "amount": 1}]}'
+   ```
+
+2. Read `logged` in the answer. If it is `true`, the answer has the entries and the day total.
+3. If it is `false`, Crumb wrote nothing. Choose a `food_key` from the candidates of each item that is not sure.
+4. Send all items again. Send `words` and `food_key` together. Then Crumb learns the name.
+
+## Food keys
+
+| Key                                          | Item                   |
+| -------------------------------------------- | ---------------------- |
+| `<database>:<id>`, for example `usda:173944` | A food in the catalog  |
+| `own:<id>`                                   | An own food            |
+| `recipe:<id>`, `meal:<id>`                   | A recipe, a saved meal |
+| `menu:<restaurant>/<item>/<size>`            | A size of a menu item  |
+
+## Repeated calls
+
+Send `repeat_key` in the body, or the `Idempotency-Key` header with REST. Crumb keeps a key for 24 hours.
+
+- With the same key and the same content, Crumb gives the first answer again.
+- With the same key and different content, Crumb gives the error `repeat_conflict`.
+
+## Errors
+
+A REST error has this form:
+
+```json
+{"error": {"code": "not_found", "message": "...", "details": null}}
+```
+
+An MCP error is a tool result with `isError`. The message tells the client how to correct the call.
+
+| Code               | HTTP status | Meaning                                     |
+| ------------------ | ----------- | ------------------------------------------- |
+| `invalid_input`    | 400, 415    | The input is not correct                    |
+| `not_found`        | 404         | The item does not exist                     |
+| `deleted`          | 409         | The item is deleted                         |
+| `version_conflict` | 409         | A different client changed the item         |
+| `repeat_conflict`  | 409         | The repeat key has different content        |
+| `slug_conflict`    | 409         | A different item has this slug              |
+| `yield_required`   | 422         | The recipe has no servings or cooked weight |
+| `circular_recipe`  | 422         | The recipe contains itself                  |
+| `meal_required`    | 422         | The entry has no time. Send the meal        |
+| `use_log_water`    | 422         | Log plain water with the water function     |
+| `unknown_unit`     | 422         | The food does not have this unit            |
+| `catalog_missing`  | 503         | There is no catalog. Build it first         |

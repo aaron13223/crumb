@@ -1,0 +1,385 @@
+import {describe, expect, it} from 'vitest';
+import {
+  FIXED_NOW,
+  FixedClock,
+  fakeLookup,
+  fakePortions,
+  foodItem,
+  memoryMain,
+  nutrients,
+} from '../../../tests/fixtures/core.ts';
+import type {FoodItem} from '../../schemas/foods.ts';
+import {CrumbError} from '../contracts/errors.ts';
+import {SqliteRecipeService} from '../recipes/recipe_service.ts';
+import {SqliteSavedMealService} from './saved_meal_service.ts';
+
+const ISO_NOW = new Date(FIXED_NOW).toISOString();
+const FOOD_KEY = 'own:testfood01';
+const OTHER_KEY = 'own:other00001';
+
+function setup(initialFoods: FoodItem[] = [foodItem()]): {
+  clock: FixedClock;
+  db: ReturnType<typeof memoryMain>;
+  foods: FoodItem[];
+  service: SqliteSavedMealService;
+} {
+  const db = memoryMain();
+  const clock = new FixedClock();
+  const foods = [...initialFoods];
+  const service = new SqliteSavedMealService({
+    db,
+    clock,
+    foods: fakeLookup(foods),
+    portions: fakePortions,
+  });
+  return {clock, db, foods, service};
+}
+
+function getError(action: () => unknown): CrumbError {
+  try {
+    action();
+  } catch (error) {
+    if (error instanceof CrumbError) return error;
+    throw error;
+  }
+  throw new Error('Expected the call to throw a CrumbError.');
+}
+
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`Missing item at ${index}.`);
+  return item;
+}
+
+function item(
+  foodKey = FOOD_KEY,
+  amount = 100,
+  unit = 'g',
+): {food_key: string; amount: number; unit: string} {
+  return {food_key: foodKey, amount, unit};
+}
+
+describe('SqliteSavedMealService create and edits', () => {
+  it('creates a meal with items and a summed total', () => {
+    const {service} = setup();
+    const meal = service.save({
+      name: 'Usual breakfast',
+      aliases: ['BF'],
+      notes: 'weekdays',
+      items: [item()],
+    });
+    expect(meal.id).toMatch(/^meal:[a-z0-9]{10}$/);
+    expect(meal.version).toBe(1);
+    expect(meal.name).toBe('Usual breakfast');
+    expect(meal.aliases).toEqual(['BF']);
+    expect(meal.notes).toBe('weekdays');
+    expect(meal.deleted).toBe(false);
+    expect(meal.created_at).toBe(ISO_NOW);
+    expect(meal.updated_at).toBe(ISO_NOW);
+    expect(meal.total.nutrients.kcal).toBe(100);
+    const line = at(meal.items, 0);
+    expect(line.id).toMatch(/^line:[a-z0-9]{10}$/);
+    expect(line.name).toBe('Test Food');
+    expect(line.grams).toBe(100);
+    expect(line.nutrients.kcal).toBe(100);
+  });
+
+  it('needs a name and at least one item', () => {
+    const {service} = setup();
+    expect(getError(() => service.save({items: [item()]})).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.save({name: 'Meal'})).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.save({name: 'Meal', items: []})).code).toBe(
+      'invalid_input',
+    );
+  });
+
+  it('uses versions like recipes and replaces the whole item list', () => {
+    const {service} = setup();
+    const created = service.save({
+      name: 'Breakfast',
+      aliases: ['Morning'],
+      notes: 'old',
+      items: [item()],
+    });
+    const lineId = at(created.items, 0).id;
+
+    expect(getError(() => service.save({id: created.id, name: 'x'})).code).toBe(
+      'invalid_input',
+    );
+    const conflict = getError(() =>
+      service.save({id: created.id, version: 99, name: 'x'}),
+    );
+    expect(conflict.code).toBe('version_conflict');
+    expect(conflict.message).toMatch(/version 1/);
+
+    const edited = service.save({
+      id: created.id,
+      version: 1,
+      notes: null,
+      items: [{food_key: FOOD_KEY, amount: 50, unit: 'g'}, {id: lineId}],
+    });
+    expect(edited.version).toBe(2);
+    expect(edited.name).toBe('Breakfast');
+    expect(edited.aliases).toEqual(['Morning']);
+    expect(edited.notes).toBeNull();
+    expect(edited.items).toHaveLength(2);
+    expect(at(edited.items, 0).grams).toBe(50);
+    expect(at(edited.items, 1).id).toBe(lineId);
+    expect(at(edited.items, 1).amount).toBe(100);
+    expect(edited.total.nutrients.kcal).toBe(150);
+
+    expect(service.remove(created.id)).toBe(true);
+    expect(
+      getError(() => service.save({id: created.id, version: 2, name: 'New'}))
+        .code,
+    ).toBe('deleted');
+    expect(service.restore(created.id)).toBe(true);
+  });
+
+  it('copies with a default name and fresh line IDs', () => {
+    const {clock, service} = setup();
+    const source = service.save({
+      name: 'Breakfast',
+      aliases: ['Morning'],
+      notes: 'n',
+      items: [item()],
+    });
+    clock.set('2026-12-28T09:00:00+05:30');
+    const copied = service.save({copy_from: source.id});
+    expect(copied.id).not.toBe(source.id);
+    expect(copied.name).toBe('Breakfast (copy)');
+    expect(copied.version).toBe(1);
+    expect(copied.aliases).toEqual(['Morning']);
+    expect(copied.notes).toBe('n');
+    expect(copied.created_at).toBe(
+      new Date('2026-12-28T09:00:00+05:30').toISOString(),
+    );
+    expect(at(copied.items, 0).id).not.toBe(at(source.items, 0).id);
+    expect(at(copied.items, 0).nutrients.kcal).toBe(100);
+    expect(at(service.view(source.id).items, 0).id).toBe(
+      at(source.items, 0).id,
+    );
+  });
+
+  it('rejects wrong ID kinds and unknown meals', () => {
+    const {service} = setup();
+    expect(getError(() => service.save({id: 'own:abc'})).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.save({copy_from: 'recipe:abc'})).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.view('recipe:abc')).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.remove('own:abc')).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.restore('meal:')).code).toBe('invalid_input');
+    expect(getError(() => service.forLog('recipe:abc')).code).toBe(
+      'invalid_input',
+    );
+    expect(getError(() => service.view('meal:missing')).code).toBe('not_found');
+    expect(
+      getError(() => service.save({id: 'meal:missing', version: 1})).code,
+    ).toBe('not_found');
+    expect(getError(() => service.save({copy_from: 'meal:missing'})).code).toBe(
+      'not_found',
+    );
+  });
+});
+
+describe('SqliteSavedMealService forLog and provider', () => {
+  it('applies log changes only to the returned lines and scales by factor', () => {
+    const {service} = setup([
+      foodItem(),
+      foodItem({
+        food_key: OTHER_KEY,
+        name: 'Other Food',
+        nutrients: nutrients({kcal: 50, protein_g: 1, carbs_g: 5, fat_g: 1}),
+      }),
+    ]);
+    const meal = service.save({
+      name: 'Breakfast',
+      items: [item(), item(OTHER_KEY, 100)],
+    });
+    const line1 = at(meal.items, 0);
+    const line2 = at(meal.items, 1);
+
+    const stored = service.forLog(meal.id);
+    expect(stored).toHaveLength(2);
+    expect(at(stored, 0).nutrients.kcal).toBe(100);
+    expect(service.view(meal.id).items).toHaveLength(2);
+
+    const doubled = service.forLog(meal.id, undefined, 2);
+    expect(at(doubled, 0).amount).toBe(200);
+    expect(at(doubled, 0).grams).toBe(200);
+    expect(at(doubled, 0).nutrients.kcal).toBe(200);
+    expect(at(doubled, 1).nutrients.kcal).toBe(100);
+
+    const removed = service.forLog(meal.id, {remove: [line2.id]});
+    expect(removed).toHaveLength(1);
+    expect(at(removed, 0).id).toBe(line1.id);
+
+    const set = service.forLog(meal.id, {
+      set: [{id: line1.id, amount: 200}],
+    });
+    expect(at(set, 0).grams).toBe(200);
+    expect(at(set, 0).nutrients.kcal).toBe(200);
+
+    const added = service.forLog(meal.id, {add: [item(FOOD_KEY, 50)]});
+    expect(added).toHaveLength(3);
+    expect(at(added, 2).grams).toBe(50);
+    expect(at(added, 2).nutrients.kcal).toBe(50);
+
+    expect(service.view(meal.id).items).toHaveLength(2);
+    expect(at(service.view(meal.id).items, 0).amount).toBe(100);
+    expect(service.view(meal.id).version).toBe(1);
+
+    expect(
+      getError(() => service.forLog(meal.id, {remove: [line1.id, line2.id]}))
+        .code,
+    ).toBe('invalid_input');
+    expect(
+      getError(() => service.forLog(meal.id, {remove: ['line:missing']})).code,
+    ).toBe('invalid_input');
+  });
+
+  it('is one per_serving food for the whole meal, and hides deleted from find', () => {
+    const {service} = setup();
+    const meal = service.save({
+      name: 'Breakfast',
+      aliases: ['Morning meal'],
+      items: [item()],
+    });
+    const asFood = service.get(meal.id);
+    expect(asFood?.food_key).toBe(meal.id);
+    expect(asFood?.kind).toBe('meal');
+    expect(asFood?.basis).toBe('per_serving');
+    expect(asFood?.serving_grams).toBeNull();
+    expect(asFood?.nutrients.kcal).toBe(100);
+    expect(asFood?.flags).toEqual([]);
+    expect(service.kinds).toEqual(['meal']);
+    expect(service.get('recipe:abc')).toBeNull();
+
+    service.remove(meal.id);
+    expect(service.get(meal.id)?.flags).toContain('deleted');
+    const omitted = service.find({
+      text: 'morning',
+      wordGroups: [['morning']],
+      mode: 'words',
+      limit: 5,
+    });
+    expect(omitted).toEqual([]);
+
+    const second = service.save({
+      name: 'Morning meal',
+      items: [item()],
+    });
+    const found = service.find({
+      text: 'morning',
+      wordGroups: [['morning']],
+      mode: 'words',
+      limit: 5,
+    });
+    expect(found.map(food => food.food_key)).toEqual([second.id]);
+  });
+
+  it('cannot be used as an ingredient in a meal or a recipe', () => {
+    const {db, foods, service} = setup();
+    const meal = service.save({name: 'Usual breakfast', items: [item()]});
+    const inMeal = getError(() =>
+      service.save({
+        name: 'Combo',
+        items: [
+          {
+            food_key: meal.id,
+            name: 'Usual breakfast line',
+            amount: 1,
+            unit: 'serving',
+          },
+        ],
+      }),
+    );
+    expect(inMeal.code).toBe('invalid_input');
+    expect(inMeal.message).toContain('Usual breakfast line');
+
+    const recipes = new SqliteRecipeService({
+      db,
+      clock: new FixedClock(),
+      foods: fakeLookup(foods),
+      portions: fakePortions,
+    });
+    const inRecipe = getError(() =>
+      recipes.save({
+        name: 'Meal as recipe',
+        ingredients: [
+          {
+            food_key: meal.id,
+            name: 'Usual breakfast line',
+            amount: 1,
+            unit: 'serving',
+          },
+        ],
+      }),
+    );
+    expect(inRecipe.code).toBe('invalid_input');
+    expect(inRecipe.message).toContain('Usual breakfast line');
+  });
+});
+
+describe('SqliteSavedMealService list and store', () => {
+  it('lists by name, pages stably, filters text and includes deleted on request', () => {
+    const {service} = setup();
+    const zeta = service.save({
+      name: 'Zeta',
+      aliases: ['Favourite'],
+      items: [item()],
+    });
+    const alpha = service.save({name: 'alpha', items: [item()]});
+    const beta = service.save({name: 'Beta', items: [item()]});
+    service.remove(beta.id);
+
+    const live = service.list({include_deleted: false, limit: 10, offset: 0});
+    expect(live.items.map(meal => meal.name)).toEqual(['alpha', 'Zeta']);
+    expect(live.total).toBe(2);
+
+    const paged = service.list({
+      include_deleted: true,
+      limit: 1,
+      offset: 1,
+    });
+    expect(paged.items.map(meal => meal.name)).toEqual(['Beta']);
+    expect(paged.total).toBe(3);
+
+    expect(
+      service
+        .list({
+          text: 'favourite',
+          include_deleted: false,
+          limit: 10,
+          offset: 0,
+        })
+        .items.map(meal => meal.id),
+    ).toEqual([zeta.id]);
+    expect(
+      service
+        .list({
+          text: 'test food',
+          include_deleted: false,
+          limit: 10,
+          offset: 0,
+        })
+        .items.map(meal => meal.id),
+    ).toContain(zeta.id);
+    expect(service.view(beta.id).deleted).toBe(true);
+    expect(service.remove(beta.id)).toBe(false);
+    expect(service.restore(beta.id)).toBe(true);
+    expect(service.restore(beta.id)).toBe(false);
+    expect(alpha.id).not.toBe(zeta.id);
+  });
+});

@@ -1,0 +1,57 @@
+/** @fileoverview The whole application: one method for each tool and route. */
+import type {
+  OwnFood,
+  SaveFoodInput,
+  SearchFoodInput,
+  SearchFoodOutput,
+} from '../../schemas/foods.ts';
+import type {
+  DeleteItemInput,
+  GetItemInput,
+  GetItemOutput,
+  RemoveOutput,
+  RestoreItemInput,
+} from '../../schemas/items.ts';
+import type {
+  CopyEntriesInput,
+  CopyEntriesOutput,
+  GetLogInput,
+  GetLogOutput,
+  LogFoodInput,
+  LogFoodOutput,
+  LogWaterInput,
+  LogWaterOutput,
+  SetGoalInput,
+  SetGoalOutput,
+  UpdateEntryInput,
+  UpdateEntryOutput,
+} from '../../schemas/log.ts';
+import type {
+  SavedMeal,
+  SaveMealInput,
+  SaveRecipeInput,
+  SaveRecipeOutput,
+} from '../../schemas/recipes.ts';
+import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+
+/**
+ * REST and MCP call only this. Input is already parsed by its Zod schema, so
+ * defaults are filled. Methods throw `CrumbError` for a call that the client
+ * can correct.
+ */
+export interface Crumb {
+  searchFood(input: SearchFoodInput): SearchFoodOutput;
+  getItem(input: GetItemInput): GetItemOutput;
+  logFood(input: LogFoodInput): LogFoodOutput;
+  logWater(input: LogWaterInput): LogWaterOutput;
+  updateEntry(input: UpdateEntryInput): UpdateEntryOutput;
+  copyEntries(input: CopyEntriesInput): CopyEntriesOutput;
+  getLog(input: GetLogInput): GetLogOutput;
+  saveFood(input: SaveFoodInput): OwnFood;
+  saveRecipe(input: SaveRecipeInput): SaveRecipeOutput;
+  saveMeal(input: SaveMealInput): SavedMeal;
+  saveMenuItem(input: SaveMenuItemInput): MenuItem;
+  setGoal(input: SetGoalInput): SetGoalOutput;
+  deleteItem(input: DeleteItemInput): RemoveOutput;
+  restoreItem(input: RestoreItemInput): RemoveOutput;
+}

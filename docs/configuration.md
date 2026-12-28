@@ -1,0 +1,45 @@
+# Configuration
+
+Crumb reads its settings from environment variables. Each setting has a default value.
+
+| Variable              | Default        | Function                                                                   |
+| --------------------- | -------------- | -------------------------------------------------------------------------- |
+| `CRUMB_DATA_DIR`      | `./var`        | The folder for all data                                                    |
+| `HOST`                | `127.0.0.1`    | The address where the server listens                                       |
+| `PORT`                | `8484`         | The port of the server                                                     |
+| `CRUMB_ALLOWED_HOSTS` | (empty)        | More permitted host names, with commas between them. Localhost is included |
+| `CRUMB_TIMEZONE`      | `Asia/Kolkata` | The IANA time zone for the food day                                        |
+| `CRUMB_GLASS_ML`      | `250`          | The size of one glass of water, in ml                                      |
+| `CRUMB_BOTTLE_ML`     | `1000`         | The size of one bottle of water, in ml                                     |
+| `CRUMB_HEALTH_URL`    | local server   | The URL that the restore command uses to find a server that runs           |
+
+For Docker, copy `.env.example` to `.env` and change the values. The Compose file sets `HOST` and the internal data folder.
+
+## Files in the data folder
+
+| File             | Contents                                                                        |
+| ---------------- | ------------------------------------------------------------------------------- |
+| `main.db`        | The log, own foods, recipes, saved meals, goals, learned names and token hashes |
+| `restaurants.db` | Restaurants and their menus                                                     |
+| `catalog/`       | The food catalog. You can delete it and build it again                          |
+| `backups/`       | The backups                                                                     |
+
+## Commands
+
+Run these commands in the project folder.
+
+| Command                                                           | Function                              |
+| ----------------------------------------------------------------- | ------------------------------------- |
+| `npm start`                                                       | Start the server                      |
+| `npm run token -- create <name> <read or write>`                  | Make a token                          |
+| `npm run token -- list`                                           | Show the tokens, without their values |
+| `npm run token -- revoke <id>`                                    | Stop a token                          |
+| `npm run catalog:build -- <sources>`                              | Build the food catalog                |
+| `npm run menu:import -- <file>`                                   | Import a restaurant menu              |
+| `node src/transfer/transfer_command.ts history <csv> [--dry-run]` | Import old food entries               |
+| `node src/transfer/transfer_command.ts learned <json>`            | Import learned names                  |
+| `node src/transfer/transfer_command.ts export <folder>`           | Export all data to CSV and JSON       |
+
+An export contains your full food history. Keep it in a safe location.
+
+The files `data/portions.yaml` and `data/synonyms.yaml` contain the household units and the other names of foods. You can change them. Start the server again after a change.

@@ -1,0 +1,60 @@
+/** @fileoverview Starts the Crumb HTTP server. */
+import fs from 'node:fs';
+import {serve} from '@hono/node-server';
+import {mountApi} from '../api/routes.ts';
+import {SqliteTokenService} from '../auth/token_service.ts';
+import {FileCatalogStore} from '../catalog/catalog_store.ts';
+import {openDatabase} from '../core/db/open.ts';
+import {createCrumb} from '../core/flow/create_crumb.ts';
+import {mountMcp} from '../mcp/mount_mcp.ts';
+import {createApp} from './app.ts';
+import {loadConfig} from './config.ts';
+
+const config = loadConfig(process.env);
+fs.mkdirSync(config.dataDir, {recursive: true, mode: 0o700});
+
+const mainDb = openDatabase(config.mainDb, 'main');
+const restaurantsDb = openDatabase(config.restaurantsDb, 'restaurants');
+const catalog = new FileCatalogStore(config.catalogDir);
+const clock = {now: () => new Date()};
+const tokens = new SqliteTokenService(mainDb, clock);
+const crumb = createCrumb({
+  main: mainDb,
+  restaurants: restaurantsDb,
+  catalog,
+  settings: config.settings,
+  clock,
+});
+
+const app = createApp({
+  config,
+  tokens,
+  health: () => ({ok: true, catalog: catalog.current() !== null}),
+  mount: routes => {
+    mountApi(routes, crumb);
+    mountMcp(routes, crumb);
+  },
+});
+
+const server = serve(
+  {fetch: app.fetch, port: config.port, hostname: config.host},
+  info => {
+    console.log(`Crumb listens on port ${info.port}`);
+  },
+);
+
+let closing = false;
+
+function shutDown(): void {
+  if (closing) return;
+  closing = true;
+  server.close(() => {
+    mainDb.close();
+    restaurantsDb.close();
+    catalog.close();
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', shutDown);
+process.on('SIGINT', shutDown);

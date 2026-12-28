@@ -1,0 +1,51 @@
+{
+  "name": "crumb",
+  "version": "0.1.0",
+  "description": "Self-hosted food log with one food search, a REST API and an MCP server.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aaron13223/crumb.git"
+  },
+  "homepage": "https://github.com/aaron13223/crumb#readme",
+  "bugs": "https://github.com/aaron13223/crumb/issues",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "scripts": {
+    "start": "node src/server/main.ts",
+    "format": "prettier --write .",
+    "check:format": "prettier --check .",
+    "check:lint": "oxlint --deny-warnings src tests deploy",
+    "check:types": "tsc --noEmit",
+    "check:text": "node tools/check_text.ts",
+    "test": "vitest run",
+    "check": "npm run check:format && npm run check:lint && npm run check:types && npm run check:text && npm test",
+    "prepare": "husky || true",
+    "token": "node src/auth/token_command.ts",
+    "catalog:build": "node src/catalog/build_command.ts",
+    "menu:import": "node src/core/restaurants/import_command.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "@hono/zod-openapi": "1.7.1",
+    "@modelcontextprotocol/server": "2.6.0",
+    "better-sqlite3": "13.2.0",
+    "hono": "5.0.6",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.12",
+    "husky": "9.1.7",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

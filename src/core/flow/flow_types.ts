@@ -1,0 +1,39 @@
+/** @fileoverview The finished services that the flow methods join. */
+import type {
+  FoodLookup,
+  LearnedNames,
+  PortionService,
+  SearchService,
+} from '../contracts/food_lookup.ts';
+import type {
+  FoodService,
+  RecipeService,
+  RestaurantService,
+  SavedMealService,
+} from '../contracts/items.ts';
+import type {
+  DayRules,
+  GoalService,
+  HistoryService,
+  LogService,
+  RepeatKeys,
+  WaterService,
+} from '../contracts/log.ts';
+
+/** Every service that a flow method can call. */
+export interface CrumbDeps {
+  readonly rules: DayRules;
+  readonly search: SearchService;
+  readonly foods: FoodService;
+  readonly recipes: RecipeService;
+  readonly meals: SavedMealService;
+  readonly restaurants: RestaurantService;
+  readonly lookup: FoodLookup;
+  readonly portions: PortionService;
+  readonly learned: LearnedNames;
+  readonly log: LogService;
+  readonly water: WaterService;
+  readonly repeatKeys: RepeatKeys;
+  readonly goals: GoalService;
+  readonly history: HistoryService;
+}

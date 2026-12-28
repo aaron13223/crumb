@@ -1,0 +1,108 @@
+/** @fileoverview CrumbApp: one method for each tool and route. */
+import type {
+  OwnFood,
+  SaveFoodInput,
+  SearchFoodInput,
+  SearchFoodOutput,
+} from '../../schemas/foods.ts';
+import type {
+  DeleteItemInput,
+  GetItemInput,
+  GetItemOutput,
+  RemoveOutput,
+  RestoreItemInput,
+} from '../../schemas/items.ts';
+import type {
+  CopyEntriesInput,
+  CopyEntriesOutput,
+  GetLogInput,
+  GetLogOutput,
+  LogFoodInput,
+  LogFoodOutput,
+  LogWaterInput,
+  LogWaterOutput,
+  SetGoalInput,
+  SetGoalOutput,
+  UpdateEntryInput,
+  UpdateEntryOutput,
+} from '../../schemas/log.ts';
+import type {
+  SavedMeal,
+  SaveMealInput,
+  SaveRecipeInput,
+  SaveRecipeOutput,
+} from '../../schemas/recipes.ts';
+import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
+import type {Crumb} from '../contracts/crumb.ts';
+import {copyEntries} from './copy_entries.ts';
+import type {CrumbDeps} from './flow_types.ts';
+import {setGoal} from './goals.ts';
+import {deleteItem, getItem, restoreItem} from './items.ts';
+import {logFood} from './log_food.ts';
+import {logWater} from './log_water.ts';
+import {updateEntry} from './update_entry.ts';
+
+/** The whole application, joining the finished core services. */
+export class CrumbApp implements Crumb {
+  private readonly deps: CrumbDeps;
+
+  constructor(deps: CrumbDeps) {
+    this.deps = deps;
+  }
+
+  searchFood(input: SearchFoodInput): SearchFoodOutput {
+    return this.deps.search.search(input);
+  }
+
+  getItem(input: GetItemInput): GetItemOutput {
+    return getItem(this.deps, input);
+  }
+
+  logFood(input: LogFoodInput): LogFoodOutput {
+    return logFood(this.deps, input);
+  }
+
+  logWater(input: LogWaterInput): LogWaterOutput {
+    return logWater(this.deps, input);
+  }
+
+  updateEntry(input: UpdateEntryInput): UpdateEntryOutput {
+    return updateEntry(this.deps, input);
+  }
+
+  copyEntries(input: CopyEntriesInput): CopyEntriesOutput {
+    return copyEntries(this.deps, input);
+  }
+
+  getLog(input: GetLogInput): GetLogOutput {
+    return this.deps.history.read(input);
+  }
+
+  saveFood(input: SaveFoodInput): OwnFood {
+    return this.deps.foods.save(input);
+  }
+
+  saveRecipe(input: SaveRecipeInput): SaveRecipeOutput {
+    return this.deps.recipes.save(input);
+  }
+
+  saveMeal(input: SaveMealInput): SavedMeal {
+    return this.deps.meals.save(input);
+  }
+
+  saveMenuItem(input: SaveMenuItemInput): MenuItem {
+    return this.deps.restaurants.saveMenuItem(input, this.deps.rules.today());
+  }
+
+  setGoal(input: SetGoalInput): SetGoalOutput {
+    return setGoal(this.deps, input);
+  }
+
+  deleteItem(input: DeleteItemInput): RemoveOutput {
+    return deleteItem(this.deps, input);
+  }
+
+  restoreItem(input: RestoreItemInput): RemoveOutput {
+    return restoreItem(this.deps, input);
+  }
+}

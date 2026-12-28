@@ -1,0 +1,183 @@
+# Portion sizes for the food resolver. EDITABLE DEFAULTS, not facts.
+# A person can change any value here. The resolver reads this file at start.
+#
+# `units` maps a unit word to grams (grams = ml for food and drink).
+# `items` overrides one unit for one food. Lookup order: items[food][unit],
+# else items[food] with a default key, else units[unit].
+
+units:
+  g: 1
+  gm: 1
+  gms: 1
+  gram: 1
+  grams: 1
+  ml: 1
+  tsp: 5
+  tbsp: 15
+  katori: 150
+  bowl: 250
+  cup: 240
+  glass: 250
+  plate: 300
+  thali: 350
+  piece: 100
+  slice: 30
+  scoop: 32
+  handful: 30
+  serving: 100
+  serve: 100
+  medium: 120
+  small: 90
+  large: 180
+  bar: 40
+  pack: 50
+  pack small: 30
+  bottle: 500
+  bottle small: 250
+  can: 330
+  can small: 250
+  bottle can: 500
+  bottle can small: 250
+  sundae: 180
+  momo: 30
+
+# One whole item by size, in grams. "Medium pizza" with no slice count = the whole
+# pizza. Estimates for a chain hand-tossed crust (4, 6 and 8 slices).
+whole:
+  pizza: {personal: 280, small: 280, regular: 280, medium: 620, large: 1000}
+
+# A name with one of these words is not a whole pizza (singular or plural).
+whole_not:
+  - roll
+  - sandwich
+  - puff
+  - pocket
+  - paratha
+  - base
+  - sauce
+
+# Drinks get a 200 ml serve when the item has no override.
+drinks:
+  - milk
+  - almond milk
+  - soy milk
+  - soya milk
+  - oat milk
+  - coconut milk
+  - plant milk
+  - juice
+  - fanta
+  - coke
+  - cola
+  - pepsi
+  - sprite
+  - soda
+  - tea
+  - coffee
+  - lassi
+  - buttermilk
+  - shake
+  - milkshake
+  - smoothie
+  - lemonade
+  - water
+  - beer
+  - wine
+
+# Item-specific weights in grams. Keys are normalized food words.
+# The value is a map: unit -> grams.
+items:
+  roti: {roti: 35, piece: 35, medium: 35}
+  chapati: {roti: 35, piece: 35, medium: 35}
+  phulka: {roti: 30, piece: 30, medium: 30}
+  jowar roti: {roti: 45, piece: 45, medium: 45}
+  bajra roti: {roti: 45, piece: 45, medium: 45}
+  paratha: {piece: 80, medium: 80}
+  aloo paratha: {piece: 90, medium: 90}
+  puri: {piece: 30}
+  rice: {katori: 150, bowl: 220, plate: 200, cup: 150}
+  chawal: {katori: 150, bowl: 220, plate: 200, cup: 150}
+  jeera rice: {katori: 150, plate: 200}
+  curd rice: {katori: 150, bowl: 250}
+  rajma: {katori: 150, bowl: 250}
+  rajma chawal: {plate: 300, bowl: 300, serving: 274}
+  dal: {katori: 150, bowl: 250}
+  dal tadka: {katori: 150, bowl: 250}
+  dal fry: {katori: 150, bowl: 250}
+  dal makhani: {katori: 150, bowl: 250}
+  moong dal: {katori: 150, bowl: 250}
+  chole: {katori: 150, bowl: 250}
+  sambar: {katori: 150, bowl: 250}
+  rasam: {katori: 150, bowl: 250}
+  curd: {katori: 150, cup: 240, bowl: 250}
+  dahi: {katori: 150, cup: 240}
+  raita: {katori: 150, bowl: 250}
+  lassi: {glass: 250, cup: 240}
+  buttermilk: {glass: 250, cup: 240}
+  milk: {glass: 250, cup: 240, ml: 1}
+  tea: {cup: 240, glass: 250}
+  coffee: {cup: 240, glass: 250}
+  coconut milk: {cup: 240, tbsp: 15, ml: 1, serve: 200}
+  almond milk: {serve: 200, glass: 250, cup: 240, ml: 1}
+  soy milk: {serve: 200, glass: 250, cup: 240, ml: 1}
+  oat milk: {serve: 200, glass: 250, cup: 240, ml: 1}
+  plant milk: {serve: 200, glass: 250, cup: 240, ml: 1}
+  whey: {scoop: 32, serving: 32}
+  whey protein: {scoop: 32, serving: 32}
+  protein powder: {scoop: 32, serving: 32}
+  oats: {bowl: 40, katori: 40, cup: 40, serving: 40}
+  muesli: {bowl: 50, katori: 50, cup: 50}
+  corn flakes: {bowl: 40, katori: 40, cup: 40}
+  idli: {piece: 40, medium: 40}
+  dosa: {piece: 100, medium: 100}
+  masala dosa: {piece: 120, medium: 120}
+  upma: {katori: 150, bowl: 250}
+  poha: {katori: 150, bowl: 250}
+  vada: {piece: 50, medium: 50}
+  samosa: {piece: 60, medium: 60}
+  egg: {piece: 50, medium: 50}
+  egg white: {piece: 33, medium: 33}
+  bread: {slice: 25, piece: 25}
+  pav: {piece: 45, medium: 45}
+  burger: {piece: 200, medium: 200}
+  pizza: {slice: 100, piece: 200}
+  sandwich: {piece: 120, medium: 120}
+  katori: {katori: 150}
+  apple: {piece: 182, medium: 182, small: 149, large: 220}
+  banana: {piece: 118, medium: 118, small: 101, large: 150}
+  pear: {piece: 178, medium: 178, small: 150}
+  momo: {piece: 30, momo: 30}
+  orange: {piece: 140, medium: 140}
+  mango: {piece: 200, medium: 200}
+  papaya: {bowl: 250, katori: 150}
+  watermelon: {bowl: 250, katori: 150}
+  grapes: {bowl: 150, katori: 150, handful: 80}
+  guava: {piece: 150, medium: 150}
+  pomegranate: {piece: 200, katori: 150}
+  almonds: {handful: 30, piece: 1.2}
+  walnuts: {handful: 30, piece: 5}
+  cashew: {handful: 30, piece: 1.5}
+  peanuts: {handful: 30}
+  makhana: {bowl: 30, handful: 20, katori: 30}
+  peanut butter: {tbsp: 16, tsp: 5}
+  ghee: {tsp: 5, tbsp: 15}
+  butter: {tsp: 5, tbsp: 15}
+  honey: {tsp: 7, tbsp: 21}
+  sugar: {tsp: 4, tbsp: 12}
+  paneer: {piece: 30, katori: 100}
+  paneer bhurji: {katori: 150, bowl: 250}
+  paneer butter masala: {katori: 150, bowl: 250}
+  palak paneer: {katori: 150, bowl: 250}
+  khichdi: {katori: 150, bowl: 250, plate: 300}
+  soya chunks: {katori: 100, bowl: 200}
+  sprouts: {katori: 100, bowl: 200}
+  salad: {katori: 150, bowl: 250, plate: 300}
+  mixed veg: {katori: 150, bowl: 250}
+  aloo sabzi: {katori: 150, bowl: 250}
+  bhindi sabzi: {katori: 150, bowl: 250}
+  lauki sabzi: {katori: 150, bowl: 250}
+  ice cream: {scoop: 50, cup: 100}
+  chocolate: {piece: 10, slice: 10}
+  protein bar: {piece: 50}
+  biscuit: {piece: 8, serving: 30}
+  chips: {serving: 30, piece: 5}

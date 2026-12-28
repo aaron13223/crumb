@@ -1,0 +1,11 @@
+[Unit]
+Description=Crumb nightly backup
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/crumb
+EnvironmentFile=-/etc/crumb-backup.env
+ExecStart=/opt/crumb/deploy/nightly.sh

@@ -1,0 +1,114 @@
+# Synonyms: canonical food word -> words that a person can say (Hindi, English, Hinglish).
+# The resolver expands both the spoken name and the catalog name through this
+# map before it compares them. Editable.
+canonical:
+  rice: [chawal, chaval, bhaat, bhat, steamed rice]
+  curd: [dahi, yogurt, yoghurt, doi]
+  roti: [chapati, chapatti, phulka, fulka, rotli]
+  paratha: [parantha, paratta]
+  paneer: [cottage cheese]
+  chole: [chana, chana masala, chickpea, chickpeas, chhole]
+  rajma: [kidney bean, kidney beans, rajma curry]
+  dal: [daal, dhal, lentil, lentils]
+  moong dal: [moong, mung, mung dal, green gram]
+  potato: [aloo, alu, aalu]
+  onion: [pyaz, pyaaz, kanda]
+  tomato: [tamatar]
+  brinjal: [baingan, eggplant]
+  okra: [bhindi, lady finger]
+  bottle gourd: [lauki, doodhi, ghiya]
+  cauliflower: [gobi]
+  cabbage: [patta gobi, band gobi]
+  peas: [matar, mutter]
+  spinach: [palak]
+  carrot: [gajar]
+  cucumber: [kheera, kakdi]
+  beetroot: [chukandar]
+  banana: [kela]
+  apple: [seb]
+  mango: [aam]
+  orange: [santra, narangi]
+  papaya: [papita]
+  watermelon: [tarbooz]
+  guava: [amrud, amrood]
+  pomegranate: [anar]
+  grapes: [angoor]
+  milk: [doodh, dudh]
+  buttermilk: [chaas, chhach]
+  lassi: []
+  tea: [chai]
+  coffee: [kaapi]
+  egg: [anda, ande]
+  bread: [double roti]
+  oats: [oat]
+  peanut butter: [pb]
+  ghee: [clarified butter, desi ghee]
+  sugar: [cheeni, chini]
+  jaggery: [gud, gur, jaggery powder]
+  unrefined cane sugar: [khand, desi khand, raw sugar]
+  momo: [momos]
+  idli: [idly, iddli]
+  dosa: [dose, dosai]
+  upma: [uppuma]
+  poha: [pauwa, aval, flattened rice]
+  samosa: [samosas]
+  burger: []
+  pizza: [pizzas]
+  whey: [whey protein]
+  paneer bhurji: [paneer scramble]
+  chicken: [murgi]
+  fish: [machli, machhli]
+  salad: [kachumber, kachumber]
+  sprouts: [ankurit, sprout]
+  soya chunks: [soya nuggets, meal maker]
+  khichdi: [khichri, khichadi]
+  sambar: [sambhar]
+  rasam: [saaru]
+  raita: [rayta]
+  coconut milk: [nariyal doodh]
+  soy milk: [soya milk]
+  tofu: [bean curd]
+
+# A name with one of these words is a branded item. A brand only wins when the
+# person says it.
+brands:
+  - amul
+  - epigamia
+  - nestle
+  - quaker
+  - kellogg
+  - kelloggs
+  - britannia
+  - parle
+  - sunfeast
+  - mccain
+  - mcdonalds
+  - mcaloo
+  - domino
+  - dominos
+  - pizzahut
+  - kfc
+  - subway
+  - starbucks
+  - muscleblaze
+  - optimum
+  - myprotein
+  - avvatar
+  - yoga bar
+  - yogabar
+  - ritebite
+  - the whole truth
+  - raw pressery
+  - haldiram
+  - balaji
+  - lays
+  - kurkure
+  - bingo
+  - cadbury
+  - dairy milk
+  - kitkat
+  - oreo
+  - bournvita
+  - horlicks
+  - ensure
+  - protinex

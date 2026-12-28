@@ -1,0 +1,838 @@
+import type Database from 'better-sqlite3';
+import {describe, expect, it} from 'vitest';
+import {
+  FIXED_NOW,
+  FixedClock,
+  memoryMain,
+  nutrients,
+} from '../../../tests/fixtures/core.ts';
+import {ClockDayRules} from '../day/day_rules.ts';
+import {newId} from '../db/ids.ts';
+import {CrumbError} from '../contracts/errors.ts';
+import type {GoalService, NewLogEntry} from '../contracts/log.ts';
+import type {Goal} from '../../schemas/log.ts';
+import {getLogInputSchema} from '../../schemas/log.ts';
+import {SqliteLogService} from '../log/log_service.ts';
+import {SqliteHistoryService} from './history_service.ts';
+
+class FakeGoals implements GoalService {
+  private stored: Goal[] = [];
+
+  set(goals: readonly Goal[]): void {
+    for (const goal of goals) {
+      this.stored = this.stored.filter(
+        old => old.metric !== goal.metric || old.start_date !== goal.start_date,
+      );
+      this.stored.push(goal);
+    }
+  }
+
+  forDay(foodDay: string): Goal[] {
+    const latest = new Map<string, Goal>();
+    const ordered = [...this.stored].sort((a, b) =>
+      a.start_date < b.start_date ? -1 : a.start_date > b.start_date ? 1 : 0,
+    );
+    for (const goal of ordered) {
+      if (goal.start_date <= foodDay) latest.set(goal.metric, goal);
+    }
+    return [...latest.values()];
+  }
+
+  list(): Goal[] {
+    return [...this.stored];
+  }
+}
+
+function codeOf(action: () => unknown): string | undefined {
+  try {
+    action();
+  } catch (error) {
+    return error instanceof CrumbError ? error.code : undefined;
+  }
+  return undefined;
+}
+
+function food(
+  name: string,
+  foodDay: string,
+  changes: Partial<NewLogEntry> = {},
+): NewLogEntry {
+  return {
+    food_day: foodDay,
+    eaten_at: `${foodDay}T12:00:00+05:30`,
+    meal: 'lunch',
+    name,
+    amount: 1,
+    unit: 'serving',
+    grams: 100,
+    nutrients: nutrients(),
+    food_key: null,
+    source: 'stated',
+    exact_words: null,
+    flags: [],
+    ...changes,
+  };
+}
+
+function addWater(
+  db: Database.Database,
+  foodDay: string,
+  ml: number,
+  options: {eatenAt?: string | null; deleted?: boolean} = {},
+): string {
+  const id = newId('water');
+  const now = new Date(FIXED_NOW).toISOString();
+  db.prepare(
+    `INSERT INTO water_entries
+     (id, food_day, eaten_at, ml, exact_words, created_at, updated_at, deleted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    foodDay,
+    options.eatenAt ?? null,
+    ml,
+    'water',
+    now,
+    now,
+    options.deleted === true ? now : null,
+  );
+  return id;
+}
+
+function setup(): {
+  db: Database.Database;
+  clock: FixedClock;
+  goals: FakeGoals;
+  foodLog: SqliteLogService;
+  history: SqliteHistoryService;
+} {
+  const db = memoryMain();
+  const clock = new FixedClock();
+  const goals = new FakeGoals();
+  const rules = new ClockDayRules(clock, 'Asia/Kolkata');
+  return {
+    db,
+    clock,
+    goals,
+    foodLog: new SqliteLogService(db, clock),
+    history: new SqliteHistoryService({db, goals, rules}),
+  };
+}
+
+describe('SqliteHistoryService.day', () => {
+  it('sums nutrients, names missing entries, reads water and goals, and knows an empty day', () => {
+    const {db, goals, foodLog, history} = setup();
+    goals.set([
+      {
+        metric: 'kcal',
+        kind: 'target',
+        amount: 2000,
+        start_date: '2026-12-01',
+      },
+    ]);
+    foodLog.add([
+      food('Egg', '2026-12-27', {
+        nutrients: nutrients({kcal: 100, micros: {iron_mg: 1}}),
+      }),
+      food('Dal', '2026-12-27', {
+        nutrients: nutrients({kcal: 150, protein_g: 10}),
+      }),
+    ]);
+
+    expect(history.day('2026-12-27').water_ml).toBeNull();
+    addWater(db, '2026-12-27', 250);
+    addWater(db, '2026-12-27', 500);
+    addWater(db, '2026-12-27', 900, {deleted: true});
+
+    const summary = history.day('2026-12-27');
+    expect(summary.entry_count).toBe(2);
+    expect(summary.total.nutrients.kcal).toBe(250);
+    expect(summary.total.nutrients.protein_g).toBe(10);
+    expect(summary.total.nutrients.carbs_g).toBeNull();
+    expect(summary.total.nutrients.micros).toEqual({iron_mg: 1});
+    expect(summary.total.missing).toContainEqual({
+      nutrient: 'protein_g',
+      names: ['Egg'],
+    });
+    expect(summary.water_ml).toBe(750);
+    expect(summary.goals).toEqual([
+      {
+        metric: 'kcal',
+        kind: 'target',
+        amount: 2000,
+        start_date: '2026-12-01',
+      },
+    ]);
+
+    const empty = history.day('2026-12-26');
+    expect(empty.entry_count).toBe(0);
+    expect(empty.total.nutrients.kcal).toBeNull();
+    expect(empty.total.nutrients.protein_g).toBeNull();
+    expect(empty.total.missing).toEqual([]);
+    expect(empty.water_ml).toBeNull();
+  });
+
+  it('does not change an old day when a new goal starts today', () => {
+    const {goals, history} = setup();
+    goals.set([
+      {
+        metric: 'kcal',
+        kind: 'target',
+        amount: 2000,
+        start_date: '2026-12-01',
+      },
+    ]);
+    goals.set([
+      {
+        metric: 'kcal',
+        kind: 'target',
+        amount: 1800,
+        start_date: '2026-12-27',
+      },
+    ]);
+    expect(history.day('2026-12-20').goals[0]?.amount).toBe(2000);
+    expect(history.day('2026-12-27').goals[0]?.amount).toBe(1800);
+  });
+
+  it('excludes deleted food and water from day totals', () => {
+    const {db, foodLog, history} = setup();
+    const [saved] = foodLog.add([
+      food('Dal', '2026-12-27', {nutrients: nutrients({kcal: 100})}),
+    ]);
+    foodLog.remove(saved?.['id'] ?? '');
+    addWater(db, '2026-12-27', 250, {deleted: true});
+    const summary = history.day('2026-12-27');
+    expect(summary.entry_count).toBe(0);
+    expect(summary.total.nutrients.kcal).toBeNull();
+    expect(summary.water_ml).toBeNull();
+  });
+});
+
+describe('SqliteHistoryService.read validation', () => {
+  it('defaults from to today and to to from', () => {
+    const {history} = setup();
+    const result = history.read(getLogInputSchema.parse({}));
+    expect(result.from).toBe('2026-12-27');
+    expect(result.to).toBe('2026-12-27');
+  });
+
+  it('rejects a reversed range and a range over 366 days', () => {
+    const {history} = setup();
+    expect(
+      codeOf(() =>
+        history.read(
+          getLogInputSchema.parse({
+            from: '2026-12-28',
+            to: '2026-12-27',
+          }),
+        ),
+      ),
+    ).toBe('invalid_input');
+    expect(
+      codeOf(() =>
+        history.read(
+          getLogInputSchema.parse({from: '2025-01-01', to: '2026-01-02'}),
+        ),
+      ),
+    ).toBe('invalid_input');
+    expect(
+      history.read(
+        getLogInputSchema.parse({from: '2025-01-01', to: '2026-01-01'}),
+      ).to,
+    ).toBe('2026-01-01');
+  });
+
+  it('rejects filters with non-entries views', () => {
+    const {history} = setup();
+    for (const view of ['day', 'week', 'month'] as const) {
+      expect(
+        codeOf(() =>
+          history.read(
+            getLogInputSchema.parse({
+              from: '2026-12-27',
+              to: '2026-12-27',
+              view,
+              meal: 'lunch',
+            }),
+          ),
+        ),
+      ).toBe('invalid_input');
+      expect(
+        codeOf(() =>
+          history.read(
+            getLogInputSchema.parse({
+              from: '2026-12-27',
+              to: '2026-12-27',
+              view,
+              food_key: 'demo:2',
+            }),
+          ),
+        ),
+      ).toBe('invalid_input');
+      expect(
+        codeOf(() =>
+          history.read(
+            getLogInputSchema.parse({
+              from: '2026-12-27',
+              to: '2026-12-27',
+              view,
+              text: 'dal',
+            }),
+          ),
+        ),
+      ).toBe('invalid_input');
+    }
+  });
+
+  it('rejects a bad cursor', () => {
+    const {history} = setup();
+    expect(
+      codeOf(() =>
+        history.read(
+          getLogInputSchema.parse({
+            from: '2026-12-27',
+            to: '2026-12-27',
+            cursor: 'not-a-cursor',
+          }),
+        ),
+      ),
+    ).toBe('invalid_input');
+    const malformed = Buffer.from('{}', 'utf8').toString('base64url');
+    expect(
+      codeOf(() =>
+        history.read(
+          getLogInputSchema.parse({
+            from: '2026-12-27',
+            to: '2026-12-27',
+            cursor: malformed,
+          }),
+        ),
+      ),
+    ).toBe('invalid_input');
+  });
+});
+
+describe('SqliteHistoryService.read entries', () => {
+  it('filters by meal, food key and text, ignoring case and accents but not wildcards', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Café Bowl', '2026-12-27', {
+        meal: 'breakfast',
+        exact_words: 'morning café',
+        food_key: 'own:testfood01',
+      }),
+      food('100% Juice', '2026-12-27', {
+        meal: 'lunch',
+        exact_words: 'literal 100%',
+        food_key: 'own:testfood02',
+      }),
+      food('1000', '2026-12-27', {
+        meal: 'lunch',
+        food_key: 'own:testfood03',
+      }),
+      food('a_b', '2026-12-27', {
+        meal: 'snack',
+        exact_words: 'under_score',
+        food_key: 'own:testfood04',
+      }),
+      food('axb', '2026-12-27', {
+        meal: 'snack',
+        food_key: 'own:testfood05',
+      }),
+    ]);
+
+    const byMeal = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        meal: 'lunch',
+      }),
+    );
+    expect(byMeal.entries.map(item => item.name).sort()).toEqual([
+      '100% Juice',
+      '1000',
+    ]);
+
+    const byKey = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        food_key: 'own:testfood02',
+      }),
+    );
+    expect(byKey.entries.map(item => item.name)).toEqual(['100% Juice']);
+
+    const byAccent = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        text: 'CAFE',
+      }),
+    );
+    expect(byAccent.entries.map(item => item.name)).toEqual(['Café Bowl']);
+
+    const byExactWords = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        text: 'MORNING',
+      }),
+    );
+    expect(byExactWords.entries.map(item => item.name)).toEqual(['Café Bowl']);
+
+    const percent = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        text: '100%',
+      }),
+    );
+    expect(percent.entries.map(item => item.name)).toEqual(['100% Juice']);
+
+    const underscore = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        text: 'a_b',
+      }),
+    );
+    expect(underscore.entries.map(item => item.name)).toEqual(['a_b']);
+
+    const justUnderscore = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        text: '_',
+      }),
+    );
+    expect(justUnderscore.entries.map(item => item.name)).toEqual(['a_b']);
+  });
+
+  it('includes deleted entries only when asked and keeps full-day totals free of them', () => {
+    const {foodLog, history} = setup();
+    const [kept, removed, liveLunch] = foodLog.add([
+      food('Kept', '2026-12-27', {
+        meal: 'breakfast',
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('Removed', '2026-12-27', {
+        meal: 'lunch',
+        nutrients: nutrients({kcal: 400}),
+      }),
+      food('Live lunch', '2026-12-27', {
+        meal: 'lunch',
+        nutrients: nutrients({kcal: 50}),
+      }),
+    ]);
+    foodLog.remove(removed?.['id'] ?? '');
+
+    const live = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        meal: 'lunch',
+      }),
+    );
+    expect(live.entries.map(item => item.id)).toEqual([liveLunch?.['id']]);
+    expect(live.days[0]?.entry_count).toBe(2);
+    expect(live.days[0]?.total.nutrients.kcal).toBe(150);
+
+    const all = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        include_deleted: true,
+        meal: 'lunch',
+      }),
+    );
+    expect(all.entries.map(item => item.id).sort()).toEqual(
+      [removed?.['id'], liveLunch?.['id']].sort(),
+    );
+    expect(all.days[0]?.entry_count).toBe(2);
+    expect(all.days[0]?.total.nutrients.kcal).toBe(150);
+    expect(kept?.['id']).toBeTruthy();
+  });
+
+  it('sorts food entries by day, meal and real time', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('day2-dinner', '2026-12-28', {
+        meal: 'dinner',
+        eaten_at: '2026-12-28T19:00:00+05:30',
+      }),
+      food('day1-lunch-late', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T08:00:00Z',
+      }),
+      food('day1-lunch-early', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+      food('day1-breakfast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T07:00:00+05:30',
+      }),
+    ]);
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', to: '2026-12-28'}),
+    );
+    expect(result.entries.map(item => item.name)).toEqual([
+      'day1-breakfast',
+      'day1-lunch-early',
+      'day1-lunch-late',
+      'day2-dinner',
+    ]);
+  });
+
+  it('pages with a stable cursor, includes full day totals, and does not repeat water', () => {
+    const {db, clock, foodLog, history} = setup();
+    const base = Date.parse('2026-12-27T12:00:00+05:30');
+    const ids: string[] = [];
+    for (let i = 0; i < 250; i++) {
+      clock.set(new Date(base + i * 1000).toISOString());
+      const [saved] = foodLog.add([
+        food(`Entry ${i}`, '2026-12-27', {
+          eaten_at: new Date(base + i * 1000).toISOString(),
+          nutrients: nutrients({kcal: 1}),
+        }),
+      ]);
+      if (saved !== undefined) ids.push(saved.id);
+    }
+    addWater(db, '2026-12-27', 250);
+
+    const page1 = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        limit: 100,
+      }),
+    );
+    expect(page1.entries).toHaveLength(100);
+    expect(page1.next_cursor).not.toBeNull();
+    expect(page1.water).toHaveLength(1);
+    expect(page1.days[0]?.entry_count).toBe(250);
+
+    clock.set('2026-12-27T15:00:00+05:30');
+    const [inserted] = foodLog.add([
+      food('Inserted in the middle', '2026-12-27', {
+        eaten_at: new Date(base + 40 * 1000).toISOString(),
+        nutrients: nutrients({kcal: 1}),
+      }),
+    ]);
+    expect(inserted).toBeDefined();
+
+    const page2 = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        limit: 100,
+        cursor: page1.next_cursor ?? undefined,
+      }),
+    );
+    const page3 = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        limit: 100,
+        cursor: page2.next_cursor ?? undefined,
+      }),
+    );
+
+    expect(page2.entries).toHaveLength(100);
+    expect(page3.entries).toHaveLength(50);
+    expect(page3.next_cursor).toBeNull();
+    expect(page2.water).toEqual([]);
+    expect(page3.water).toEqual([]);
+    expect(page2.days[0]?.entry_count).toBe(251);
+    const seen = [...page1.entries, ...page2.entries, ...page3.entries].map(
+      item => item.id,
+    );
+    expect(new Set(seen).size).toBe(250);
+    expect(seen.sort()).toEqual([...ids].sort());
+  });
+
+  it('pages entries that share the same day, meal and time without duplicates', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('A', '2026-12-27', {eaten_at: null}),
+      food('B', '2026-12-27', {eaten_at: null}),
+      food('C', '2026-12-27', {eaten_at: null}),
+    ]);
+    const page1 = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        limit: 2,
+      }),
+    );
+    const page2 = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-27',
+        limit: 2,
+        cursor: page1.next_cursor ?? undefined,
+      }),
+    );
+    expect(page1.entries).toHaveLength(2);
+    expect(page2.entries).toHaveLength(1);
+    expect(page2.next_cursor).toBeNull();
+    const ids = [...page1.entries, ...page2.entries].map(item => item.id);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('includes water-only days when there is no filter', () => {
+    const {db, foodLog, history} = setup();
+    foodLog.add([
+      food('Dal', '2026-12-27', {nutrients: nutrients({kcal: 100})}),
+    ]);
+    addWater(db, '2026-12-27', 250);
+    addWater(db, '2026-12-28', 400);
+
+    const unfiltered = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', to: '2026-12-28'}),
+    );
+    expect(unfiltered.entries).toHaveLength(1);
+    expect(unfiltered.days.map(day => day.food_day)).toEqual([
+      '2026-12-27',
+      '2026-12-28',
+    ]);
+    expect(unfiltered.days[1]?.entry_count).toBe(0);
+    expect(unfiltered.days[1]?.water_ml).toBe(400);
+    expect(unfiltered.water.map(item => item.food_day)).toEqual([
+      '2026-12-27',
+      '2026-12-28',
+    ]);
+
+    const filtered = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-27',
+        to: '2026-12-28',
+        text: 'dal',
+      }),
+    );
+    expect(filtered.days.map(day => day.food_day)).toEqual(['2026-12-27']);
+  });
+});
+
+describe('SqliteHistoryService averages', () => {
+  function seedAverages(): ReturnType<typeof setup> {
+    const setupResult = setup();
+    const {db, foodLog} = setupResult;
+    foodLog.add([
+      food('A', '2026-12-28', {
+        nutrients: nutrients({
+          kcal: 100,
+          micros: {iron_mg: 2},
+        }),
+      }),
+      food('B', '2026-12-29', {
+        nutrients: nutrients({
+          kcal: 200,
+          protein_g: 10,
+          micros: {iron_mg: 4},
+        }),
+      }),
+      food('C', '2026-12-30', {nutrients: nutrients()}),
+      food('D', '2027-01-01', {
+        nutrients: nutrients({kcal: 300, protein_g: 20}),
+      }),
+    ]);
+    addWater(db, '2026-12-31', 500);
+    return setupResult;
+  }
+
+  it('averages by day, keeps missing days, and leaves entries and water empty', () => {
+    const {history} = seedAverages();
+    const result = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-28',
+        to: '2027-01-01',
+        view: 'day',
+      }),
+    );
+    expect(result.entries).toEqual([]);
+    expect(result.water).toEqual([]);
+    expect(result.days.map(day => day.food_day)).toEqual([
+      '2026-12-28',
+      '2026-12-29',
+      '2026-12-30',
+      '2026-12-31',
+      '2027-01-01',
+    ]);
+    expect(result.averages).toHaveLength(5);
+
+    const dec28 = result.averages[0];
+    expect(dec28?.days_with_food).toBe(1);
+    expect(dec28?.average.kcal).toBe(100);
+    expect(dec28?.average.protein_g).toBeNull();
+    expect(dec28?.incomplete).toContainEqual({
+      nutrient: 'protein_g',
+      days: ['2026-12-28'],
+    });
+
+    const dec30 = result.averages[2];
+    expect(dec30?.days_with_food).toBe(1);
+    expect(dec30?.average.kcal).toBeNull();
+    expect(dec30?.incomplete).toContainEqual({
+      nutrient: 'kcal',
+      days: ['2026-12-30'],
+    });
+
+    const dec31 = result.averages[3];
+    expect(dec31?.days_with_food).toBe(0);
+    expect(dec31?.days_with_water).toBe(1);
+    expect(dec31?.average.kcal).toBeNull();
+    expect(dec31?.water_ml).toBe(500);
+    expect(result.days[3]?.entry_count).toBe(0);
+    expect(result.days[3]?.water_ml).toBe(500);
+  });
+
+  it('averages a nutrient over days with a known value and reports incomplete days', () => {
+    const {history} = seedAverages();
+    const result = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-28',
+        to: '2026-12-31',
+        view: 'week',
+      }),
+    );
+    expect(result.entries).toEqual([]);
+    expect(result.water).toEqual([]);
+    expect(result.days).toEqual([]);
+    expect(result.averages).toHaveLength(1);
+    const period = result.averages[0];
+    expect(period).toMatchObject({
+      from: '2026-12-28',
+      to: '2026-12-31',
+      days_with_food: 3,
+      days_with_water: 1,
+      water_ml: 500,
+    });
+    expect(period?.average.kcal).toBe(150);
+    expect(period?.average.protein_g).toBe(10);
+    expect(period?.average.micros).toEqual({iron_mg: 3});
+    expect(period?.incomplete).toContainEqual({
+      nutrient: 'kcal',
+      days: ['2026-12-30'],
+    });
+    expect(period?.incomplete).toContainEqual({
+      nutrient: 'protein_g',
+      days: ['2026-12-28', '2026-12-30'],
+    });
+  });
+
+  it('uses days with at least one known value and lists days with a missing entry', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('known', '2026-12-28', {
+        meal: 'lunch',
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('missing', '2026-12-28', {
+        meal: 'dinner',
+        nutrients: nutrients(),
+      }),
+      food('other', '2026-12-29', {
+        meal: 'lunch',
+        nutrients: nutrients({kcal: 200}),
+      }),
+    ]);
+    const result = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-28',
+        to: '2026-12-29',
+        view: 'week',
+      }),
+    );
+    const period = result.averages[0];
+    expect(period?.days_with_food).toBe(2);
+    expect(period?.average.kcal).toBe(150);
+    expect(period?.incomplete).toContainEqual({
+      nutrient: 'kcal',
+      days: ['2026-12-28'],
+    });
+  });
+
+  it('finds Monday to Sunday weeks across a new year and cuts periods to the range', () => {
+    const {history} = seedAverages();
+    const fullWeek = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-28',
+        to: '2027-01-03',
+        view: 'week',
+      }),
+    );
+    expect(fullWeek.averages).toHaveLength(1);
+    expect(fullWeek.averages[0]).toMatchObject({
+      from: '2026-12-28',
+      to: '2027-01-03',
+      days_with_food: 4,
+      days_with_water: 1,
+    });
+    expect(fullWeek.averages[0]?.average.kcal).toBe(200);
+    expect(fullWeek.averages[0]?.average.protein_g).toBe(15);
+
+    const cutWeek = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-30',
+        to: '2027-01-02',
+        view: 'week',
+      }),
+    );
+    expect(cutWeek.averages).toHaveLength(1);
+    expect(cutWeek.averages[0]).toMatchObject({
+      from: '2026-12-30',
+      to: '2027-01-02',
+      days_with_food: 2,
+      days_with_water: 1,
+    });
+    expect(cutWeek.averages[0]?.average.kcal).toBe(300);
+  });
+
+  it('returns no averages for ranges with no food or water', () => {
+    const {history} = seedAverages();
+    const result = history.read(
+      getLogInputSchema.parse({
+        from: '2026-11-01',
+        to: '2026-11-30',
+        view: 'week',
+      }),
+    );
+    expect(result.averages).toEqual([]);
+    expect(result.days).toEqual([]);
+    expect(result.entries).toEqual([]);
+    expect(result.water).toEqual([]);
+    expect(result.next_cursor).toBeNull();
+  });
+
+  it('cuts month averages at a year border and leaves days empty', () => {
+    const {history} = seedAverages();
+    const result = history.read(
+      getLogInputSchema.parse({
+        from: '2026-12-30',
+        to: '2027-01-02',
+        view: 'month',
+      }),
+    );
+    expect(result.entries).toEqual([]);
+    expect(result.water).toEqual([]);
+    expect(result.days).toEqual([]);
+    expect(result.averages).toHaveLength(2);
+    expect(result.averages[0]).toMatchObject({
+      from: '2026-12-30',
+      to: '2026-12-31',
+      days_with_food: 1,
+      days_with_water: 1,
+    });
+    expect(result.averages[0]?.average.kcal).toBeNull();
+    expect(result.averages[0]?.water_ml).toBe(500);
+    expect(result.averages[1]).toMatchObject({
+      from: '2027-01-01',
+      to: '2027-01-02',
+      days_with_food: 1,
+      days_with_water: 0,
+      water_ml: null,
+    });
+    expect(result.averages[1]?.average.kcal).toBe(300);
+  });
+});

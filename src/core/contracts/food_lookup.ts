@@ -1,0 +1,90 @@
+/** @fileoverview How foods from all sources are read and found. */
+import type {FoodKind} from '../../schemas/common.ts';
+import type {
+  FoodItem,
+  Portion,
+  SearchFoodInput,
+  SearchFoodOutput,
+} from '../../schemas/foods.ts';
+
+/** Reads one food by key. */
+export interface FoodLookup {
+  /**
+   * Returns null for an unknown key. A deleted item is returned too, with the
+   * flag `deleted`, so that old references keep a name.
+   */
+  get(foodKey: string): FoodItem | null;
+}
+
+/** What a provider is asked to find. */
+export interface FindQuery {
+  /** Normalized request (`normalizeText`). */
+  readonly text: string;
+  /**
+   * One group for each request word: the word and its synonyms, normalized.
+   * `words` mode matches a food when each group has at least one hit. A synonym
+   * can have more than one word, and must then match as a phrase.
+   */
+  readonly wordGroups: readonly (readonly string[])[];
+  /** `typo` finds similar spellings. Ask only when `words` finds nothing. */
+  readonly mode: 'words' | 'typo';
+  readonly limit: number;
+}
+
+/** A source of foods. Never returns deleted, inactive or blocked foods. */
+export interface FoodProvider extends FoodLookup {
+  readonly kinds: readonly FoodKind[];
+  find(query: FindQuery): FoodItem[];
+}
+
+/** Input of a portion question. */
+export interface PortionRequest {
+  readonly food: FoodItem;
+  /** The words of the request, for item rules such as "medium pizza". */
+  readonly words?: string;
+  readonly amount?: number;
+  readonly unit?: string;
+  /** Stated grams win over every rule. */
+  readonly grams?: number;
+}
+
+/** Turns an amount and a unit into a weight or a number of servings. */
+export interface PortionService {
+  resolve(request: PortionRequest): Portion;
+}
+
+/** Other names of food words, from `synonyms.yaml`. */
+export interface Synonyms {
+  /**
+   * Splits a normalized text into word groups for `FindQuery`. A synonym of
+   * more than one word ("green gram") is one group.
+   */
+  groups(text: string): string[][];
+  /** The known brand in the text, normalized, or null. */
+  brand(text: string): string | null;
+}
+
+/** A name that was learned from an earlier log or a correction. */
+export interface LearnedName {
+  /** Normalized words. */
+  readonly words: string;
+  readonly food_key: string;
+  readonly amount: number | null;
+  readonly unit: string | null;
+  /** True when the user chose or corrected it. Only then is it sure. */
+  readonly corrected: boolean;
+  readonly uses: number;
+}
+
+/** Store of learned names, in `main.db`. */
+export interface LearnedNames {
+  get(words: string): LearnedName | null;
+  /** Adds one use. A corrected name is never replaced by an uncorrected one. */
+  learn(name: Omit<LearnedName, 'uses'>): void;
+  list(): LearnedName[];
+}
+
+/** Finds foods over all providers and decides if the first one is sure. */
+export interface SearchService {
+  search(input: SearchFoodInput): SearchFoodOutput;
+}
