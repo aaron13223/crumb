@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {FixedClock, memoryMain} from '../../tests/fixtures/core.ts';
+import {writeGuard} from '../api/http_helpers.ts';
 import {SqliteTokenService} from '../auth/token_service.ts';
 import {createApp} from './app.ts';
 import {loadConfig} from './config.ts';
@@ -39,6 +40,7 @@ function makeApp() {
     mount: app => {
       app.get('/api/who', c => c.json({token: c.get('token')}));
       app.post('/api/body', c => c.json({ok: true}));
+      app.post('/api/images', writeGuard, c => c.json({ok: true}));
       app.get('/api/boom', () => {
         throw new Error('secret internal detail');
       });
@@ -200,6 +202,62 @@ describe('bearer auth', () => {
     });
     expect(res.status).toBe(401);
   });
+
+  it('refuses a read token before the upload route reads its chunked body', async () => {
+    const {app, tokens} = makeApp();
+    const issued = tokens.issue('reader', 'read');
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++;
+          controller.enqueue(new Uint8Array(ONE_MB + 1));
+          controller.close();
+        },
+      },
+      {highWaterMark: 0},
+    );
+    const init: RequestInit & {duplex: 'half'} = {
+      method: 'POST',
+      headers: requestHeaders('localhost', {
+        ...auth(issued.token),
+        'content-type': 'application/json',
+      }),
+      body: stream,
+      duplex: 'half',
+    };
+    const res = await app.fetch(
+      new Request('http://localhost/api/images', init),
+    );
+    expect(res.status).toBe(403);
+    expect(pulls).toBe(0);
+  });
+
+  it('runs before a chunked body is read', async () => {
+    const {app} = makeApp();
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++;
+          controller.enqueue(new Uint8Array(ONE_MB + 1));
+          controller.close();
+        },
+      },
+      {highWaterMark: 0},
+    );
+    const init: RequestInit & {duplex: 'half'} = {
+      method: 'POST',
+      headers: requestHeaders('localhost', {
+        'content-type': 'application/json',
+      }),
+      body: stream,
+      duplex: 'half',
+    };
+    const res = await app.fetch(new Request('http://localhost/api/body', init));
+    expect(res.status).toBe(401);
+    expect(pulls).toBe(0);
+  });
 });
 
 describe('body limit', () => {
@@ -227,6 +285,35 @@ describe('body limit', () => {
     expect(tooBig.status).toBe(413);
     const body = (await tooBig.json()) as ErrorResponse;
     expect(body.error.code).toBe('payload_too_large');
+    expect(body.error.message).toContain('1 MB');
+  });
+
+  it('rejects a large chunked body with a 413 message for the 1 MB limit', async () => {
+    const {app, tokens} = makeApp();
+    const issued = tokens.issue('writer', 'write');
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new Uint8Array(ONE_MB + 1));
+          controller.close();
+        },
+      },
+      {highWaterMark: 0},
+    );
+    const init: RequestInit & {duplex: 'half'} = {
+      method: 'POST',
+      headers: requestHeaders('localhost', {
+        ...auth(issued.token),
+        'content-type': 'application/json',
+      }),
+      body: stream,
+      duplex: 'half',
+    };
+    const res = await app.fetch(new Request('http://localhost/api/body', init));
+    expect(res.status).toBe(413);
+    const body = (await res.json()) as ErrorResponse;
+    expect(body.error.code).toBe('payload_too_large');
+    expect(body.error.message).toContain('1 MB');
   });
 });
 

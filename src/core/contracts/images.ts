@@ -48,4 +48,6 @@ export interface ImageFiles {
   remove(id: string): Promise<void>;
   /** Stored IDs with the time of the file. */
   list(): Promise<{id: string; modified: Date}[]>;
+  /** Removes what an interrupted upload left, if it is older than `cutoff`. */
+  removeTemporaryFiles(cutoff: Date): Promise<void>;
 }
