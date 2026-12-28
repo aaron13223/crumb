@@ -38,6 +38,7 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `save_meal`      | `POST /api/meals`, `PATCH /api/meals/{id}`     | Save a meal                              |
 | `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item              |
 | `set_goal`       | `PUT /api/goals`                               | Set daily goals                          |
+| `save_settings`  | `GET /api/settings`, `PUT /api/settings`       | Read or set the meal times and food day  |
 | `delete_item`    | `DELETE /api/items/{id}`                       | Delete an item                           |
 | `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item                |
 | `list_sources`   | `GET /api/sources`                             | Read the food sources and their licenses |
@@ -68,6 +69,21 @@ In a test with 219 foods, a small model with this method found the correct food 
 If an item has `words`, Crumb learns `words`. It keeps `exact_words` with the entry, for example the full message of the user. If an item has `food_key` and `exact_words` but no `words`, Crumb learns `exact_words`. The usual conditions for a sure match then apply.
 
 If you send only `words`, Crumb can read an amount from them, for example "2 katori dal". If you send a `food_key`, also send `amount` and `unit`. Crumb does not read an amount from the words then.
+
+The call can have `food_day`, `eaten_at` and `meal`. Each item can also have its own:
+
+- An item with its own `food_day` or `eaten_at` takes no day, time or meal from the call.
+- An item with only `meal` takes the day and the time from the call.
+
+Thus one call can log the dinner of yesterday and the breakfast of today. `days` in the answer has the total of each day that changed. `item_assumed` shows what Crumb assumed for each item.
+
+## Copy a day
+
+A copy of a full day keeps the clock time of each food and water entry. A time that is later than now becomes `null`. If you send `eaten_at`, each food gets that time.
+
+## Meal subtotals
+
+Each day in the answer of `get_log` has `meals`, with the nutrients and the first and last time of each meal. A snack before a meal and a snack after it are two blocks. Entries without a time are in a block without times. A filter does not change the subtotals.
 
 ## Food keys
 

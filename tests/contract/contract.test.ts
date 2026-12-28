@@ -292,15 +292,53 @@ describe.each(TRANSPORTS)('Crumb over %s', transport => {
     expect(log.entries).toHaveLength(1);
   });
 
-  it('shows the settings for an empty call and reports the disabled save the same way', async () => {
+  it('shows and saves the settings, and refuses a repeated start time', async () => {
     const settings = await ok(settingsSchema, 'save_settings', {});
     expect(settings).toEqual(DEFAULT_USER_SETTINGS);
+    const saved = await ok(settingsSchema, 'save_settings', {
+      day_start: '04:00',
+    });
+    expect(saved).toEqual({...DEFAULT_USER_SETTINGS, day_start: '04:00'});
     const answer = await crumb.write.call('save_settings', {
-      day_start: '01:00',
+      meal_times: [
+        {time: '08:00', meal: 'breakfast'},
+        {time: '08:00', meal: 'lunch'},
+      ],
     });
     expect(answer.ok).toBe(false);
     expect(answer.error).toContain('invalid_input');
-    expect(answer.error).toContain('not ready');
+    expect(await ok(settingsSchema, 'save_settings', {})).toEqual(saved);
+  });
+
+  it('puts a snack at 01:30 on the day before when the food day starts at 04:00', async () => {
+    await ok(settingsSchema, 'save_settings', {day_start: '04:00'});
+    const food = {name: 'Test Toast', nutrients: {kcal: 100}};
+    const logged = await ok(logFoodOutputSchema, 'log_food', {
+      items: [
+        {...food, eaten_at: '2026-12-26T17:00:00+05:30'},
+        {...food, eaten_at: '2026-12-26T20:00:00+05:30'},
+        {...food, eaten_at: '2026-12-27T01:30:00+05:30'},
+        {...food, eaten_at: '2026-12-27T04:00:00+05:30', meal: 'breakfast'},
+      ],
+    });
+    expect(logged.entries.map(entry => [entry.food_day, entry.meal])).toEqual([
+      ['2026-12-26', 'snack'],
+      ['2026-12-26', 'dinner'],
+      ['2026-12-26', 'snack'],
+      ['2026-12-27', 'breakfast'],
+    ]);
+    expect(logged.days.map(day => day.food_day)).toEqual([
+      '2026-12-26',
+      '2026-12-27',
+    ]);
+    const log = await ok(getLogOutputSchema, 'get_log', {from: '2026-12-26'});
+    const meals = log.days[0]?.meals ?? [];
+    expect(meals.map(meal => [meal.meal, meal.first_eaten_at])).toEqual([
+      ['snack', '2026-12-26T17:00:00+05:30'],
+      ['dinner', '2026-12-26T20:00:00+05:30'],
+      ['snack', '2026-12-27T01:30:00+05:30'],
+    ]);
+    expect(log.days[0]?.total.nutrients.kcal).toBe(300);
   });
 
   it('refuses every write with a read token, and plain water as food', async () => {
