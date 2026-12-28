@@ -1,8 +1,12 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type Database from 'better-sqlite3';
 import {describe, expect, it} from 'vitest';
 import {FIXED_NOW, FixedClock, memoryMain} from '../../tests/fixtures/core.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
 import {writeCsv} from './csv.ts';
+import {exportAll} from './export.ts';
 import {importHistory} from './import_history.ts';
 
 const HEADER = [
@@ -34,6 +38,7 @@ const HEADER = [
   'alt_name',
   'alt_kcal',
   'origin',
+  'eaten_at',
 ] as const;
 
 type Column = (typeof HEADER)[number];
@@ -116,6 +121,95 @@ function validRecord(
   });
 }
 
+function snapshotTables(db: Database.Database): Record<string, unknown[]> {
+  const tables = db
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+       ORDER BY name`,
+    )
+    .all() as {name: string}[];
+  const snapshot: Record<string, unknown[]> = {};
+  for (const table of tables) {
+    snapshot[table.name] = db
+      .prepare(
+        `SELECT rowid AS crumb_rowid, * FROM "${table.name}" ORDER BY rowid`,
+      )
+      .all();
+  }
+  return snapshot;
+}
+
+function savedRowByImportKey(
+  db: Database.Database,
+  importKey: string,
+): SavedRow {
+  const row = savedRows(db).find(item => item.import_key === importKey);
+  if (row === undefined) throw new Error('expected a saved row');
+  return row;
+}
+
+function dayMacroTotals(db: Database.Database): unknown[] {
+  return db
+    .prepare(
+      `SELECT food_day, SUM(kcal) AS kcal, SUM(protein_g) AS protein,
+         SUM(carbs_g) AS carbs, SUM(fat_g) AS fat
+       FROM log_entries
+       WHERE deleted_at IS NULL
+       GROUP BY food_day
+       ORDER BY food_day`,
+    )
+    .all();
+}
+
+function withTempDir<T>(run: (dir: string) => T): T {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'crumb-import-'));
+  try {
+    return run(dir);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+function mixedExportSource(): Database.Database {
+  const db = memoryMain();
+  const report = importHistory({
+    db,
+    csv: csvOf([
+      validRecord('export-1', {
+        name: 'Dal One',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+        kcal: '250',
+        protein: '12',
+        carbs: '30',
+        fat: '8',
+      }),
+      validRecord('export-2', {
+        name: 'Roti Two',
+        eaten_at: '',
+        kcal: '',
+        protein: '',
+        carbs: '30',
+        fat: '',
+      }),
+      validRecord('export-3', {
+        name: 'Rice Three',
+        eaten_at: '2026-12-28T01:30:00Z',
+        kcal: '100',
+        protein: '5',
+        carbs: '',
+        fat: '',
+      }),
+    ]),
+    clock: new FixedClock(),
+  });
+  if (report.added !== 3) throw new Error('expected three imported rows');
+  db.prepare(
+    "UPDATE log_entries SET import_key = NULL WHERE import_key = 'history:export-2'",
+  ).run();
+  return db;
+}
+
 function insertManual(
   db: Database.Database,
   id: string,
@@ -177,6 +271,7 @@ describe('importHistory field mapping', () => {
       rows: 1,
       added: 1,
       already_there: 0,
+      times_filled: 0,
       bad_rows: [],
       day_totals: [],
     });
@@ -352,6 +447,7 @@ describe('importHistory repeat and bad rows', () => {
       rows: 1,
       added: 0,
       already_there: 1,
+      times_filled: 0,
       bad_rows: [],
       day_totals: [],
     });
@@ -496,5 +592,329 @@ describe('importHistory errors', () => {
     expect(() => importHistory({db, csv: '', clock: new FixedClock()})).toThrow(
       /no header row/,
     );
+  });
+});
+
+describe('importHistory times and dedupe', () => {
+  it('reads eaten_at offsets and keeps a blank time null', () => {
+    const db = memoryMain();
+    const csv = csvOf([
+      validRecord('time-1', {eaten_at: '2026-12-27T08:00:00+05:30'}),
+      validRecord('time-2', {eaten_at: ''}),
+      validRecord('time-3', {eaten_at: '2026-12-27T02:30:00Z'}),
+      validRecord('time-4', {eaten_at: '2026-12-27T08:00:00.500-03:30'}),
+    ]);
+    const report = importHistory({db, csv, clock: new FixedClock()});
+    expect(report.added).toBe(4);
+    expect(report.bad_rows).toEqual([]);
+    expect(savedRows(db).map(row => row.eaten_at)).toEqual([
+      '2026-12-27T08:00:00+05:30',
+      null,
+      '2026-12-27T02:30:00Z',
+      '2026-12-27T08:00:00.500-03:30',
+    ]);
+  });
+
+  it('imports a file without the eaten_at column', () => {
+    const db = memoryMain();
+    const csv = writeCsv([
+      ['date', 'meal', 'name', 'record_id'],
+      ['2026-12-27', 'lunch', 'Dal', 'no-time-column'],
+    ]);
+    const report = importHistory({db, csv, clock: new FixedClock()});
+    expect(report.bad_rows).toEqual([]);
+    expect(report.added).toBe(1);
+    expect(onlyRow(db).eaten_at).toBeNull();
+  });
+
+  it('reports times without an offset and invalid times as bad rows', () => {
+    const db = memoryMain();
+    const csv = csvOf([
+      validRecord('good-time', {eaten_at: '2026-12-27T08:00:00+05:30'}),
+      validRecord('bad-time-1', {eaten_at: '2026-12-27T08:00:00'}),
+      validRecord('bad-time-2', {eaten_at: '2026-12-27T25:00:00+05:30'}),
+      validRecord('bad-time-3', {eaten_at: '2026-02-30T08:00:00Z'}),
+      validRecord('bad-time-4', {eaten_at: 'tomorrow'}),
+    ]);
+    const blocked = importHistory({db, csv, clock: new FixedClock()});
+    expect(blocked.rows).toBe(5);
+    expect(blocked.added).toBe(0);
+    expect(blocked.bad_rows).toHaveLength(4);
+    for (const bad of blocked.bad_rows) {
+      expect(bad.reason).toContain('eaten_at');
+    }
+    expect(savedRows(db)).toHaveLength(0);
+
+    const skipped = importHistory({
+      db,
+      csv,
+      clock: new FixedClock(),
+      skipBad: true,
+    });
+    expect(skipped.added).toBe(1);
+    expect(skipped.bad_rows).toHaveLength(4);
+    expect(onlyRow(db).eaten_at).toBe('2026-12-27T08:00:00+05:30');
+  });
+
+  it('leaves every table unchanged when an export goes into the same database', () => {
+    const db = mixedExportSource();
+    withTempDir(dir => {
+      exportAll({main: db, dir});
+      const csv = fs.readFileSync(path.join(dir, 'food.csv'), 'utf8');
+      const before = snapshotTables(db);
+      const report = importHistory({
+        db,
+        csv,
+        clock: new FixedClock('2026-12-30T10:00:00+05:30'),
+      });
+      expect(report).toEqual({
+        rows: 3,
+        added: 0,
+        already_there: 3,
+        times_filled: 0,
+        bad_rows: [],
+        day_totals: [],
+      });
+      expect(snapshotTables(db)).toEqual(before);
+    });
+  });
+
+  it('round-trips an export into an empty database and a repeat adds nothing', () => {
+    const original = mixedExportSource();
+    withTempDir(dir => {
+      exportAll({main: original, dir});
+      const csv = fs.readFileSync(path.join(dir, 'food.csv'), 'utf8');
+      const empty = memoryMain();
+      const first = importHistory({
+        db: empty,
+        csv,
+        clock: new FixedClock(),
+      });
+      expect(first.added).toBe(3);
+      expect(first.already_there).toBe(0);
+      expect(first.times_filled).toBe(0);
+      expect(first.bad_rows).toEqual([]);
+      expect(first.day_totals).toEqual([]);
+      expect(dayMacroTotals(empty)).toEqual(dayMacroTotals(original));
+
+      const originalTimes = savedRows(original)
+        .filter(row => row.deleted_at === null)
+        .map(row => ({name: row.name, eaten_at: row.eaten_at}))
+        .sort((left, right) => left.name.localeCompare(right.name));
+      const importedTimes = savedRows(empty)
+        .map(row => ({name: row.name, eaten_at: row.eaten_at}))
+        .sort((left, right) => left.name.localeCompare(right.name));
+      expect(importedTimes).toEqual(originalTimes);
+      expect(importedTimes.some(row => row.eaten_at === null)).toBe(true);
+      expect(
+        importedTimes.some(row => row.eaten_at === '2026-12-28T01:30:00Z'),
+      ).toBe(true);
+
+      const beforeRepeat = snapshotTables(empty);
+      const second = importHistory({
+        db: empty,
+        csv,
+        clock: new FixedClock('2026-12-30T10:00:00+05:30'),
+      });
+      expect(second).toEqual({
+        rows: 3,
+        added: 0,
+        already_there: 3,
+        times_filled: 0,
+        bad_rows: [],
+        day_totals: [],
+      });
+      expect(snapshotTables(empty)).toEqual(beforeRepeat);
+    });
+  });
+
+  it('imports a new entry ID once and skips the repeat by import key', () => {
+    const db = memoryMain();
+    const csv = csvOf([
+      validRecord('entry:missing0001', {
+        eaten_at: '2026-12-27T08:00:00+05:30',
+      }),
+    ]);
+    const first = importHistory({db, csv, clock: new FixedClock()});
+    expect(first.added).toBe(1);
+    expect(onlyRow(db).import_key).toBe('history:entry:missing0001');
+
+    const before = snapshotTables(db);
+    const second = importHistory({db, csv, clock: new FixedClock()});
+    expect(second).toEqual({
+      rows: 1,
+      added: 0,
+      already_there: 1,
+      times_filled: 0,
+      bad_rows: [],
+      day_totals: [],
+    });
+    expect(snapshotTables(db)).toEqual(before);
+  });
+
+  it('skips a deleted entry ID and does not fill its time', () => {
+    const db = memoryMain();
+    importHistory({
+      db,
+      csv: csvOf([validRecord('deleted-1')]),
+      clock: new FixedClock(),
+    });
+    const row = onlyRow(db);
+    db.prepare('UPDATE log_entries SET deleted_at = ? WHERE id = ?').run(
+      new Date(FIXED_NOW).toISOString(),
+      row.id,
+    );
+    const before = snapshotTables(db);
+    const report = importHistory({
+      db,
+      csv: csvOf([
+        validRecord(row.id, {
+          name: 'Changed',
+          eaten_at: '2026-12-27T10:00:00+05:30',
+        }),
+      ]),
+      clock: new FixedClock('2026-12-30T10:00:00+05:30'),
+      fillTimes: true,
+    });
+    expect(report.added).toBe(0);
+    expect(report.already_there).toBe(1);
+    expect(report.times_filled).toBe(0);
+    expect(savedRows(db)).toHaveLength(1);
+    expect(snapshotTables(db)).toEqual(before);
+  });
+
+  it('fills a time when the entry ID already exists', () => {
+    const db = memoryMain();
+    importHistory({
+      db,
+      csv: csvOf([
+        validRecord('entry:seedtime01', {name: 'Seed', eaten_at: ''}),
+      ]),
+      clock: new FixedClock(),
+    });
+    const before = onlyRow(db);
+    const fillClock = new FixedClock('2026-12-30T10:00:00+05:30');
+    const report = importHistory({
+      db,
+      csv: csvOf([
+        validRecord(before.id, {
+          name: 'Changed',
+          eaten_at: '2026-12-27T02:30:00Z',
+        }),
+      ]),
+      clock: fillClock,
+      fillTimes: true,
+    });
+    expect(report).toMatchObject({
+      added: 0,
+      already_there: 1,
+      times_filled: 1,
+      bad_rows: [],
+    });
+    expect(onlyRow(db)).toEqual({
+      ...before,
+      eaten_at: '2026-12-27T02:30:00Z',
+      updated_at: fillClock.now().toISOString(),
+    });
+  });
+
+  it('does not change times without fillTimes and fills only a null live time', () => {
+    const db = memoryMain();
+    importHistory({
+      db,
+      csv: csvOf([
+        validRecord('fill-null', {name: 'Original Null', eaten_at: ''}),
+        validRecord('fill-set', {
+          name: 'Original Set',
+          eaten_at: '2026-12-27T06:00:00+05:30',
+        }),
+        validRecord('fill-deleted', {
+          name: 'Original Deleted',
+          eaten_at: '',
+        }),
+      ]),
+      clock: new FixedClock(),
+    });
+    db.prepare(
+      'UPDATE log_entries SET deleted_at = ? WHERE import_key = ?',
+    ).run(new Date(FIXED_NOW).toISOString(), 'history:fill-deleted');
+    const beforeNull = savedRowByImportKey(db, 'history:fill-null');
+    const beforeSet = savedRowByImportKey(db, 'history:fill-set');
+    const beforeDeleted = savedRowByImportKey(db, 'history:fill-deleted');
+    const csv = csvOf([
+      validRecord('fill-null', {
+        name: 'Changed Null',
+        kcal: '999',
+        eaten_at: '2026-12-27T02:30:00-08:00',
+      }),
+      validRecord('fill-set', {
+        name: 'Changed Set',
+        kcal: '999',
+        eaten_at: '2026-12-27T09:00:00+05:30',
+      }),
+      validRecord('fill-deleted', {
+        name: 'Changed Deleted',
+        kcal: '999',
+        eaten_at: '2026-12-27T10:00:00+05:30',
+      }),
+    ]);
+
+    const noFillSnapshot = snapshotTables(db);
+    const noFill = importHistory({
+      db,
+      csv,
+      clock: new FixedClock('2026-12-30T10:00:00+05:30'),
+    });
+    expect(noFill).toMatchObject({
+      added: 0,
+      already_there: 3,
+      times_filled: 0,
+    });
+    expect(snapshotTables(db)).toEqual(noFillSnapshot);
+
+    const fillClock = new FixedClock('2026-12-30T10:00:00+05:30');
+    const filled = importHistory({
+      db,
+      csv,
+      clock: fillClock,
+      fillTimes: true,
+    });
+    expect(filled).toMatchObject({
+      rows: 3,
+      added: 0,
+      already_there: 3,
+      times_filled: 1,
+      bad_rows: [],
+    });
+    expect(savedRowByImportKey(db, 'history:fill-null')).toEqual({
+      ...beforeNull,
+      eaten_at: '2026-12-27T02:30:00-08:00',
+      updated_at: fillClock.now().toISOString(),
+    });
+    expect(savedRowByImportKey(db, 'history:fill-set')).toEqual(beforeSet);
+    expect(savedRowByImportKey(db, 'history:fill-deleted')).toEqual(
+      beforeDeleted,
+    );
+  });
+
+  it('keeps the day totals check when an existing row is skipped', () => {
+    const db = memoryMain();
+    importHistory({
+      db,
+      csv: csvOf([validRecord('day-skip-1', {name: 'Kept', kcal: '100'})]),
+      clock: new FixedClock(),
+    });
+    const report = importHistory({
+      db,
+      csv: csvOf([
+        validRecord('day-skip-1', {name: 'Kept', kcal: '100'}),
+        validRecord('day-skip-2', {name: 'Added', kcal: '50'}),
+      ]),
+      clock: new FixedClock(),
+    });
+    expect(report.added).toBe(1);
+    expect(report.already_there).toBe(1);
+    expect(report.day_totals).toEqual([]);
+    expect(savedRows(db)).toHaveLength(2);
   });
 });

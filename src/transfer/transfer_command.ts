@@ -11,7 +11,7 @@ import type {ImportReport} from './import_history.ts';
 import {importLearned} from './import_learned.ts';
 
 const USAGE = [
-  'Usage: node src/transfer/transfer_command.ts history <csv> [--dry-run] [--skip-bad]',
+  'Usage: node src/transfer/transfer_command.ts history <csv> [--dry-run] [--skip-bad] [--fill-times]',
   '       node src/transfer/transfer_command.ts learned <json>',
   '       node src/transfer/transfer_command.ts export <dir>',
 ].join('\n');
@@ -22,6 +22,7 @@ interface HistoryArgs {
   readonly file: string;
   readonly dryRun: boolean;
   readonly skipBad: boolean;
+  readonly fillTimes: boolean;
 }
 
 function printUsage(): void {
@@ -43,14 +44,16 @@ function parseHistoryArgs(args: readonly string[]): HistoryArgs | null {
   let file: string | null = null;
   let dryRun = false;
   let skipBad = false;
+  let fillTimes = false;
   for (const arg of args) {
     if (arg === '--dry-run') dryRun = true;
     else if (arg === '--skip-bad') skipBad = true;
+    else if (arg === '--fill-times') fillTimes = true;
     else if (arg.startsWith('--')) return null;
     else if (file === null) file = arg;
     else return null;
   }
-  return file === null ? null : {file, dryRun, skipBad};
+  return file === null ? null : {file, dryRun, skipBad, fillTimes};
 }
 
 function runRolledBack(
@@ -58,10 +61,11 @@ function runRolledBack(
   csv: string,
   clock: Clock,
   skipBad: boolean,
+  fillTimes: boolean,
 ): ImportReport {
   let report: ImportReport | null = null;
   const action = db.transaction(() => {
-    report = importHistory({db, csv, clock, skipBad});
+    report = importHistory({db, csv, clock, skipBad, fillTimes});
     throw new DryRunRollback();
   });
   try {
@@ -88,8 +92,14 @@ function runHistory(
   const db = openDatabase(path.join(dataDir, 'main.db'), 'main');
   try {
     const report = parsed.dryRun
-      ? runRolledBack(db, csv, clock, parsed.skipBad)
-      : importHistory({db, csv, clock, skipBad: parsed.skipBad});
+      ? runRolledBack(db, csv, clock, parsed.skipBad, parsed.fillTimes)
+      : importHistory({
+          db,
+          csv,
+          clock,
+          skipBad: parsed.skipBad,
+          fillTimes: parsed.fillTimes,
+        });
     console.log(JSON.stringify(report, null, 2));
     if (report.bad_rows.length > 0 && !parsed.skipBad) {
       process.exitCode = 1;
