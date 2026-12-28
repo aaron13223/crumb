@@ -34,3 +34,4 @@ Self-hosted food log for one user: food search, log, water, recipes and goals. R
 
 - Add each important change to `CHANGELOG.md`, below "Unreleased", in the same commit.
 - Use Semantic Versioning. `CONTRIBUTING.md` has the release steps.
+- Each push to `main` is a release. It has a new version, a changelog section, a tag and a GitHub release.
