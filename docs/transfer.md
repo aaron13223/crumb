@@ -5,7 +5,7 @@ Run these commands in the project folder. Make a backup before an import.
 ## Food history
 
 ```sh
-node src/transfer/transfer_command.ts history <csv> [--dry-run] [--skip-bad]
+node src/transfer/transfer_command.ts history <csv> [--dry-run] [--skip-bad] [--fill-times]
 ```
 
 The first row of the CSV file has the column names. Each other row is one food entry.
@@ -16,6 +16,7 @@ The first row of the CSV file has the column names. Each other row is one food e
 | `meal`                                      | `breakfast`, `lunch`, `snack` or `dinner`. Necessary         |
 | `name`                                      | The name of the food. This column is necessary               |
 | `record_id`                                 | An ID that is different for each row. Necessary              |
+| `eaten_at`                                  | The time with an offset: `2026-01-31T13:05:00+05:30`         |
 | `brand`                                     | The brand. Crumb adds it to the name                         |
 | `quantity`, `unit`, `grams`                 | The amount                                                   |
 | `kcal`                                      | The kcal value of the full amount                            |
@@ -30,7 +31,10 @@ The first row of the CSV file has the column names. Each other row is one food e
 - If you do not know a value, leave the cell empty. Do not write 0.
 - With `--dry-run`, Crumb shows the report but writes nothing. The report has the day totals before and after the import.
 - If a row is not correct, Crumb writes no rows. With `--skip-bad`, Crumb writes the other rows.
-- If you import the same file again, Crumb does not add the entries again. It uses `record_id` to find them.
+- If you import the same file again, Crumb does not add the entries again. It uses `record_id` to find them. This applies also to the `food.csv` of an export.
+- With `--fill-times`, Crumb writes the time of a known entry if the entry has no time. It changes no other value. The report shows the number as `times_filled`.
+
+To add old entries through the API, see [Add many old entries](api.md#add-many-old-entries).
 
 ## Learned names
 

@@ -428,7 +428,7 @@ export function importLog(
           work.rowIds = [deps.water.add(work.water).id];
         } else {
           // One group connects all rows of one imported entry.
-          const group = newId('entry');
+          const group = newId('group');
           const entries = work.plan.entries.map(entry => ({
             ...entry,
             log_group: group,

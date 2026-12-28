@@ -574,7 +574,7 @@ describe('importLog writes and learning', () => {
     expect(rows[0]?.log_group).toBe(rows[1]?.log_group);
     expect(rows[2]?.log_group).not.toBeNull();
     expect(rows[2]?.log_group).not.toBe(rows[0]?.log_group);
-    expect(rows.every(row => row.logged_from === null)).toBe(true);
+    expect(rows.map(row => row.logged_from)).toEqual([meal.id, meal.id, null]);
     const storedMealRows = main
       .prepare(
         'SELECT row_id FROM import_rows WHERE client_id = ? ORDER BY position',

@@ -29,6 +29,7 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `search_food`    | `GET /api/foods/search`                        | Find foods                               |
 | `get_item`       | `GET /api/items/{id}`, `GET /api/items`        | Read one item, or list one kind          |
 | `log_food`       | `POST /api/log/food`                           | Log 1 to 15 foods                        |
+| (none)           | `POST /api/log/import`                         | Add up to 500 old entries                |
 | `log_water`      | `POST /api/log/water`                          | Log water                                |
 | `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry                 |
 | `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day           |
@@ -84,6 +85,39 @@ A copy of a full day keeps the clock time of each food and water entry. A time t
 ## Meal subtotals
 
 Each day in the answer of `get_log` has `meals`, with the nutrients and the first and last time of each meal. A snack before a meal and a snack after it are two blocks. Entries without a time are in a block without times. A filter does not change the subtotals.
+
+## Add many old entries
+
+`POST /api/log/import` adds up to 500 food and water entries in one call. There is no MCP tool for it.
+
+```json
+{
+  "dry_run": true,
+  "entries": [
+    {
+      "client_id": "old-log-1",
+      "food_day": "2026-01-31",
+      "meal": "lunch",
+      "name": "Tomato soup",
+      "nutrients": {"kcal": 90}
+    },
+    {
+      "client_id": "old-log-2",
+      "eaten_at": "2026-01-31T14:00:00+05:30",
+      "water": {"amount": 1, "unit": "glass"}
+    }
+  ]
+}
+```
+
+- `client_id` is your own ID of the entry. If you send the same entry again, the status is `already_there`, also if the entry is deleted. If the contents are different, the entry has an error.
+- `food_day` or `eaten_at` is necessary. If a food has no `eaten_at`, `meal` is also necessary, and the time stays `null`.
+- The food fields are the same as in `log_food`. At most 50 entries can have `words` without a `food_key`, because each search takes time.
+- Crumb writes all entries or none. The answer shows all problems together, with at most three candidates for each entry that is not sure.
+- `dry_run: true` gives the same report and writes nothing.
+- Crumb learns names from this call only with `learn: true`.
+
+The server does not answer other requests while it does the import. In a test, 500 entries with 50 searches took approximately 1.5 seconds.
 
 ## Food keys
 

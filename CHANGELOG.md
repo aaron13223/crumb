@@ -4,6 +4,19 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+You can add many old entries in one call, and an import of your own export adds no duplicates.
+
+### Added
+
+- `POST /api/log/import` adds up to 500 food and water entries. It writes all entries or none, and a second call with the same `client_id` adds nothing. `dry_run` shows the report first.
+- The history import reads the column `eaten_at`. The option `--fill-times` writes the time of known entries that have none.
+
+### Fixed
+
+- The history import finds the entries of an export from the same database. Before, it added them again.
+
 ## [0.4.0] - 2026-12-28
 
 You can change the meal times and the start of the food day, and each logged item can have its own time.
@@ -97,7 +110,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/aaron13223/crumb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/aaron13223/crumb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aaron13223/crumb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aaron13223/crumb/compare/v0.1.0...v0.2.0
