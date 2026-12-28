@@ -25,6 +25,7 @@ import {
 } from '../log/log_rows.ts';
 import type {LogRow, OrderKey} from '../log/log_rows.ts';
 import {normalizeText} from '../text/normalize.ts';
+import {mealSubtotals} from './meal_subtotals.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDERSCORE_TOKEN = 'qzxjunderscoreqzxj';
@@ -235,14 +236,33 @@ export class SqliteHistoryService implements HistoryService {
     const entries = this.liveFoodRows(foodDay, foodDay)
       .sort(compareLogRows)
       .map(toLogEntry);
+    return this.summaryOf(foodDay, entries, this.liveWaterTotal(foodDay));
+  }
+
+  private summaryOf(
+    foodDay: string,
+    entries: readonly LogEntry[],
+    waterMl: number | null,
+  ): DaySummary {
     return {
       food_day: foodDay,
       entry_count: entries.length,
       total: sumNutrients(
         entries.map(entry => ({name: entry.name, nutrients: entry.nutrients})),
       ),
-      water_ml: this.liveWaterTotal(foodDay),
+      water_ml: waterMl,
       goals: this.goals.forDay(foodDay),
+    };
+  }
+
+  private logDayOf(
+    foodDay: string,
+    entries: readonly LogEntry[],
+    waterMl: number | null,
+  ): LogDay {
+    return {
+      ...this.summaryOf(foodDay, entries, waterMl),
+      meals: mealSubtotals(entries),
     };
   }
 
@@ -314,17 +334,44 @@ export class SqliteHistoryService implements HistoryService {
     const summaryDays = [...new Set([...touchedDays, ...waterOnlyDays])].sort(
       compareText,
     );
-    const days: LogDay[] = summaryDays.map(foodDay => ({
-      ...this.day(foodDay),
-      meals: [],
-    }));
+    const foodByDay = new Map<string, LogEntry[]>();
+    for (const row of this.liveFoodRowsForDays(summaryDays).sort(
+      compareLogRows,
+    )) {
+      const entry = toLogEntry(row);
+      const list = foodByDay.get(entry.food_day) ?? [];
+      list.push(entry);
+      foodByDay.set(entry.food_day, list);
+    }
+    const waterRows = this.waterRowsForDays(summaryDays, includeDeleted);
+    const liveWaterByDay = new Map<string, number[]>();
+    for (const row of waterRows) {
+      if (row.deleted_at !== null) continue;
+      const list = liveWaterByDay.get(row.food_day) ?? [];
+      list.push(row.ml);
+      liveWaterByDay.set(row.food_day, list);
+    }
+    const days: LogDay[] = summaryDays.map(foodDay =>
+      this.logDayOf(
+        foodDay,
+        foodByDay.get(foodDay) ?? [],
+        this.waterTotal(liveWaterByDay.get(foodDay)),
+      ),
+    );
 
     const waterDays = new Set(touchedDays);
     if (cursor !== undefined) waterDays.delete(cursor.food_day);
     if (!filtered && cursor === undefined) {
       for (const day of waterOnlyDays) waterDays.add(day);
     }
-    const water = this.waterForDays([...waterDays], includeDeleted);
+    const water = waterRows
+      .filter(
+        row =>
+          waterDays.has(row.food_day) &&
+          (includeDeleted || row.deleted_at === null),
+      )
+      .sort(compareWaterRows)
+      .map(toWaterEntry);
 
     return {
       from,
@@ -378,19 +425,9 @@ export class SqliteHistoryService implements HistoryService {
       if (view === 'day') {
         const day = period.from;
         const entries = foodByDay.get(day) ?? [];
-        days.push({
-          food_day: day,
-          entry_count: entries.length,
-          total: sumNutrients(
-            entries.map(entry => ({
-              name: entry.name,
-              nutrients: entry.nutrients,
-            })),
-          ),
-          water_ml: this.waterTotal(waterByDay.get(day)),
-          goals: this.goals.forDay(day),
-          meals: [],
-        });
+        days.push(
+          this.logDayOf(day, entries, this.waterTotal(waterByDay.get(day))),
+        );
       }
     }
     return {
@@ -559,20 +596,30 @@ export class SqliteHistoryService implements HistoryService {
       .all(...params) as LogRow[];
   }
 
-  private waterForDays(
+  private liveFoodRowsForDays(days: readonly string[]): LogRow[] {
+    if (days.length === 0) return [];
+    const placeholders = days.map(() => '?').join(', ');
+    return this.db
+      .prepare(
+        `SELECT ${LOG_SELECT} FROM log_entries
+         WHERE food_day IN (${placeholders}) AND deleted_at IS NULL`,
+      )
+      .all(...days) as LogRow[];
+  }
+
+  private waterRowsForDays(
     days: readonly string[],
     includeDeleted: boolean,
-  ): WaterEntry[] {
+  ): WaterRow[] {
     if (days.length === 0) return [];
     const placeholders = days.map(() => '?').join(', ');
     const deletedClause = includeDeleted ? '' : ' AND deleted_at IS NULL';
-    const rows = this.db
+    return this.db
       .prepare(
         `SELECT ${WATER_SELECT} FROM water_entries
          WHERE food_day IN (${placeholders})${deletedClause}`,
       )
       .all(...days) as WaterRow[];
-    return rows.sort(compareWaterRows).map(toWaterEntry);
   }
 
   private liveWaterTotal(foodDay: string): number | null {
