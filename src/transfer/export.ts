@@ -69,8 +69,14 @@ export interface ExportOptions {
   readonly main: Database.Database;
   readonly restaurants?: Database.Database | null;
   readonly dir: string;
-  /** The image folder. It is not copied yet. */
+  /** The source image folder. When set, `exportAll` copies the large WebP files. */
   readonly imagesDir?: string | null;
+}
+
+/** What `exportAll` wrote. */
+export interface ExportResult {
+  readonly imagesWritten: number;
+  readonly imagesMissing: number;
 }
 
 interface LogRow {
@@ -746,14 +752,14 @@ function crumbJson(
   const imageRows = main
     .prepare(
       `SELECT id, width, height, bytes, caption, created_at, updated_at,
-         deleted_at
-       FROM images ORDER BY rowid`,
+             deleted_at
+           FROM images ORDER BY rowid`,
     )
     .all() as ImageRow[];
   const imageLinks = main
     .prepare(
       `SELECT target_id, image_id, position
-       FROM image_links ORDER BY target_id, position`,
+           FROM image_links ORDER BY target_id, position`,
     )
     .all() as ImageLinkRow[];
   const rowIdsByClient = new Map<string, string[]>();
@@ -820,13 +826,65 @@ function writeExportFiles(
   }
 }
 
+function liveImageIds(main: Database.Database): string[] {
+  const ids = main
+    .prepare('SELECT id FROM images WHERE deleted_at IS NULL ORDER BY rowid')
+    .pluck()
+    .all();
+  return ids.filter((id): id is string => typeof id === 'string');
+}
+
+function largeImageName(id: string): string {
+  if (!id.startsWith('image:')) {
+    throw new Error(`Image ID ${id} must start with "image:".`);
+  }
+  return `${id.slice('image:'.length)}.webp`;
+}
+
+function writeExportImages(
+  sourceDir: string,
+  destDir: string,
+  ids: readonly string[],
+): ExportResult {
+  fs.mkdirSync(destDir, {recursive: true, mode: 0o700});
+  fs.chmodSync(destDir, 0o700);
+  let imagesWritten = 0;
+  let imagesMissing = 0;
+  const pending: {temp: string; final: string}[] = [];
+  try {
+    for (const id of ids) {
+      const name = largeImageName(id);
+      const source = path.join(sourceDir, name);
+      const final = path.join(destDir, name);
+      if (!fs.existsSync(source) || !fs.statSync(source).isFile()) {
+        imagesMissing++;
+        continue;
+      }
+      const temp = path.join(destDir, `.${name}.${process.pid}.tmp`);
+      pending.push({temp, final});
+      fs.rmSync(temp, {recursive: true, force: true});
+      fs.copyFileSync(source, temp);
+      fs.chmodSync(temp, 0o600);
+      fs.renameSync(temp, final);
+      imagesWritten++;
+    }
+  } finally {
+    for (const file of pending) {
+      if (fs.existsSync(file.temp)) fs.rmSync(file.temp, {force: true});
+    }
+  }
+  return {imagesWritten, imagesMissing};
+}
+
 /**
- * Writes `food.csv`, `daily.csv` and `crumb.json` to `dir`. CSV files contain
- * live rows only. The JSON also contains deleted rows, with the mark `deleted`. Tokens
- * and repeat keys are never exported. Each file is written to a temporary name
- * and then renamed.
+ * Writes `food.csv`, `daily.csv` and `crumb.json` to `dir`. When `imagesDir`
+ * is set, it also copies the large WebP file of each live image to `images/`.
+ * CSV files contain live rows only. The JSON also contains deleted rows, with
+ * the mark `deleted`. Tokens and repeat keys are never exported. Each file is
+ * written to a temporary name and then renamed. The result gives the image
+ * counts.
  */
-export function exportAll(options: ExportOptions): void {
+export function exportAll(options: ExportOptions): ExportResult {
   const entries = selectMainRows(options.main);
   const water = selectWaterRows(options.main);
   const crumb = crumbJson(options.main, entries, water, options.restaurants);
@@ -835,4 +893,11 @@ export function exportAll(options: ExportOptions): void {
     {name: 'daily.csv', content: dailyCsv(entries, water)},
     {name: 'crumb.json', content: `${JSON.stringify(crumb, null, 2)}\n`},
   ]);
+  const sourceImages = options.imagesDir;
+  if (sourceImages === undefined || sourceImages === null) {
+    return {imagesWritten: 0, imagesMissing: 0};
+  }
+  const ids = liveImageIds(options.main);
+  if (ids.length === 0) return {imagesWritten: 0, imagesMissing: 0};
+  return writeExportImages(sourceImages, path.join(options.dir, 'images'), ids);
 }

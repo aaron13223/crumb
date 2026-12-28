@@ -6,6 +6,9 @@ import path from 'node:path';
 /** Name of the manifest file at the root of a backup folder. */
 export const MANIFEST_FILE = 'manifest.json';
 
+/** Name of the shared image folder next to the backup folders. */
+export const IMAGE_FOLDER = 'images';
+
 /** The databases that a backup can contain. */
 export const BACKUP_DATABASES = ['main.db', 'restaurants.db'] as const;
 
@@ -32,15 +35,26 @@ export interface BackupPlainFileInfo {
   readonly sha256: string;
 }
 
+/** Size and hash of one backed-up image file. */
+export interface BackupImageFileInfo {
+  readonly size: number;
+  readonly sha256: string;
+}
+
 /** Contents of `manifest.json`: when the backup ran and what it contains. */
 export interface BackupManifest {
   readonly created_at: string;
   readonly databases: Readonly<Partial<Record<BackupDatabase, BackupFileInfo>>>;
   readonly files?: Readonly<Partial<Record<BackupFile, BackupPlainFileInfo>>>;
+  /** Image files in the shared image folder, by file name. */
+  readonly images?: Readonly<Record<string, BackupImageFileInfo>>;
+  /** Image file names that were absent when the backup ran. */
+  readonly missing_images?: readonly string[];
 }
 
 const BACKUP_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
 const SHA256 = /^[0-9a-f]{64}$/;
+const IMAGE_NAME = /^[a-z0-9]+(?:\.preview)?\.webp$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -58,6 +72,18 @@ export function backupTimestamp(date: Date): string {
 /** True when `name` looks like a backup folder made by `backup.ts`. */
 export function isBackupName(name: string): boolean {
   return BACKUP_NAME.test(name);
+}
+
+/** File names of the large and preview WebP files of one image ID. */
+export function imageFileNames(id: string): readonly [string, string] {
+  if (!id.startsWith('image:')) {
+    throw new Error(`Image ID ${id} must start with "image:".`);
+  }
+  const stem = id.slice('image:'.length);
+  if (!/^[a-z0-9]+$/.test(stem)) {
+    throw new Error(`Image ID ${id} has an invalid form.`);
+  }
+  return [`${stem}.webp`, `${stem}.preview.webp`];
 }
 
 /** SHA-256 of a file as lower-case hex. */
@@ -108,6 +134,13 @@ function parsePlainFileInfo(name: string, value: unknown): BackupPlainFileInfo {
   return {size, sha256};
 }
 
+function parseImageName(file: string, name: unknown): string {
+  if (typeof name !== 'string' || !IMAGE_NAME.test(name)) {
+    throw new Error(`Backup manifest ${file} names an invalid image file.`);
+  }
+  return name;
+}
+
 /** Reads and checks the shape of `manifest.json` in a backup folder. */
 export function readManifest(folder: string): BackupManifest {
   const file = path.join(folder, MANIFEST_FILE);
@@ -143,19 +176,51 @@ export function readManifest(folder: string): BackupManifest {
     throw new Error(`Backup manifest ${file} does not include main.db.`);
   }
 
-  const base = {created_at: raw['created_at'], databases};
-  if (raw['files'] === undefined) return base;
-  if (!isRecord(raw['files'])) {
-    throw new Error(`Backup manifest ${file} has an invalid files object.`);
+  let files: Partial<Record<BackupFile, BackupPlainFileInfo>> | undefined;
+  if (raw['files'] !== undefined) {
+    if (!isRecord(raw['files'])) {
+      throw new Error(`Backup manifest ${file} has an invalid files object.`);
+    }
+    files = {};
+    for (const [name, info] of Object.entries(raw['files'])) {
+      if (!(BACKUP_FILES as readonly string[]).includes(name)) {
+        throw new Error(
+          `Backup manifest ${file} names an unknown file: ${name}.`,
+        );
+      }
+      files[name as BackupFile] = parsePlainFileInfo(name, info);
+    }
   }
-  const files: Partial<Record<BackupFile, BackupPlainFileInfo>> = {};
-  for (const [name, info] of Object.entries(raw['files'])) {
-    if (!(BACKUP_FILES as readonly string[]).includes(name)) {
+
+  let images: Record<string, BackupImageFileInfo> | undefined;
+  if (raw['images'] !== undefined) {
+    if (!isRecord(raw['images'])) {
+      throw new Error(`Backup manifest ${file} has an invalid images object.`);
+    }
+    images = {};
+    for (const [name, info] of Object.entries(raw['images'])) {
+      const imageName = parseImageName(file, name);
+      images[imageName] = parsePlainFileInfo(`images.${imageName}`, info);
+    }
+  }
+
+  let missingImages: string[] | undefined;
+  if (raw['missing_images'] !== undefined) {
+    if (!Array.isArray(raw['missing_images'])) {
       throw new Error(
-        `Backup manifest ${file} names an unknown file: ${name}.`,
+        `Backup manifest ${file} has an invalid missing_images list.`,
       );
     }
-    files[name as BackupFile] = parsePlainFileInfo(name, info);
+    missingImages = raw['missing_images'].map(name =>
+      parseImageName(file, name),
+    );
   }
-  return {...base, files};
+
+  return {
+    created_at: raw['created_at'],
+    databases,
+    ...(files === undefined ? {} : {files}),
+    ...(images === undefined ? {} : {images}),
+    ...(missingImages === undefined ? {} : {missing_images: missingImages}),
+  };
 }

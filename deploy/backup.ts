@@ -6,8 +6,10 @@ import Database from 'better-sqlite3';
 import {
   BACKUP_DATABASES,
   BACKUP_FILES,
+  IMAGE_FOLDER,
   MANIFEST_FILE,
   backupTimestamp,
+  imageFileNames,
   isBackupName,
   readManifest,
   sha256File,
@@ -16,6 +18,7 @@ import type {
   BackupDatabase,
   BackupFile,
   BackupFileInfo,
+  BackupImageFileInfo,
   BackupManifest,
   BackupPlainFileInfo,
 } from './backup_manifest.ts';
@@ -35,6 +38,18 @@ export interface BackupOptions {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function fileInfo(file: string): BackupPlainFileInfo {
+  return {size: fs.statSync(file).size, sha256: sha256File(file)};
 }
 
 function countRows(db: Database.Database): Record<string, number> {
@@ -101,10 +116,7 @@ function backupPlainFile(
   }
   fs.copyFileSync(sourcePath, destPath);
   fs.chmodSync(destPath, 0o600);
-  return {
-    size: fs.statSync(destPath).size,
-    sha256: sha256File(destPath),
-  };
+  return fileInfo(destPath);
 }
 
 async function backupDatabase(
@@ -130,25 +142,151 @@ async function backupDatabase(
   };
 }
 
-function isGoodBackup(folder: string): boolean {
+function imageFileNamesFromDatabase(file: string): string[] {
+  const db = new Database(file, {readonly: true, fileMustExist: true});
   try {
-    const manifest = readManifest(folder);
+    const hasTable = db
+      .prepare(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'images'",
+      )
+      .pluck()
+      .get();
+    if (hasTable !== 1) return [];
+    const ids = db.prepare('SELECT id FROM images ORDER BY id').pluck().all();
+    const names = new Set<string>();
+    for (const id of ids) {
+      if (typeof id !== 'string') {
+        throw new Error('Unexpected image ID in the copied database.');
+      }
+      for (const name of imageFileNames(id)) names.add(name);
+    }
+    return [...names].sort();
+  } finally {
+    db.close();
+  }
+}
+
+/** The image hashes that the readable manifests in `outDir` list, by file name. */
+function listedImageHashes(outDir: string): Map<string, Set<string>> {
+  const hashes = new Map<string, Set<string>>();
+  for (const entry of fs.readdirSync(outDir, {withFileTypes: true})) {
+    if (!entry.isDirectory() || !isBackupName(entry.name)) continue;
+    let manifest: BackupManifest;
+    try {
+      manifest = readManifest(path.join(outDir, entry.name));
+    } catch {
+      continue;
+    }
+    for (const [name, info] of Object.entries(manifest.images ?? {})) {
+      const known = hashes.get(name) ?? new Set<string>();
+      known.add(info.sha256);
+      hashes.set(name, known);
+    }
+  }
+  return hashes;
+}
+
+/**
+ * Copies one image file to the shared folder. An image file never changes, so
+ * a shared file with a hash in `listed` is good. Then a different source file
+ * is damaged, and it must not replace the shared file.
+ */
+function copySharedImageFile(
+  source: string,
+  dest: string,
+  listed: ReadonlySet<string>,
+): BackupImageFileInfo | null {
+  const destInfo = isFile(dest) ? fileInfo(dest) : null;
+  if (destInfo !== null && listed.has(destInfo.sha256)) {
+    fs.chmodSync(dest, 0o600);
+    return destInfo;
+  }
+  if (!isFile(source)) return listed.size === 0 ? destInfo : null;
+
+  const sourceInfo = fileInfo(source);
+  if (destInfo !== null && destInfo.sha256 === sourceInfo.sha256) {
+    fs.chmodSync(dest, 0o600);
+    return destInfo;
+  }
+
+  const temp = path.join(
+    path.dirname(dest),
+    `.${path.basename(dest)}.${process.pid}.tmp`,
+  );
+  try {
+    fs.rmSync(temp, {recursive: true, force: true});
+    fs.copyFileSync(source, temp);
+    fs.chmodSync(temp, 0o600);
+    const copiedInfo = fileInfo(temp);
+    if (
+      copiedInfo.size !== sourceInfo.size ||
+      copiedInfo.sha256 !== sourceInfo.sha256
+    ) {
+      throw new Error(`Copied image file ${temp} does not match ${source}.`);
+    }
+    if (fs.existsSync(dest) && !isFile(dest)) {
+      fs.rmSync(dest, {recursive: true, force: true});
+    }
+    fs.renameSync(temp, dest);
+    return copiedInfo;
+  } finally {
+    if (fs.existsSync(temp)) fs.rmSync(temp, {recursive: true, force: true});
+  }
+}
+
+function backupImages(
+  dataDir: string,
+  outDir: string,
+  names: readonly string[],
+): {images: Record<string, BackupImageFileInfo>; missing: string[]} {
+  const sharedDir = path.join(outDir, IMAGE_FOLDER);
+  const images: Record<string, BackupImageFileInfo> = {};
+  const missing: string[] = [];
+  if (names.length > 0) {
+    fs.mkdirSync(sharedDir, {recursive: true, mode: 0o700});
+    fs.chmodSync(sharedDir, 0o700);
+  }
+  const listed = listedImageHashes(outDir);
+  for (const name of names) {
+    const info = copySharedImageFile(
+      path.join(dataDir, IMAGE_FOLDER, name),
+      path.join(sharedDir, name),
+      listed.get(name) ?? new Set(),
+    );
+    if (info === null) missing.push(name);
+    else images[name] = info;
+  }
+  return {images, missing};
+}
+
+/** True when a backup folder is complete and its shared images have the listed sizes. */
+export function isGoodBackup(folder: string): boolean {
+  try {
+    const backupFolder = path.resolve(folder);
+    const manifest = readManifest(backupFolder);
     for (const [name, info] of Object.entries(manifest.databases)) {
       if (info === undefined) continue;
-      const file = path.join(folder, name);
+      const file = path.join(backupFolder, name);
       if (!fs.existsSync(file) || fs.statSync(file).size !== info.size) {
         return false;
       }
     }
     for (const [name, info] of Object.entries(manifest.files ?? {})) {
       if (info === undefined) continue;
-      const file = path.join(folder, name);
+      const file = path.join(backupFolder, name);
       if (
         !fs.existsSync(file) ||
         !fs.statSync(file).isFile() ||
         fs.statSync(file).size !== info.size ||
         sha256File(file) !== info.sha256
       ) {
+        return false;
+      }
+    }
+    const sharedDir = path.join(path.dirname(backupFolder), IMAGE_FOLDER);
+    for (const [name, info] of Object.entries(manifest.images ?? {})) {
+      const file = path.join(sharedDir, name);
+      if (!isFile(file) || fs.statSync(file).size !== info.size) {
         return false;
       }
     }
@@ -184,26 +322,60 @@ function chooseKept(names: readonly string[]): Set<string> {
   return keep;
 }
 
+function sharedImageReferences(outDir: string): Set<string> | null {
+  const references = new Set<string>();
+  const entries = fs.readdirSync(outDir, {withFileTypes: true});
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name === IMAGE_FOLDER) continue;
+    let manifest: BackupManifest;
+    try {
+      manifest = readManifest(path.join(outDir, entry.name));
+    } catch {
+      return null;
+    }
+    for (const name of Object.keys(manifest.images ?? {})) {
+      references.add(name);
+    }
+  }
+  return references;
+}
+
 /** Deletes backups outside the 14 daily and 8 weekly retention, never the last good one. */
 export function pruneBackups(outDir: string): void {
+  const resolved = path.resolve(outDir);
+  if (!fs.existsSync(resolved)) return;
   const good = fs
-    .readdirSync(outDir, {withFileTypes: true})
+    .readdirSync(resolved, {withFileTypes: true})
     .filter(entry => entry.isDirectory() && isBackupName(entry.name))
     .map(entry => entry.name)
-    .filter(name => isGoodBackup(path.join(outDir, name)))
+    .filter(name => isGoodBackup(path.join(resolved, name)))
     .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
-  if (good.length <= 1) return;
-  const keep = chooseKept(good);
-  let remaining = good.length;
-  for (const name of good) {
-    if (keep.has(name)) continue;
-    if (remaining <= 1) break;
-    fs.rmSync(path.join(outDir, name), {recursive: true, force: true});
-    remaining--;
+  if (good.length > 1) {
+    const keep = chooseKept(good);
+    let remaining = good.length;
+    for (const name of good) {
+      if (keep.has(name)) continue;
+      if (remaining <= 1) break;
+      fs.rmSync(path.join(resolved, name), {recursive: true, force: true});
+      remaining--;
+    }
+  }
+
+  const references = sharedImageReferences(resolved);
+  if (references === null) return;
+  const sharedDir = path.join(resolved, IMAGE_FOLDER);
+  if (!fs.existsSync(sharedDir) || !fs.statSync(sharedDir).isDirectory()) {
+    return;
+  }
+  for (const entry of fs.readdirSync(sharedDir, {withFileTypes: true})) {
+    if (!entry.isFile() || entry.name.startsWith('.')) continue;
+    if (references.has(entry.name)) continue;
+    fs.rmSync(path.join(sharedDir, entry.name), {force: true});
   }
 }
 
-/** Copies the databases to a new timestamped folder and prunes old backups. */
+/** Copies the databases, data files and images to a new timestamped folder and prunes old backups. */
 export async function runBackup(options: BackupOptions): Promise<string> {
   const dataDir = path.resolve(options.dataDir);
   const outDir = path.resolve(options.outDir);
@@ -237,16 +409,26 @@ export async function runBackup(options: BackupOptions): Promise<string> {
         path.join(tempDir, source.name),
       );
     }
+
+    const copiedMain = path.join(tempDir, 'main.db');
+    const imageNames = imageFileNamesFromDatabase(copiedMain);
+    const imageResult = backupImages(dataDir, outDir, imageNames);
+
     const files: Partial<Record<BackupFile, BackupPlainFileInfo>> = {};
     for (const name of BACKUP_FILES) {
       const source = path.join(dataDir, name);
       if (!fs.existsSync(source)) continue;
       files[name] = backupPlainFile(source, path.join(tempDir, name));
     }
+
     const manifest: BackupManifest = {
       created_at: now.toISOString(),
       databases,
       files,
+      images: imageResult.images,
+      ...(imageResult.missing.length === 0
+        ? {}
+        : {missing_images: imageResult.missing}),
     };
     const manifestPath = path.join(tempDir, MANIFEST_FILE);
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, {
@@ -284,6 +466,10 @@ function runCli(argv: readonly string[]): void {
   runBackup({dataDir, outDir})
     .then(dir => {
       console.log(`Backup written to ${dir}.`);
+      const missing = readManifest(dir).missing_images ?? [];
+      if (missing.length > 0) {
+        console.log(`Missing image files: ${missing.join(', ')}.`);
+      }
     })
     .catch(error => {
       console.error(`error: ${errorMessage(error)}`);
