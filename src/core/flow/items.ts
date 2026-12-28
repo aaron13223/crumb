@@ -10,6 +10,7 @@ import {isCatalogKey} from '../../schemas/common.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {ListQuery} from '../contracts/items.ts';
 import type {CrumbDeps} from './flow_types.ts';
+import {fillImageItem, fillImages} from './image_links.ts';
 
 function kindOfId(id: string): string {
   const colon = id.indexOf(':');
@@ -118,6 +119,22 @@ function getList(deps: CrumbDeps, input: GetItemInput): GetItemOutput {
   return {menu_items: page.items, total: page.total};
 }
 
+function withItemImages(deps: CrumbDeps, output: GetItemOutput): GetItemOutput {
+  if (output.own_foods !== undefined) {
+    return {...output, own_foods: fillImages(deps, output.own_foods)};
+  }
+  if (output.recipes !== undefined) {
+    return {...output, recipes: fillImages(deps, output.recipes)};
+  }
+  if (output.saved_meals !== undefined) {
+    return {...output, saved_meals: fillImages(deps, output.saved_meals)};
+  }
+  if (output.entry !== undefined) {
+    return {...output, entry: fillImageItem(deps, output.entry)};
+  }
+  return output;
+}
+
 /** Reads one item by the kind of its ID, or lists one kind. */
 export function getItem(deps: CrumbDeps, input: GetItemInput): GetItemOutput {
   if (input.id !== undefined && input.list !== undefined) {
@@ -126,11 +143,12 @@ export function getItem(deps: CrumbDeps, input: GetItemInput): GetItemOutput {
       'Give id or list, not both. Choose one item or one list.',
     );
   }
-  if (input.id !== undefined) return getById(deps, input.id, input);
+  if (input.id !== undefined)
+    return withItemImages(deps, getById(deps, input.id, input));
   if (input.list === undefined) {
     throw new CrumbError('invalid_input', 'Give id or list.');
   }
-  return getList(deps, input);
+  return withItemImages(deps, getList(deps, input));
 }
 
 function removeOrRestore(
