@@ -700,8 +700,7 @@ function writePlans(
 function withLogGroups(plans: readonly ItemPlan[]): ItemPlan[] {
   return plans.map(plan => {
     if (plan.entries.length === 0) return plan;
-    // The ID helper has no group kind. Use the entry kind.
-    const logGroup = newId('entry');
+    const logGroup = newId('group');
     return {
       ...plan,
       entries: plan.entries.map(entry => ({...entry, log_group: logGroup})),

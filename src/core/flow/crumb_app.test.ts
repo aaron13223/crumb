@@ -30,7 +30,9 @@ describe('CrumbApp setup and goals', () => {
     const {app} = setupFlow();
     expect(app.getSettings()).toEqual(DEFAULT_USER_SETTINGS);
     expect(app.saveSettings({})).toEqual(DEFAULT_USER_SETTINGS);
-    expect(() => app.saveSettings({day_start: '01:00'})).toThrow(/not ready/);
+    const saved = {...DEFAULT_USER_SETTINGS, day_start: '01:00'};
+    expect(app.saveSettings({day_start: '01:00'})).toEqual(saved);
+    expect(app.getSettings()).toEqual(saved);
   });
 
   it('defaults a goal start date to today and leaves old days alone', () => {

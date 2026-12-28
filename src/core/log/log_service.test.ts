@@ -107,7 +107,7 @@ describe('SqliteLogService.add and get', () => {
       log_group: string | null;
     };
     expect(copiedRow.logged_from).toBe('meal:testmeal01');
-    expect(copiedRow.log_group).toMatch(/^entry:[a-z0-9]{10}$/);
+    expect(copiedRow.log_group).toMatch(/^group:[a-z0-9]{10}$/);
     expect(copiedRow.log_group).not.toBe('group12345');
   });
 

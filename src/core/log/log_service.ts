@@ -140,10 +140,10 @@ export class SqliteLogService implements LogService {
       const now = this.clock.now().toISOString();
       const groups = new Map<string, string>();
       const newGroup = (group: string | null): string => {
-        if (group === null) return newId('entry');
+        if (group === null) return newId('group');
         const made = groups.get(group);
         if (made !== undefined) return made;
-        const id = newId('entry');
+        const id = newId('group');
         groups.set(group, id);
         return id;
       };

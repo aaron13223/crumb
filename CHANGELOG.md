@@ -4,6 +4,21 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+You can change the meal times and the start of the food day, and each logged item can have its own time.
+
+### Added
+
+- Settings for the meal times and the start of the food day: `GET` and `PUT /api/settings`, and the MCP tool `save_settings`. The defaults are the same as before.
+- An item of `log_food` can have its own `food_day`, `eaten_at` and `meal`. The answer has `days` and `item_assumed`.
+- Each day of `get_log` has `meals`: the nutrients and the first and last time of each meal.
+- Crumb keeps the saved meal of each logged entry (`logged_from`), and one ID for all entries of one logged item (`log_group`). Old entries have no such values. `crumb.json` contains them and the settings.
+
+### Changed
+
+- A copy of a full day keeps the clock time of each entry. A time that is later than now becomes `null`. Before, a copy to today gave each food the present time, and the water kept the date of the old day.
+
 ## [0.3.0] - 2026-12-28
 
 The search reads more types of requests, and AI agents get a starter skill.
@@ -82,7 +97,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/aaron13223/crumb/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/aaron13223/crumb/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/aaron13223/crumb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/aaron13223/crumb/releases/tag/v0.1.0

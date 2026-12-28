@@ -14,22 +14,31 @@
 
 ## Food day, time and meal
 
-The food day can be different from the calendar date. For example, a snack at 01:30 can be part of the day before. The client decides, because the client knows the user.
+The food day can be different from the calendar date. For example, a snack at 01:30 can be part of the day before.
 
-- The client can send `food_day`, `eaten_at` and `meal`. Crumb uses these values.
-- Without `food_day`, Crumb uses the calendar date of `eaten_at` in the time zone of the settings.
+- The client can send `food_day`, `eaten_at` and `meal`. These values always win.
+- Without `food_day`, Crumb uses `eaten_at` and the start of the food day.
 - Without `eaten_at`, Crumb uses the current time for today. For a different day, the time stays blank.
-- Without `meal`, Crumb uses the hour. If the entry has no time, `meal` is necessary.
+- Without `meal`, Crumb uses the meal times. If the entry has no time, `meal` is necessary.
 - The result shows each value that Crumb assumed.
 - A new time does not move an entry to a different day. Send `food_day` to move it.
 
-| Hour          | Meal      |
-| ------------- | --------- |
-| 05:00 - 10:59 | Breakfast |
-| 11:00 - 15:59 | Lunch     |
-| 16:00 - 18:59 | Snack     |
-| 19:00 - 23:59 | Dinner    |
-| 00:00 - 04:59 | Snack     |
+### Settings of the user
+
+`save_settings` or `PUT /api/settings` changes these settings. An empty call of `save_settings` shows them. A change applies immediately, to new entries only.
+
+- `day_start` is the local time when a new food day starts. The default is `00:00`. With `04:00`, a snack at 01:30 is part of the day before.
+- `meal_times` is the full list of meal starts. The last meal of the list continues past midnight until the first start. Only snack can have more than one start.
+
+These are the default meal times:
+
+| Start | Meal      |
+| ----- | --------- |
+| 00:00 | Snack     |
+| 05:00 | Breakfast |
+| 11:00 | Lunch     |
+| 16:00 | Snack     |
+| 19:00 | Dinner    |
 
 ## Own foods
 
