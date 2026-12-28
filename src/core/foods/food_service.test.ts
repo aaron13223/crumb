@@ -2,20 +2,99 @@ import {describe, expect, it} from 'vitest';
 import {
   FIXED_NOW,
   FixedClock,
+  foodItem,
   memoryMain,
+  nutrients,
 } from '../../../tests/fixtures/core.ts';
+import type {FoodItem} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
+import type {FoodLookup, Replacements} from '../contracts/food_lookup.ts';
 import {SqliteFoodService} from './food_service.ts';
 
 const ISO_NOW = new Date(FIXED_NOW).toISOString();
+const CATALOG_KEY = 'demo:1';
 
-function setup(): {
+class TestReplacements implements Replacements {
+  private readonly db: ReturnType<typeof memoryMain>;
+  private readonly forced = new Map<string, string | null>();
+
+  constructor(db: ReturnType<typeof memoryMain>) {
+    this.db = db;
+  }
+
+  ownKeyFor(catalogKey: string): string | null {
+    if (this.forced.has(catalogKey)) {
+      return this.forced.get(catalogKey) ?? null;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT id FROM own_foods
+         WHERE replaces = ? AND deleted_at IS NULL
+         ORDER BY rowid LIMIT 1`,
+      )
+      .get(catalogKey) as {readonly id: string} | undefined;
+    return row === undefined ? null : row.id;
+  }
+
+  keysOf(foodKey: string): readonly string[] {
+    return [foodKey];
+  }
+
+  force(catalogKey: string, ownKey: string | null): void {
+    this.forced.set(catalogKey, ownKey);
+  }
+}
+
+interface SetupOptions {
+  readonly foods?: FoodItem[];
+  readonly lookup?: FoodLookup;
+}
+
+function setup(options: SetupOptions = {}): {
   clock: FixedClock;
+  db: ReturnType<typeof memoryMain>;
+  foods: FoodItem[];
+  replacements: TestReplacements;
   service: SqliteFoodService;
 } {
   const db = memoryMain();
   const clock = new FixedClock();
-  return {clock, service: new SqliteFoodService(db, clock)};
+  const foods = options.foods ?? [];
+  const replacements = new TestReplacements(db);
+  const lookup: FoodLookup = options.lookup ?? {
+    get: key => foods.find(food => food.food_key === key) ?? null,
+  };
+  return {
+    clock,
+    db,
+    foods,
+    replacements,
+    service: new SqliteFoodService(db, clock, {foods: lookup, replacements}),
+  };
+}
+
+function catalogFood(changes: Partial<FoodItem> = {}): FoodItem {
+  return foodItem({
+    food_key: CATALOG_KEY,
+    kind: 'catalog',
+    name: 'Dal',
+    aliases: ['Dal', 'Lentils'],
+    brand: 'Demo Brand',
+    basis: 'per_100g',
+    serving_grams: 150,
+    nutrients: nutrients({kcal: 110, protein_g: 6, carbs_g: 15}),
+    serving_weights: [{unit: 'katori', grams: 150}],
+    estimate: false,
+    flags: ['dry_values', 'blocked', 'deleted', 'dry_values'],
+    ...changes,
+  });
+}
+
+function ownFoodCount(db: ReturnType<typeof memoryMain>): number {
+  const row = db.prepare('SELECT COUNT(*) AS count FROM own_foods').get() as {
+    readonly count: number;
+  };
+  return row.count;
 }
 
 function getError(action: () => unknown): CrumbError {
@@ -286,5 +365,302 @@ describe('SqliteFoodService', () => {
     expect(omitted).toEqual([]);
     expect(service.get('recipe:abc')).toBeNull();
     expect(service.get('own:missing')).toBeNull();
+  });
+});
+
+describe('SqliteFoodService catalog copy', () => {
+  it('copies a catalog food and removes blocked and deleted flags', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const copied = service.save({copy_from: CATALOG_KEY});
+
+    expect(copied.id).toMatch(/^own:[a-z0-9]{10}$/);
+    expect(copied.name).toBe('Dal (copy)');
+    expect(copied.aliases).toEqual(['Lentils']);
+    expect(copied.brand).toBe('Demo Brand');
+    expect(copied.basis).toBe('per_100g');
+    expect(copied.serving_grams).toBe(150);
+    expect(copied.nutrients.kcal).toBe(110);
+    expect(copied.serving_weights).toEqual([{unit: 'katori', grams: 150}]);
+    expect(copied.flags).toEqual(['dry_values']);
+    expect(copied.replaces).toBeNull();
+    expect(copied.deleted).toBe(false);
+
+    const item = service.get(copied.id);
+    expect(item?.flags).toEqual(['dry_values']);
+  });
+
+  it('uses the catalog name when the copy replaces that food', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const copied = service.save({
+      copy_from: CATALOG_KEY,
+      replaces: CATALOG_KEY,
+    });
+    expect(copied.name).toBe('Dal');
+    expect(copied.replaces).toBe(CATALOG_KEY);
+    expect(copied.flags).toEqual(['dry_values']);
+  });
+
+  it('lets the caller change the name and clear the copied flags', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const copied = service.save({
+      copy_from: CATALOG_KEY,
+      name: 'Home dal',
+      flags: [],
+    });
+    expect(copied.name).toBe('Home dal');
+    expect(copied.flags).toEqual([]);
+  });
+
+  it('reports an unknown catalog food for copy_from', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const error = getError(() => service.save({copy_from: 'demo:missing'}));
+    expect(error.code).toBe('not_found');
+    expect(error.message).toContain('demo:missing');
+  });
+
+  it('stores the present key when an old catalog key is copied', () => {
+    const present = catalogFood({food_key: 'demo:2', name: 'Dal new'});
+    const lookup: FoodLookup = {
+      get: key => (key === 'demo:old' ? present : null),
+    };
+    const {service} = setup({lookup});
+    const copied = service.save({
+      copy_from: 'demo:old',
+      replaces: 'demo:old',
+    });
+    expect(copied.name).toBe('Dal new');
+    expect(copied.replaces).toBe('demo:2');
+  });
+});
+
+describe('SqliteFoodService flags', () => {
+  it('stores flags without repeats and gives them back', () => {
+    const {service} = setup();
+    const food = service.save({
+      name: 'Dal',
+      flags: ['dry_values', 'dry_values', 'manual'],
+    });
+    expect(food.flags).toEqual(['dry_values', 'manual']);
+    expect(service.view(food.id).flags).toEqual(['dry_values', 'manual']);
+    expect(service.get(food.id)?.flags).toEqual(['dry_values', 'manual']);
+  });
+
+  it('keeps flags on an edit without flags and clears them with []', () => {
+    const {service} = setup();
+    const food = service.save({name: 'Dal', flags: ['dry_values']});
+    const kept = service.save({id: food.id, name: 'Dal hot'});
+    expect(kept.flags).toEqual(['dry_values']);
+    const cleared = service.save({id: food.id, flags: []});
+    expect(cleared.flags).toEqual([]);
+    const changed = service.save({id: food.id, flags: ['manual']});
+    expect(changed.flags).toEqual(['manual']);
+  });
+
+  it('rejects deleted and blocked flags on create, copy and edit', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const created = service.save({name: 'Dal'});
+    for (const flag of ['deleted', 'blocked']) {
+      expect(
+        getError(() => service.save({name: 'New', flags: [flag]})).code,
+      ).toBe('invalid_input');
+      expect(
+        getError(() => service.save({copy_from: CATALOG_KEY, flags: [flag]}))
+          .code,
+      ).toBe('invalid_input');
+      expect(
+        getError(() => service.save({id: created.id, flags: [flag]})).code,
+      ).toBe('invalid_input');
+    }
+    expect(service.view(created.id).flags).toEqual([]);
+  });
+
+  it('adds deleted to a FoodItem and keeps stored flags in OwnFood', () => {
+    const {service} = setup();
+    const food = service.save({name: 'Dal', flags: ['dry_values']});
+    service.remove(food.id);
+    expect(service.view(food.id).flags).toEqual(['dry_values']);
+    expect(service.get(food.id)?.flags).toEqual(['dry_values', 'deleted']);
+    service.restore(food.id);
+    expect(service.get(food.id)?.flags).toEqual(['dry_values']);
+  });
+
+  it('keeps a copied dry_values flag until the client sends flags []', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const copied = service.save({copy_from: CATALOG_KEY});
+    expect(service.get(copied.id)?.flags).toEqual(['dry_values']);
+    const edited = service.save({id: copied.id, name: 'Dal hot'});
+    expect(edited.flags).toEqual(['dry_values']);
+    const cleared = service.save({id: copied.id, flags: []});
+    expect(cleared.flags).toEqual([]);
+  });
+
+  it('copies the flags of an own food but not its replaces', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const source = service.save({
+      name: 'Dal',
+      flags: ['dry_values'],
+      replaces: CATALOG_KEY,
+    });
+    const copied = service.save({copy_from: source.id});
+    expect(copied.flags).toEqual(['dry_values']);
+    expect(copied.replaces).toBeNull();
+    expect(copied.name).toBe('Dal (copy)');
+  });
+});
+
+describe('SqliteFoodService replaces', () => {
+  it('stores the present catalog key on create and allows null', () => {
+    const present = catalogFood({food_key: 'demo:2'});
+    const lookup: FoodLookup = {
+      get: key => (key === 'demo:old' ? present : null),
+    };
+    const {service} = setup({lookup});
+    const food = service.save({name: 'Dal', replaces: 'demo:old'});
+    expect(food.replaces).toBe('demo:2');
+    const plain = service.save({name: 'Plain', replaces: null});
+    expect(plain.replaces).toBeNull();
+  });
+
+  it('reports an unknown replaces food as not_found', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const error = getError(() =>
+      service.save({name: 'Dal', replaces: 'demo:missing'}),
+    );
+    expect(error.code).toBe('not_found');
+    expect(error.message).toContain('demo:missing');
+  });
+
+  it('rejects a replaces key that is not a catalog key', () => {
+    const {service} = setup();
+    const own = service.save({name: 'Dal'});
+    const error = getError(() =>
+      service.save({name: 'Other dal', replaces: own.id}),
+    );
+    expect(error.code).toBe('not_found');
+    expect(error.message).toContain(own.id);
+  });
+
+  it('names the other own food when a conflict comes from ownKeyFor', () => {
+    const {db, service} = setup({foods: [catalogFood()]});
+    const first = service.save({name: 'Other Dal', replaces: CATALOG_KEY});
+    const error = getError(() =>
+      service.save({name: 'Second Dal', replaces: CATALOG_KEY}),
+    );
+    expect(error).toBeInstanceOf(CrumbError);
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toContain('Other Dal');
+    expect(error.message).toContain(first.id);
+    expect(error.message).toContain(CATALOG_KEY);
+    expect(error.message).toMatch(/edit/i);
+    expect(error.message).toMatch(/delete/i);
+    expect(error.message).toContain('replaces to null');
+    expect(ownFoodCount(db)).toBe(1);
+  });
+
+  it('catches the unique index on create and names the other food', () => {
+    const {service, replacements} = setup({foods: [catalogFood()]});
+    service.save({name: 'First Dal', replaces: CATALOG_KEY});
+    replacements.force(CATALOG_KEY, null);
+    const error = getError(() =>
+      service.save({name: 'Second Dal', replaces: CATALOG_KEY}),
+    );
+    expect(error).toBeInstanceOf(CrumbError);
+    expect(error.message).toContain('First Dal');
+    expect(error.message).toContain(CATALOG_KEY);
+  });
+
+  it('catches the unique index on edit and keeps the old row', () => {
+    const {service, replacements} = setup({foods: [catalogFood()]});
+    service.save({name: 'First Dal', replaces: CATALOG_KEY});
+    replacements.force(CATALOG_KEY, null);
+    const second = service.save({name: 'Second Dal'});
+    const error = getError(() =>
+      service.save({id: second.id, replaces: CATALOG_KEY}),
+    );
+    expect(error).toBeInstanceOf(CrumbError);
+    expect(error.message).toContain('First Dal');
+    expect(service.view(second.id).replaces).toBeNull();
+  });
+
+  it('edits other fields when the replaced food has left the catalog', () => {
+    const foods = [catalogFood()];
+    const {service} = setup({foods});
+    const food = service.save({name: 'Dal', replaces: CATALOG_KEY});
+    foods.splice(0, 1);
+    const edited = service.save({id: food.id, name: 'Dal hot'});
+    expect(edited.name).toBe('Dal hot');
+    expect(edited.replaces).toBe(CATALOG_KEY);
+    // A client can send the whole food back.
+    const same = service.save({id: food.id, replaces: CATALOG_KEY});
+    expect(same.replaces).toBe(CATALOG_KEY);
+  });
+
+  it('sets and clears replaces on edit and resolves old keys', () => {
+    const present = catalogFood({food_key: 'demo:2'});
+    const lookup: FoodLookup = {
+      get: key => (key === 'demo:old' ? present : null),
+    };
+    const {service} = setup({lookup});
+    const food = service.save({name: 'Dal'});
+    const set = service.save({id: food.id, replaces: 'demo:old'});
+    expect(set.replaces).toBe('demo:2');
+    const cleared = service.save({id: food.id, replaces: null});
+    expect(cleared.replaces).toBeNull();
+  });
+
+  it('reports an unknown replaces food on edit as not_found', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const food = service.save({name: 'Dal'});
+    const error = getError(() =>
+      service.save({id: food.id, replaces: 'demo:missing'}),
+    );
+    expect(error.code).toBe('not_found');
+    expect(service.view(food.id).replaces).toBeNull();
+  });
+
+  it('checks replaces on copy and sets an explicit replaces', () => {
+    const second = catalogFood({food_key: 'demo:2', name: 'Rice'});
+    const {service} = setup({foods: [catalogFood(), second]});
+    const first = service.save({name: 'Other Dal', replaces: CATALOG_KEY});
+    const conflict = getError(() =>
+      service.save({copy_from: CATALOG_KEY, replaces: CATALOG_KEY}),
+    );
+    expect(conflict).toBeInstanceOf(CrumbError);
+    expect(conflict.message).toContain('Other Dal');
+    const copied = service.save({
+      copy_from: CATALOG_KEY,
+      replaces: 'demo:2',
+    });
+    expect(copied.name).toBe('Dal');
+    expect(copied.replaces).toBe('demo:2');
+    expect(service.view(first.id).replaces).toBe(CATALOG_KEY);
+  });
+});
+
+describe('SqliteFoodService restore conflicts', () => {
+  it('gives a CrumbError when the place is taken and changes nothing', () => {
+    const {service} = setup({foods: [catalogFood()]});
+    const first = service.save({name: 'First Dal', replaces: CATALOG_KEY});
+    service.remove(first.id);
+    const second = service.save({name: 'Second Dal', replaces: CATALOG_KEY});
+    const error = getError(() => service.restore(first.id));
+    expect(error).toBeInstanceOf(CrumbError);
+    expect(error.message).toContain('Second Dal');
+    expect(error.message).toContain(CATALOG_KEY);
+    expect(service.view(first.id).deleted).toBe(true);
+    expect(service.view(second.id).deleted).toBe(false);
+  });
+
+  it('catches the unique index on restore and keeps the food deleted', () => {
+    const {service, replacements} = setup({foods: [catalogFood()]});
+    const first = service.save({name: 'First Dal', replaces: CATALOG_KEY});
+    service.remove(first.id);
+    const second = service.save({name: 'Second Dal', replaces: CATALOG_KEY});
+    replacements.force(CATALOG_KEY, null);
+    const error = getError(() => service.restore(first.id));
+    expect(error).toBeInstanceOf(CrumbError);
+    expect(error.message).toContain('Second Dal');
+    expect(service.view(first.id).deleted).toBe(true);
+    expect(service.view(second.id).deleted).toBe(false);
   });
 });
