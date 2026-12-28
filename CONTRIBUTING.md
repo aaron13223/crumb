@@ -15,7 +15,7 @@
 5. Run `npm run check`.
 6. Open a pull request. Write what you changed and why.
 
-The Git hook runs `npm run check` before each commit. The GitHub workflow starts only when a maintainer starts it.
+The Git hook runs `npm run check` before each commit. One test measures the search speed. It can fail when the computer is busy. Then run the check again. The GitHub workflow starts only when a maintainer starts it.
 
 | Command                | Function                                  |
 | ---------------------- | ----------------------------------------- |

@@ -71,7 +71,9 @@ This does not change the log.
    docker compose -f deploy/compose.yaml build
    ```
 3. If the changelog says that a new catalog is necessary, build it before you
-   start the new server. The old server can read the new catalog.
+   start the new server. The old server can read the new catalog. The build
+   reads `sources.yaml` in the data folder. If you update from version 0.1.0,
+   write this file first. See [Catalog build](#catalog-build).
    ```sh
    docker compose -f deploy/compose.yaml run --rm --no-deps \
      --entrypoint node crumb src/catalog/build_command.ts

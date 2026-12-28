@@ -68,6 +68,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `recipe:<id>`, `meal:<id>`                   | A recipe, a saved meal |
 | `menu:<restaurant>/<item>/<size>`            | A size of a menu item  |
 
+The key of a USDA food can change in a new release. The old key then finds the same food. See [Food sources](food-sources.md#usda).
+
 ## Repeated calls
 
 Send `repeat_key` in the body, or the `Idempotency-Key` header with REST. Crumb keeps a key for 24 hours.

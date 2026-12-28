@@ -37,6 +37,7 @@ sources:
 
 - A relative path starts at the folder of `sources.yaml`.
 - `name`, `version`, `license`, `attribution` and `url` are optional. A client can read them with `GET /api/sources` or the MCP tool `list_sources`.
+- `food_count` in the answer is the number of foods that the search can find. It does not include blocked foods.
 - The order of the list is the priority. If two foods are an equal match, the food from the first source comes first. See [Search](search.md).
 - To use a different list, add `--sources <file>`. To change the output folder, add `--dir <folder>`.
 - Only one build can run at a time. If a build fails, the old catalog stays.
