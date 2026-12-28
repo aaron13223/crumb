@@ -1,5 +1,6 @@
 /** @fileoverview Own foods: create, edit, copy, remove, restore and lookup. */
 import type Database from 'better-sqlite3';
+import {isCatalogKey} from '../../schemas/common.ts';
 import type {
   FoodKind,
   Nutrients,
@@ -32,17 +33,43 @@ interface OwnFoodRow {
   readonly source_url: string | null;
   readonly source_note: string | null;
   readonly replaces: string | null;
+  readonly flags_json: string;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
 }
 
+interface CopySource {
+  readonly name: string;
+  readonly aliases: readonly string[];
+  readonly brand: string | null;
+  readonly basis: 'per_100g' | 'per_serving';
+  readonly serving_grams: number | null;
+  readonly nutrients: Nutrients;
+  readonly serving_weights: readonly ServingWeight[];
+  readonly estimate: boolean;
+  readonly flags: readonly string[];
+  readonly source_url: string | null;
+  readonly source_note: string | null;
+}
+
 const SELECT_OWN_FOOD = `
   SELECT id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
          serving_weights_json, estimate, source_url, source_note, replaces,
-         created_at, updated_at, deleted_at
+         flags_json, created_at, updated_at, deleted_at
   FROM own_foods
 `;
+
+function uniqueStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    if (seen.has(value)) continue;
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
+}
 
 function parseStrings(json: string): string[] {
   const value: unknown = JSON.parse(json);
@@ -70,6 +97,27 @@ function parseNutrients(json: string): Nutrients {
   return withNutrients(unknownNutrients(), value as NutrientsInput);
 }
 
+function normalizeFlags(flags: readonly string[]): string[] {
+  for (const flag of flags) {
+    if (flag === 'deleted' || flag === 'blocked') {
+      throw new CrumbError(
+        'invalid_input',
+        `Remove "${flag}" from flags. Crumb sets deleted and blocked itself.`,
+      );
+    }
+  }
+  return uniqueStrings(flags);
+}
+
+function isUniqueReplacesError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as Error & {readonly code?: unknown}).code;
+  return (
+    code === 'SQLITE_CONSTRAINT_UNIQUE' &&
+    error.message.includes('own_foods.replaces')
+  );
+}
+
 function rowToOwnFood(row: OwnFoodRow): OwnFood {
   return {
     food_key: row.id,
@@ -82,7 +130,7 @@ function rowToOwnFood(row: OwnFoodRow): OwnFood {
     nutrients: parseNutrients(row.nutrients_json),
     serving_weights: parseServingWeights(row.serving_weights_json),
     estimate: row.estimate !== 0,
-    flags: [],
+    flags: uniqueStrings(parseStrings(row.flags_json)),
     source_note: row.source_note,
     id: row.id,
     replaces: row.replaces,
@@ -94,6 +142,7 @@ function rowToOwnFood(row: OwnFoodRow): OwnFood {
 }
 
 function foodToItem(food: OwnFood): FoodItem {
+  const flags = [...food.flags, ...(food.deleted ? ['deleted'] : [])];
   return {
     food_key: food.id,
     kind: 'own',
@@ -105,7 +154,7 @@ function foodToItem(food: OwnFood): FoodItem {
     nutrients: food.nutrients,
     serving_weights: food.serving_weights,
     estimate: food.estimate,
-    flags: food.deleted ? ['deleted'] : [],
+    flags: uniqueStrings(flags),
     source_note: food.source_note,
   };
 }
@@ -146,7 +195,7 @@ export class SqliteFoodService implements FoodService {
   readonly kinds: readonly FoodKind[] = ['own'];
   private readonly db: Database.Database;
   private readonly clock: Clock;
-  protected readonly deps: FoodServiceDeps;
+  private readonly deps: FoodServiceDeps;
 
   constructor(
     db: Database.Database,
@@ -213,11 +262,20 @@ export class SqliteFoodService implements FoodService {
         throw new CrumbError('not_found', `Own food ${id} was not found.`);
       }
       if (row.deleted_at === null) return false;
-      this.db
-        .prepare(
-          'UPDATE own_foods SET deleted_at = NULL, updated_at = ? WHERE id = ?',
-        )
-        .run(this.now(), id);
+      if (row.replaces !== null) {
+        const owner = this.deps.replacements.ownKeyFor(row.replaces);
+        if (owner !== null && owner !== id) {
+          throw this.replacesConflict(owner, row.replaces);
+        }
+      }
+      const now = this.now();
+      this.writeWithReplacesGuard(row.replaces, id, () => {
+        this.db
+          .prepare(
+            'UPDATE own_foods SET deleted_at = NULL, updated_at = ? WHERE id = ?',
+          )
+          .run(now, id);
+      });
       return true;
     })();
   }
@@ -257,35 +315,44 @@ export class SqliteFoodService implements FoodService {
       throw new CrumbError('invalid_input', 'A new own food must have a name.');
     }
     requireName(input.name, 'A new own food must have a name.');
+    const flags = input.flags === undefined ? [] : normalizeFlags(input.flags);
+    const replaces =
+      input.replaces === undefined
+        ? null
+        : this.resolveReplaces(input.replaces, null);
     const id = newId('own');
     const now = this.now();
-    this.db
-      .prepare(
-        `INSERT INTO own_foods
-          (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
-           serving_weights_json, estimate, source_url, source_note, created_at,
-           updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      )
-      .run(
-        id,
-        input.name,
-        JSON.stringify(input.aliases === undefined ? [] : input.aliases),
-        input.brand ?? null,
-        input.basis ?? 'per_100g',
-        input.serving_grams ?? null,
-        JSON.stringify(
-          withNutrients(unknownNutrients(), input.nutrients ?? {}),
-        ),
-        JSON.stringify(
-          input.serving_weights === undefined ? [] : input.serving_weights,
-        ),
-        input.estimate === true ? 1 : 0,
-        input.source_url ?? null,
-        input.source_note ?? null,
-        now,
-        now,
-      );
+    this.writeWithReplacesGuard(replaces, id, () => {
+      this.db
+        .prepare(
+          `INSERT INTO own_foods
+            (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
+             serving_weights_json, estimate, source_url, source_note, replaces,
+             flags_json, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        )
+        .run(
+          id,
+          input.name,
+          JSON.stringify(input.aliases === undefined ? [] : input.aliases),
+          input.brand ?? null,
+          input.basis ?? 'per_100g',
+          input.serving_grams ?? null,
+          JSON.stringify(
+            withNutrients(unknownNutrients(), input.nutrients ?? {}),
+          ),
+          JSON.stringify(
+            input.serving_weights === undefined ? [] : input.serving_weights,
+          ),
+          input.estimate === true ? 1 : 0,
+          input.source_url ?? null,
+          input.source_note ?? null,
+          replaces,
+          JSON.stringify(flags),
+          now,
+          now,
+        );
+    });
     return this.load(id);
   }
 
@@ -304,84 +371,240 @@ export class SqliteFoodService implements FoodService {
     const old = rowToOwnFood(row);
     const name = input.name === undefined ? old.name : input.name;
     requireName(name, 'An own food name cannot be empty.');
-    this.db
-      .prepare(
-        `UPDATE own_foods
-         SET name = ?, aliases_json = ?, brand = ?, basis = ?, serving_grams = ?,
-             nutrients_json = ?, serving_weights_json = ?, estimate = ?,
-             source_url = ?, source_note = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        name,
-        JSON.stringify(
-          input.aliases === undefined ? old.aliases : input.aliases,
-        ),
-        input.brand === undefined ? old.brand : input.brand,
-        input.basis === undefined ? old.basis : input.basis,
-        input.serving_grams === undefined
-          ? old.serving_grams
-          : input.serving_grams,
-        JSON.stringify(withNutrients(old.nutrients, input.nutrients ?? {})),
-        JSON.stringify(
-          input.serving_weights === undefined
-            ? old.serving_weights
-            : input.serving_weights,
-        ),
-        (input.estimate ?? old.estimate) ? 1 : 0,
-        input.source_url === undefined ? old.source_url : input.source_url,
-        input.source_note === undefined ? old.source_note : input.source_note,
-        this.now(),
-        id,
-      );
+    const flags =
+      input.flags === undefined ? old.flags : normalizeFlags(input.flags);
+    const replaces =
+      input.replaces === undefined || input.replaces === old.replaces
+        ? old.replaces
+        : this.resolveReplaces(input.replaces, id);
+    this.writeWithReplacesGuard(replaces, id, () => {
+      this.db
+        .prepare(
+          `UPDATE own_foods
+           SET name = ?, aliases_json = ?, brand = ?, basis = ?,
+               serving_grams = ?, nutrients_json = ?, serving_weights_json = ?,
+               estimate = ?, source_url = ?, source_note = ?, replaces = ?,
+               flags_json = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          name,
+          JSON.stringify(
+            input.aliases === undefined ? old.aliases : input.aliases,
+          ),
+          input.brand === undefined ? old.brand : input.brand,
+          input.basis === undefined ? old.basis : input.basis,
+          input.serving_grams === undefined
+            ? old.serving_grams
+            : input.serving_grams,
+          JSON.stringify(withNutrients(old.nutrients, input.nutrients ?? {})),
+          JSON.stringify(
+            input.serving_weights === undefined
+              ? old.serving_weights
+              : input.serving_weights,
+          ),
+          (input.estimate ?? old.estimate) ? 1 : 0,
+          input.source_url === undefined ? old.source_url : input.source_url,
+          input.source_note === undefined ? old.source_note : input.source_note,
+          replaces,
+          JSON.stringify(flags),
+          this.now(),
+          id,
+        );
+    });
     return this.load(id);
   }
 
-  private copy(input: SaveFoodInput, sourceId: string): OwnFood {
-    requireOwnId(sourceId, 'copy_from');
-    const sourceRow = this.getRow(sourceId);
+  private copy(input: SaveFoodInput, sourceKey: string): OwnFood {
+    if (isOwnId(sourceKey)) return this.copyOwn(input, sourceKey);
+    if (isCatalogKey(sourceKey)) return this.copyCatalog(input, sourceKey);
+    throw new CrumbError(
+      'invalid_input',
+      `copy_from must be an own food or a catalog food key, got "${sourceKey}".`,
+    );
+  }
+
+  private copyOwn(input: SaveFoodInput, sourceKey: string): OwnFood {
+    const sourceRow = this.getRow(sourceKey);
     if (sourceRow === undefined) {
-      throw new CrumbError('not_found', `Own food ${sourceId} was not found.`);
+      throw new CrumbError('not_found', `Own food ${sourceKey} was not found.`);
     }
     const source = rowToOwnFood(sourceRow);
-    const name = input.name ?? `${source.name} (copy)`;
+    return this.insertCopy(
+      input,
+      {
+        name: source.name,
+        aliases: source.aliases,
+        brand: source.brand,
+        basis: source.basis,
+        serving_grams: source.serving_grams,
+        nutrients: source.nutrients,
+        serving_weights: source.serving_weights,
+        estimate: source.estimate,
+        flags: source.flags,
+        source_url: source.source_url,
+        source_note: source.source_note,
+      },
+      `${source.name} (copy)`,
+    );
+  }
+
+  private copyCatalog(input: SaveFoodInput, sourceKey: string): OwnFood {
+    const food = this.deps.foods.get(sourceKey);
+    if (food === null) {
+      throw new CrumbError(
+        'not_found',
+        `Catalog food ${sourceKey} was not found.`,
+      );
+    }
+    const hasReplaces = input.replaces !== undefined && input.replaces !== null;
+    const aliases = food.aliases.filter(alias => alias !== food.name);
+    const flags = uniqueStrings(
+      food.flags.filter(flag => flag !== 'blocked' && flag !== 'deleted'),
+    );
+    return this.insertCopy(
+      input,
+      {
+        name: food.name,
+        aliases,
+        brand: food.brand,
+        basis: food.basis,
+        serving_grams: food.serving_grams,
+        nutrients: food.nutrients,
+        serving_weights: food.serving_weights,
+        estimate: food.estimate,
+        flags,
+        source_url: null,
+        source_note: food.source_note,
+      },
+      hasReplaces ? food.name : `${food.name} (copy)`,
+    );
+  }
+
+  private insertCopy(
+    input: SaveFoodInput,
+    source: CopySource,
+    defaultName: string,
+  ): OwnFood {
+    const name = input.name ?? defaultName;
     requireName(name, 'An own food name cannot be empty.');
+    const flags =
+      input.flags === undefined
+        ? uniqueStrings(source.flags)
+        : normalizeFlags(input.flags);
+    const replaces =
+      input.replaces === undefined
+        ? null
+        : this.resolveReplaces(input.replaces, null);
     const id = newId('own');
     const now = this.now();
-    this.db
-      .prepare(
-        `INSERT INTO own_foods
-          (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
-           serving_weights_json, estimate, source_url, source_note, created_at,
-           updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      )
-      .run(
-        id,
-        name,
-        JSON.stringify(
-          input.aliases === undefined ? source.aliases : input.aliases,
-        ),
-        input.brand === undefined ? source.brand : input.brand,
-        input.basis === undefined ? source.basis : input.basis,
-        input.serving_grams === undefined
-          ? source.serving_grams
-          : input.serving_grams,
-        JSON.stringify(withNutrients(source.nutrients, input.nutrients ?? {})),
-        JSON.stringify(
-          input.serving_weights === undefined
-            ? source.serving_weights
-            : input.serving_weights,
-        ),
-        (input.estimate ?? source.estimate) ? 1 : 0,
-        input.source_url === undefined ? source.source_url : input.source_url,
-        input.source_note === undefined
-          ? source.source_note
-          : input.source_note,
-        now,
-        now,
-      );
+    this.writeWithReplacesGuard(replaces, id, () => {
+      this.db
+        .prepare(
+          `INSERT INTO own_foods
+            (id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
+             serving_weights_json, estimate, source_url, source_note, replaces,
+             flags_json, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        )
+        .run(
+          id,
+          name,
+          JSON.stringify(
+            input.aliases === undefined ? [...source.aliases] : input.aliases,
+          ),
+          input.brand === undefined ? source.brand : input.brand,
+          input.basis === undefined ? source.basis : input.basis,
+          input.serving_grams === undefined
+            ? source.serving_grams
+            : input.serving_grams,
+          JSON.stringify(
+            withNutrients(source.nutrients, input.nutrients ?? {}),
+          ),
+          JSON.stringify(
+            input.serving_weights === undefined
+              ? [...source.serving_weights]
+              : input.serving_weights,
+          ),
+          (input.estimate ?? source.estimate) ? 1 : 0,
+          input.source_url === undefined ? source.source_url : input.source_url,
+          input.source_note === undefined
+            ? source.source_note
+            : input.source_note,
+          replaces,
+          JSON.stringify(flags),
+          now,
+          now,
+        );
+    });
     return this.load(id);
+  }
+
+  private resolveReplaces(
+    value: string | null,
+    ownId: string | null,
+  ): string | null {
+    if (value === null) return null;
+    if (!isCatalogKey(value)) {
+      throw new CrumbError('not_found', `Catalog food ${value} was not found.`);
+    }
+    const food = this.deps.foods.get(value);
+    if (food === null) {
+      throw new CrumbError('not_found', `Catalog food ${value} was not found.`);
+    }
+    const presentKey = food.food_key;
+    const owner = this.deps.replacements.ownKeyFor(presentKey);
+    if (owner !== null && owner !== ownId) {
+      throw this.replacesConflict(owner, presentKey);
+    }
+    return presentKey;
+  }
+
+  private writeWithReplacesGuard(
+    replaces: string | null,
+    ownId: string,
+    write: () => void,
+  ): void {
+    try {
+      write();
+    } catch (error) {
+      if (replaces === null || !isUniqueReplacesError(error)) throw error;
+      throw this.replacesConflict(
+        this.findOtherReplacing(replaces, ownId),
+        replaces,
+      );
+    }
+  }
+
+  private findOtherReplacing(presentKey: string, ownId: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM own_foods
+         WHERE replaces = ? AND deleted_at IS NULL AND id != ?
+         LIMIT 1`,
+      )
+      .get(presentKey, ownId) as {readonly id: string} | undefined;
+    return row === undefined ? null : row.id;
+  }
+
+  private replacesConflict(
+    otherKey: string | null,
+    presentKey: string,
+  ): CrumbError {
+    if (otherKey === null) {
+      return new CrumbError(
+        'invalid_input',
+        `Another own food already replaces ${presentKey}. Edit that food, delete it, or set its replaces to null.`,
+      );
+    }
+    const row = this.getRow(otherKey);
+    const otherName = row?.name ?? this.deps.foods.get(otherKey)?.name ?? null;
+    const label =
+      otherName === null ? otherKey : `"${otherName}" (${otherKey})`;
+    return new CrumbError(
+      'invalid_input',
+      `Own food ${label} already replaces ${presentKey}. Edit that food, delete it, or set its replaces to null.`,
+    );
   }
 
   private load(id: string): OwnFood {

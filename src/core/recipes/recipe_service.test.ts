@@ -11,14 +11,17 @@ import {
 } from '../../../tests/fixtures/core.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
-import type {FoodLookup} from '../contracts/food_lookup.ts';
+import type {FoodLookup, Replacements} from '../contracts/food_lookup.ts';
 import {SqliteRecipeService} from './recipe_service.ts';
 
 const ISO_NOW = new Date(FIXED_NOW).toISOString();
 const FOOD_KEY = 'own:testfood01';
 const OTHER_KEY = 'own:other00001';
 
-function setup(initialFoods: FoodItem[] = [foodItem()]): {
+function setup(
+  initialFoods: FoodItem[] = [foodItem()],
+  replacements: Replacements = noReplacements,
+): {
   clock: FixedClock;
   db: ReturnType<typeof memoryMain>;
   foods: FoodItem[];
@@ -36,7 +39,7 @@ function setup(initialFoods: FoodItem[] = [foodItem()]): {
     },
   };
   const service = new SqliteRecipeService({
-    replacements: noReplacements,
+    replacements,
     db,
     clock,
     foods: lookup,
@@ -882,5 +885,104 @@ describe('recipe full life', () => {
         })
         .map(item => item.food_key),
     ).toContain(created.id);
+  });
+});
+
+describe('SqliteRecipeService refresh replacements', () => {
+  it('uses the replacement food and returns to the catalog food', () => {
+    const catalog = foodItem({
+      food_key: 'demo:1',
+      kind: 'catalog',
+      name: 'Catalog Dal',
+      nutrients: nutrients({kcal: 100, protein_g: 5}),
+    });
+    const own = foodItem({
+      food_key: 'own:replace01',
+      name: 'Home Dal',
+      nutrients: nutrients({kcal: 250, protein_g: 8}),
+    });
+    let replacement: string | null = 'own:replace01';
+    const replacements: Replacements = {
+      ownKeyFor: key => (key === 'demo:1' ? replacement : null),
+      keysOf: key => [key],
+    };
+    const {foods, service} = setup([foodItem(), catalog, own], replacements);
+    const created = service.save({
+      name: 'Dal bowl',
+      ingredients: [{food_key: 'demo:1', amount: 100, unit: 'g'}],
+    }).recipe;
+    expect(created.total.nutrients.kcal).toBe(100);
+
+    const refreshed = service.save({
+      id: created.id,
+      version: 1,
+      refresh_nutrients: true,
+    });
+    expect(refreshed.not_refreshed).toEqual([]);
+    expect(refreshed.changes).toContainEqual({
+      ingredient: 'Catalog Dal',
+      nutrient: 'kcal',
+      before: 100,
+      after: 250,
+    });
+    expect(at(refreshed.recipe.ingredients, 0).food_key).toBe('demo:1');
+    expect(refreshed.recipe.total.nutrients.kcal).toBe(250);
+
+    replacement = null;
+    foods.splice(2, 1);
+    const again = service.save({
+      id: created.id,
+      version: 2,
+      refresh_nutrients: true,
+    });
+    expect(again.not_refreshed).toEqual([]);
+    expect(at(again.recipe.ingredients, 0).food_key).toBe('demo:1');
+    expect(again.recipe.total.nutrients.kcal).toBe(100);
+  });
+
+  it('returns missing and deleted lines in not_refreshed', () => {
+    const dal = foodItem({
+      food_key: 'demo:1',
+      kind: 'catalog',
+      name: 'Catalog Dal',
+      nutrients: nutrients({kcal: 100}),
+    });
+    const rice = foodItem({
+      food_key: 'demo:2',
+      kind: 'catalog',
+      name: 'Catalog Rice',
+      nutrients: nutrients({kcal: 200}),
+    });
+    const {foods, service} = setup([foodItem(), dal, rice]);
+    const created = service.save({
+      name: 'Dal and rice',
+      ingredients: [
+        {food_key: 'demo:1', amount: 100, unit: 'g'},
+        {food_key: 'demo:2', amount: 100, unit: 'g'},
+      ],
+    }).recipe;
+    expect(created.total.nutrients.kcal).toBe(300);
+
+    foods.splice(1, 1);
+    foods[1] = foodItem({
+      food_key: 'demo:2',
+      kind: 'catalog',
+      name: 'Catalog Rice',
+      flags: ['deleted'],
+      nutrients: nutrients({kcal: 999}),
+    });
+    const refreshed = service.save({
+      id: created.id,
+      version: 1,
+      refresh_nutrients: true,
+    });
+    expect(refreshed.changes).toEqual([]);
+    expect(refreshed.not_refreshed).toEqual([
+      {ingredient: 'Catalog Dal', food_key: 'demo:1', reason: 'missing'},
+      {ingredient: 'Catalog Rice', food_key: 'demo:2', reason: 'deleted'},
+    ]);
+    expect(refreshed.recipe.total.nutrients.kcal).toBe(300);
+    expect(at(refreshed.recipe.ingredients, 0).nutrients.kcal).toBe(100);
+    expect(at(refreshed.recipe.ingredients, 1).nutrients.kcal).toBe(200);
   });
 });
