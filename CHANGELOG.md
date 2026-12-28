@@ -4,6 +4,10 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+The catalog can contain more than one food database, and an own food can correct a catalog food.
+
 ### Changed
 
 - **A new catalog is necessary.** The server refuses a catalog from version 0.1.0. Write `sources.yaml`, build the catalog with the new code, and then restart the server. See [Update](deploy/README.md#update).
@@ -50,5 +54,6 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aaron13223/crumb/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/aaron13223/crumb/releases/tag/v0.1.0
