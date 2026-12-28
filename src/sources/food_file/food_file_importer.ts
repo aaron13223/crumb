@@ -23,6 +23,17 @@ import {
 } from '../../core/nutrition/nutrients.ts';
 
 const CHUNK_BYTES = 1 << 20;
+// SQLite INTEGER is a signed 64-bit value. A JavaScript number in this range can
+// become an SQLite integer without a later write error.
+const SQLITE_INT_LIMIT = 2 ** 63;
+
+function isSqliteInteger(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value > -SQLITE_INT_LIMIT &&
+    value < SQLITE_INT_LIMIT
+  );
+}
 
 /** Schema of one line of a food file. Nutrients are for 100 g. */
 export const foodFileLineSchema = z
@@ -31,7 +42,13 @@ export const foodFileLineSchema = z
     name: z.string().trim().min(1),
     aliases: z.array(z.string().trim().min(1)).default([]),
     brand: nameSchema.nullable().default(null),
-    rank: z.number().nullable().default(null),
+    rank: z
+      .number()
+      .refine(isSqliteInteger, {
+        message: 'rank must be a whole number that SQLite can hold, or null.',
+      })
+      .nullable()
+      .default(null),
     nutrients: nutrientsInputSchema.strict().default({}),
     serving_weights: z
       .array(servingWeightSchema.extend({unit: z.string().trim().min(1)}))
