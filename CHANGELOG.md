@@ -4,6 +4,16 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `docs/transfer.md`, which describes the files for import and export.
+
+### Fixed
+
+- The documents gave an incorrect location for the Docker settings file. Compose reads `deploy/.env`. If your `.env` is in the project folder, move it.
+- `deploy/README.md` set the data folder for one terminal only. A later update could start Crumb with a different data folder.
+- `docs/search.md` now shows the correct order of the results.
+
 ## [0.1.0] - 2026-12-28
 
 The first public version.

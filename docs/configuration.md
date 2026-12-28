@@ -13,7 +13,7 @@ Crumb reads its settings from environment variables. Each setting has a default 
 | `CRUMB_BOTTLE_ML`     | `1000`         | The size of one bottle of water, in ml                                     |
 | `CRUMB_HEALTH_URL`    | local server   | The URL that the restore command uses to find a server that runs           |
 
-For Docker, copy `.env.example` to `.env` and change the values. The Compose file sets `HOST` and the internal data folder.
+For Docker, copy `.env.example` to `deploy/.env` and change the values. Compose does not read a `.env` file in the project folder. In `deploy/.env`, `CRUMB_DATA_DIR` is the data folder on the host. The Compose file sets `HOST` and the data folder in the container.
 
 ## Files in the data folder
 
@@ -28,18 +28,18 @@ For Docker, copy `.env.example` to `.env` and change the values. The Compose fil
 
 Run these commands in the project folder.
 
-| Command                                                           | Function                              |
-| ----------------------------------------------------------------- | ------------------------------------- |
-| `npm start`                                                       | Start the server                      |
-| `npm run token -- create <name> <read or write>`                  | Make a token                          |
-| `npm run token -- list`                                           | Show the tokens, without their values |
-| `npm run token -- revoke <id>`                                    | Stop a token                          |
-| `npm run catalog:build -- <sources>`                              | Build the food catalog                |
-| `npm run menu:import -- <file>`                                   | Import a restaurant menu              |
-| `node src/transfer/transfer_command.ts history <csv> [--dry-run]` | Import old food entries               |
-| `node src/transfer/transfer_command.ts learned <json>`            | Import learned names                  |
-| `node src/transfer/transfer_command.ts export <folder>`           | Export all data to CSV and JSON       |
+| Command                                                 | Function                                  |
+| ------------------------------------------------------- | ----------------------------------------- |
+| `npm start`                                             | Start the server                          |
+| `npm run token -- create <name> <read or write>`        | Make a token                              |
+| `npm run token -- list`                                 | Show the tokens, without their values     |
+| `npm run token -- revoke <id>`                          | Stop a token                              |
+| `npm run catalog:build -- <sources>`                    | Build the [food catalog](food-sources.md) |
+| `npm run menu:import -- <file>`                         | Import a restaurant menu                  |
+| `node src/transfer/transfer_command.ts history <csv>`   | Import old food entries                   |
+| `node src/transfer/transfer_command.ts learned <json>`  | Import learned names                      |
+| `node src/transfer/transfer_command.ts export <folder>` | Export all data to CSV and JSON           |
 
-An export contains your full food history. Keep it in a safe location.
+[Import and export](transfer.md) describes the files of the last three commands.
 
 The files `data/portions.yaml` and `data/synonyms.yaml` contain the household units and the other names of foods. You can change them. Start the server again after a change.

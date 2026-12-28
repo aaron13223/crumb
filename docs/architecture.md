@@ -23,7 +23,7 @@ MCP client   -> /mcp --+
 | `src/server/`         | Start-up, settings, and the checks of each request             |
 | `src/auth/`           | Tokens                                                         |
 | `src/catalog/`        | The catalog build and the catalog reader                       |
-| `src/sources/`        | One importer for each food source                              |
+| `src/sources/`        | The USDA importer and the importer for food files              |
 | `src/transfer/`       | Import and export                                              |
 | `data/`               | Rules in YAML: units, synonyms and an example menu             |
 | `migrations/`         | SQL files for each database                                    |

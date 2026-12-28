@@ -34,17 +34,17 @@ A food file has one JSON object on each line. Each object is one food:
 }
 ```
 
-| Field             | Contents                                                                       |
-| ----------------- | ------------------------------------------------------------------------------ |
-| `food_key`        | `<prefix>:<id>` with small letters and digits. This field is necessary         |
-| `name`            | The usual name. This field is necessary                                        |
-| `aliases`         | Other names                                                                    |
-| `brand`           | The brand, or `null`                                                           |
-| `rank`            | A number. A low number is a more common food                                   |
-| `nutrients`       | Values for 100 g: the nutrient fields of the API, and `micros`                 |
-| `serving_weights` | The weight of each unit in grams                                               |
-| `flags`           | Doubts about the values. A food with a flag is never sure. See [Search][flags] |
-| `blocked`         | `true` hides the food from the search                                          |
+| Field             | Contents                                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------- |
+| `food_key`        | `<prefix>:<id>` with small letters and digits. This field is necessary                                    |
+| `name`            | The usual name. This field is necessary                                                                   |
+| `aliases`         | Other names                                                                                               |
+| `brand`           | The brand, or `null`                                                                                      |
+| `rank`            | A number. A low number is a more common food                                                              |
+| `nutrients`       | Values for 100 g: `kcal`, `protein_g`, `carbs_g`, `fat_g`, `fibre_g`, `sugar_g`, `sodium_mg` and `micros` |
+| `serving_weights` | The weight of each unit in grams                                                                          |
+| `flags`           | Doubts about the values. A food with a flag is never sure. See [Search][flags]                            |
+| `blocked`         | `true` hides the food from the search                                                                     |
 
 [flags]: search.md#food-flags
 

@@ -54,3 +54,4 @@ To make a release:
 3. Run `npm run check` and commit the changes with the message `Release v<version>`.
 4. Make the tag: `git tag -a v<version> -m "v<version>"`.
 5. Push the commit and the tag.
+6. Make a GitHub release from the tag. Use the text of the changelog.

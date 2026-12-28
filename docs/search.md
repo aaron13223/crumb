@@ -2,14 +2,14 @@
 
 ## Order of the results
 
-Crumb looks in the sources in this order:
+Crumb looks in all the sources and then puts the results in this order:
 
-1. Learned names and foods that the user logged before
-2. Own foods, recipes and saved meals
-3. Restaurant menus
-4. The catalog
+1. Learned names
+2. Foods with the exact name
+3. Foods that the user logged before
+4. Own foods, then recipes, saved meals, restaurant menus and the catalog
 
-In each source, an exact name comes first. Then come the names that contain all the words. If Crumb finds no word match, it looks for names with similar letters. This search finds words with typing errors.
+If Crumb finds no word match, it looks for names with similar letters. This search finds words with typing errors.
 
 A plain food comes before a food with a brand, unless the request contains the brand. The file `data/synonyms.yaml` connects names such as "dahi" and "curd".
 
@@ -19,7 +19,7 @@ A match is sure only if all these conditions are true:
 
 1. The food name or one of its other names has each word of the request.
 2. The food name has no word that the request does not explain. Words such as "plain" and "fresh" are permitted.
-3. If the food has a brand, the request contains the brand.
+3. If a food from the catalog or a menu has a brand, the request contains the brand.
 4. No other near match has a different kcal value.
 5. The kcal value and the portion are known.
 6. The food has no flag. An estimate or a match from similar letters is never sure.
@@ -30,7 +30,7 @@ If a match is not sure, `not_sure_because` gives the reasons. The client must th
 
 ## Learned names
 
-When the user corrects a match, Crumb keeps the words and the food. The next search for the same words is sure.
+When the client sends `words` and `food_key` together, Crumb keeps the words and the food. The next search for the same words gives this food first. Conditions 1 to 4 do not apply to it. Thus the match is sure if the kcal value and the portion are known and the food has no flag.
 
 ## Portions
 
@@ -48,5 +48,8 @@ A number without a unit means pieces, for example "10 almonds". The result shows
 | ---------------------- | ------------------------------------------------------------- |
 | `dry_values`           | The values are for the raw, dry food, not for the cooked dish |
 | `kcal_macros_disagree` | The kcal value does not agree with protein, carbs and fat     |
+| `incomplete_nutrition` | The recipe has an ingredient without a kcal value             |
+
+A [food file](food-sources.md#food-file) can also have its own flags.
 
 An estimated value is not a food flag. The log entry gets the flag `estimate`.

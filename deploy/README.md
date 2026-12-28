@@ -12,10 +12,14 @@ same computer can connect to it, at `127.0.0.1:8484`.
    ```sh
    sudo install -d -m 0700 -o 1000 -g 1000 /srv/crumb/data
    ```
-3. Set the host data folder and start the container:
+3. Copy the settings file. Then set the data folder and the time zone in
+   `deploy/.env`. [Configuration](../docs/configuration.md) describes the settings:
    ```sh
    cd /opt/crumb
-   export CRUMB_DATA_DIR=/srv/crumb/data
+   cp .env.example deploy/.env
+   ```
+4. Start the container:
+   ```sh
    docker compose -f deploy/compose.yaml up -d --build
    curl http://127.0.0.1:8484/health
    ```
@@ -23,8 +27,8 @@ same computer can connect to it, at `127.0.0.1:8484`.
    build the catalog. The container image has its own health check.
 
 The compose file creates a Docker network named `crumb`. Other containers can
-join it and call Crumb at `http://crumb:8484`. The host name `crumb` is allowed
-by `CRUMB_ALLOWED_HOSTS`. The file system of the container is read-only. Crumb can
+join it and call Crumb at `http://crumb:8484`. By default, `CRUMB_ALLOWED_HOSTS`
+permits the host name `crumb`. The file system of the container is read-only. Crumb can
 write only to `/data` and `/tmp`.
 
 ## Tokens
@@ -54,6 +58,8 @@ This does not change the log.
      --usda-sr /data/sources/usda-sr \
      --usda-foundation /data/sources/usda-foundation
    ```
+   For a different database, add `--db /data/sources/<file>`.
+   [Food sources](../docs/food-sources.md) describes the food file.
    The result goes to `/data/catalog`. The server opens it automatically.
 
 ## Update

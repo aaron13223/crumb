@@ -89,7 +89,7 @@ describe('container configuration', () => {
 
   it('excludes secrets, databases, tests and plans from the build context', () => {
     for (const pattern of [
-      '.env',
+      '**/.env',
       '.git',
       'node_modules',
       'plans',

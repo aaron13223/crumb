@@ -60,18 +60,19 @@ To connect an MCP client, use the URL `http://127.0.0.1:8484/mcp` and the same `
 
 ## Documentation
 
-| Document                               | Contents                                        |
-| -------------------------------------- | ----------------------------------------------- |
-| [Configuration](docs/configuration.md) | Settings, files and commands                    |
-| [API and MCP](docs/api.md)             | Routes, tools, tokens and errors                |
-| [Data rules](docs/data-rules.md)       | Food days, recipes, goals and unknown values    |
-| [Search](docs/search.md)               | How Crumb finds a food and when a match is sure |
-| [Food sources](docs/food-sources.md)   | The catalog, its sources and the menu files     |
-| [Architecture](docs/architecture.md)   | The parts of the code and the databases         |
-| [Deployment](deploy/README.md)         | Docker, backup and restore                      |
-| [Writing rules](docs/writing.md)       | ASD-STE100 for all text in this project         |
-| [Contributing](CONTRIBUTING.md)        | How to change the code                          |
-| [Changelog](CHANGELOG.md)              | The changes in each version                     |
+| Document                               | Contents                                             |
+| -------------------------------------- | ---------------------------------------------------- |
+| [Configuration](docs/configuration.md) | Settings, files and commands                         |
+| [API and MCP](docs/api.md)             | Routes, tools, tokens and errors                     |
+| [Data rules](docs/data-rules.md)       | Food days, recipes, goals and unknown values         |
+| [Search](docs/search.md)               | How Crumb finds a food and when a match is sure      |
+| [Food sources](docs/food-sources.md)   | The catalog, its sources and the menu files          |
+| [Import and export](docs/transfer.md)  | Old food entries, learned names and the export files |
+| [Architecture](docs/architecture.md)   | The parts of the code and the databases              |
+| [Deployment](deploy/README.md)         | Docker, backup and restore                           |
+| [Writing rules](docs/writing.md)       | ASD-STE100 for all text in this project              |
+| [Contributing](CONTRIBUTING.md)        | How to change the code                               |
+| [Changelog](CHANGELOG.md)              | The changes in each version                          |
 
 ## Security
 
