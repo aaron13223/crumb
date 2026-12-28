@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import type {CatalogStore} from '../core/contracts/catalog.ts';
+import {newestVersion} from '../core/db/migrate.ts';
 
 const CHECK_INTERVAL_MS = 1000;
 
@@ -31,6 +32,9 @@ function readCatalogName(pointer: string): string | null {
   if (
     typeof file !== 'string' ||
     file.trim() === '' ||
+    file === '.' ||
+    file === '..' ||
+    file.includes('\0') ||
     path.basename(file) !== file
   ) {
     throw new Error(`Catalog pointer ${pointer} has a bad file name.`);
@@ -41,6 +45,15 @@ function readCatalogName(pointer: string): string | null {
 function openCatalog(filePath: string): Database.Database {
   const db = new Database(filePath, {readonly: true, fileMustExist: true});
   try {
+    const version = Number(db.pragma('user_version', {simple: true}));
+    const newest = newestVersion('catalog');
+    if (version < newest) {
+      throw new Error(
+        `Catalog version ${version} is older than the newest version ${newest}. ` +
+          'Run npm run catalog:build to build a new catalog. ' +
+          'Then start the server again if necessary.',
+      );
+    }
     // The build ran integrity_check. Here it would stop the server for seconds.
     const table = db
       .prepare(
@@ -72,18 +85,18 @@ export class FileCatalogStore implements CatalogStore {
   }
 
   current(): Database.Database | null {
-    const now = Date.now();
-    if (
-      this.lastChecked === null ||
-      now - this.lastChecked >= CHECK_INTERVAL_MS
-    ) {
-      try {
+    try {
+      const now = Date.now();
+      if (
+        this.lastChecked === null ||
+        now - this.lastChecked >= CHECK_INTERVAL_MS
+      ) {
         this.refresh(now, false);
-      } catch (error) {
-        // Keep the open catalog. Try again when current.json changes.
-        const reason = error instanceof Error ? error.message : String(error);
-        console.error(`Cannot open the new catalog: ${reason}`);
       }
+    } catch (error) {
+      // Keep the open catalog. Try again when current.json changes.
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`Cannot open the new catalog: ${reason}`);
     }
     return this.db;
   }

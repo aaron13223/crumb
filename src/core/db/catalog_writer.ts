@@ -1,7 +1,7 @@
 /** @fileoverview Writes foods into a new catalog database. */
 import type Database from 'better-sqlite3';
 import type {CatalogFood, SourceInfo} from '../contracts/catalog.ts';
-import {normalizeText} from '../text/normalize.ts';
+import {normalizeText, wordsOf} from '../text/normalize.ts';
 
 /** One row of the `sources` table, without its food count. */
 export interface SourceRow extends SourceInfo {
@@ -23,7 +23,8 @@ export function writeSources(
      VALUES (@position, @prefix, @type, @name, @version, @license,
        @attribution, @url, @sha256,
        (SELECT count(*) FROM foods
-        WHERE blocked = 0 AND food_key GLOB @prefix || ':*'))`,
+        WHERE blocked = 0
+          AND substr(food_key, 1, length(@prefix) + 1) = @prefix || ':'))`,
   );
   db.transaction(() => {
     sources.forEach((source, position) => insert.run({...source, position}));
@@ -43,6 +44,12 @@ export function writeOldKeys(
   })();
 }
 
+/** Gives the source prefix of a food key. */
+function prefixOf(foodKey: string): string {
+  const colon = foodKey.indexOf(':');
+  return colon === -1 ? foodKey : foodKey.slice(0, colon);
+}
+
 /**
  * Inserts foods, their names, serving weights and the search indexes, in one
  * transaction. The database must be migrated. Returns the number of foods.
@@ -56,7 +63,7 @@ export function writeCatalog(
 ): number {
   const positions = new Map(prefixes.map((prefix, i) => [prefix, i]));
   const positionOf = (foodKey: string): number => {
-    const prefix = foodKey.slice(0, foodKey.indexOf(':'));
+    const prefix = prefixOf(foodKey);
     const position = positions.get(prefix) ?? positions.size;
     positions.set(prefix, position);
     return position;
@@ -108,11 +115,11 @@ export function writeCatalog(
         if (item.blocked) continue;
         words.run(nameId, norm);
         trigrams.run(nameId, norm);
-        const wordCount = norm.split(' ').length;
+        const wordCount = wordsOf(norm).length;
         order.run(nameId, wordCount, position, item.rank, item.food_key);
       }
-      item.serving_weights.forEach((w, position) => {
-        weight.run(foodId, position, w.unit, w.grams);
+      item.serving_weights.forEach((serving, index) => {
+        weight.run(foodId, index, serving.unit, serving.grams);
       });
       count++;
     }

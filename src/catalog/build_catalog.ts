@@ -16,10 +16,13 @@ import {
   writeSources,
 } from '../core/db/catalog_writer.ts';
 import {migrate} from '../core/db/migrate.ts';
+import {takeBuildLock} from './build_lock.ts';
 import {hashInputFiles} from './source_hash.ts';
 
 const CURRENT_FILE = 'current.json';
+const LOCK_FILE = '.build.lock';
 const CATALOG_FILE = /^catalog-.+\.db$/;
+const CRASHED_TEMP_FILE = /^\.catalog-.*\.tmp(?:-(?:journal|wal|shm))?$/;
 
 /** Result of one catalog build. */
 export interface BuildReport {
@@ -85,14 +88,48 @@ function readPreviousFile(dir: string): string | null {
   return null;
 }
 
-function writeCurrentAtomic(dir: string, fileName: string): void {
-  const target = path.join(dir, CURRENT_FILE);
-  const temporary = path.join(dir, `.current-${randomUUID()}.tmp`);
+function syncFile(file: string): void {
+  const fd = fs.openSync(file, 'r+');
   try {
-    fs.writeFileSync(temporary, JSON.stringify({file: fileName}));
-    fs.renameSync(temporary, target);
+    fs.fsyncSync(fd);
   } finally {
-    fs.rmSync(temporary, {force: true});
+    fs.closeSync(fd);
+  }
+}
+
+function syncDirectory(dir: string): void {
+  const fd = fs.openSync(dir, 'r');
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function writeCurrentTempFile(file: string, fileName: string): void {
+  const fd = fs.openSync(file, 'w');
+  try {
+    fs.writeFileSync(fd, JSON.stringify({file: fileName}));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function removeDatabaseFiles(file: string): void {
+  for (const suffix of ['', '-journal', '-wal', '-shm']) {
+    fs.rmSync(`${file}${suffix}`, {force: true});
+  }
+}
+
+function removeCrashedTemps(dir: string, previous: string | null): void {
+  const keep = new Set([CURRENT_FILE, LOCK_FILE]);
+  if (previous !== null) keep.add(previous);
+  for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+    if (!entry.isFile() || keep.has(entry.name)) continue;
+    if (CRASHED_TEMP_FILE.test(entry.name)) {
+      fs.rmSync(path.join(dir, entry.name), {force: true});
+    }
   }
 }
 
@@ -122,31 +159,26 @@ function removeOlderCatalogs(
   return removed;
 }
 
-/**
- * Builds a catalog in `dir`, examines it and gives it its final name. Then it
- * changes `current.json` to the new file in one step. After a failure, the
- * old catalog and `current.json` stay, and the temporary file is removed.
- */
-export function buildCatalog(options: {
-  /** The order is the priority. */
-  readonly sources: readonly CatalogSource[];
-  /** Gives the old keys. Without it, the catalog has none. */
-  readonly keyHistory?: KeyHistory;
-  readonly dir: string;
-  readonly now: Date;
-}): BuildReport {
-  const started = performance.now();
-  const dir = path.resolve(options.dir);
-  fs.mkdirSync(dir, {recursive: true});
+function buildWithLock(
+  options: {
+    readonly sources: readonly CatalogSource[];
+    readonly keyHistory?: KeyHistory;
+    readonly now: Date;
+  },
+  dir: string,
+  started: number,
+): BuildReport {
   const builtAt = options.now.toISOString();
+  const previous = readPreviousFile(dir);
+  removeCrashedTemps(dir, previous);
   const finalName = nextCatalogName(dir, options.now);
   const finalPath = path.join(dir, finalName);
-  const temporary = path.join(dir, `.${finalName}.${randomUUID()}.tmp`);
-  const previous = readPreviousFile(dir);
+  const temporary = path.join(dir, `.catalog-build-${randomUUID()}.tmp`);
   const sourceCounts: Record<string, ImportCounts> = {};
   let db: Database.Database | null = null;
   let finalCreated = false;
   let swapped = false;
+  let currentTemp: string | null = null;
 
   try {
     db = new Database(temporary);
@@ -202,14 +234,22 @@ export function buildCatalog(options: {
       throw new Error(`Catalog integrity_check failed: ${String(integrity)}`);
     }
 
-    const bytes = fs.statSync(temporary).size;
     db.close();
     db = null;
+    const bytes = fs.statSync(temporary).size;
     options.keyHistory?.save();
+
+    syncFile(temporary);
     fs.renameSync(temporary, finalPath);
     finalCreated = true;
-    writeCurrentAtomic(dir, finalName);
+    syncDirectory(dir);
+
+    currentTemp = path.join(dir, `.catalog-current-${randomUUID()}.tmp`);
+    writeCurrentTempFile(currentTemp, finalName);
+    fs.renameSync(currentTemp, path.join(dir, CURRENT_FILE));
+    currentTemp = null;
     swapped = true;
+    syncDirectory(dir);
 
     let removed: string[] = [];
     try {
@@ -231,9 +271,34 @@ export function buildCatalog(options: {
     };
   } catch (error) {
     if (db !== null && db.open) db.close();
-    if (!swapped && finalCreated) fs.rmSync(finalPath, {force: true});
+    if (!swapped && finalCreated) removeDatabaseFiles(finalPath);
     throw error;
   } finally {
-    fs.rmSync(temporary, {force: true});
+    removeDatabaseFiles(temporary);
+    if (currentTemp !== null) fs.rmSync(currentTemp, {force: true});
+  }
+}
+
+/**
+ * Builds a catalog in `dir`, examines it and gives it its final name. Then it
+ * changes `current.json` to the new file in one step. After a failure, the
+ * old catalog and `current.json` stay, and the temporary file is removed.
+ */
+export function buildCatalog(options: {
+  /** The order is the priority. */
+  readonly sources: readonly CatalogSource[];
+  /** Gives the old keys. Without it, the catalog has none. */
+  readonly keyHistory?: KeyHistory;
+  readonly dir: string;
+  readonly now: Date;
+}): BuildReport {
+  const started = performance.now();
+  const dir = path.resolve(options.dir);
+  fs.mkdirSync(dir, {recursive: true});
+  const lock = takeBuildLock(dir);
+  try {
+    return buildWithLock(options, dir, started);
+  } finally {
+    lock.release();
   }
 }
