@@ -1,5 +1,9 @@
 /** @fileoverview Creates the importer of a Healthify database. */
+import path from 'node:path';
 import type {CatalogImporter} from '../../core/contracts/catalog.ts';
+import {loadCorrections} from './corrections.ts';
+import {HealthifyImporter} from './healthify_importer.ts';
+import {loadNameList} from './name_list.ts';
 
 /** The files of a Healthify source. */
 export interface HealthifyFiles {
@@ -13,5 +17,19 @@ export interface HealthifyFiles {
 export function createHealthifyImporter(
   files: HealthifyFiles,
 ): CatalogImporter {
-  throw new Error(`Crumb cannot import ${files.path} yet.`);
+  const knownZeroFile = path.join(import.meta.dirname, 'known_zero.yaml');
+  const dryStaplesFile = path.join(import.meta.dirname, 'dry_staples.yaml');
+  const knownZero = loadNameList(knownZeroFile);
+  const dryStaples = loadNameList(dryStaplesFile);
+  const corrections =
+    files.corrections === null ? {} : loadCorrections(files.corrections);
+  return new HealthifyImporter({
+    file: files.path,
+    corrections,
+    knownZero,
+    dryStaples,
+    correctionsFile: files.corrections,
+    knownZeroFile,
+    dryStaplesFile,
+  });
 }

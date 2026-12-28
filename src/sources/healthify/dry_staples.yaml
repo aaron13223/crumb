@@ -1,0 +1,76 @@
+# Plain names that people use for the cooked dish. If a food has one of these
+# names and the kcal of the dry grain or bean, it gets the flag `dry_values`.
+# It can be offered, but it is never a sure match. The importer matches whole
+# names only. It does not include oats and soya chunks, because people weigh
+# those dry.
+- Dal
+- Daal
+- Toor Dal
+- Tur Dal
+- Tuvar Dal
+- Arhar Dal
+- Red Gram Dal
+- Moong Dal
+- Mung Dal
+- Masoor Dal
+- Chana Dal
+- Urad Dal
+- Moong
+- Masoor
+- Urad
+- Toor
+- Arhar
+- Green Gram
+- Lentils
+- Rajma
+- Kidney Beans
+- Red Kidney Beans
+- Chole
+- Chana
+- Chickpeas
+- Kabuli Chana
+- Kala Chana
+- Black Chana
+- Lobia
+- Black Eyed Peas
+- Black Eyed Pea
+- Moth Beans
+- Moth
+- Matki
+- Soybean
+- Soybeans
+- Peas
+- Matar
+- Rice
+- White Rice
+- Brown Rice
+- Basmati Rice
+- Red Rice
+- Black Rice
+- Quinoa
+- Couscous
+- Barley
+- Millet
+- Foxtail Millet
+- Ragi
+- Bajra
+- Jowar
+- Broken Wheat
+- Dalia
+- Daliya
+- Bulgur
+- Pasta
+- Macaroni
+- Spaghetti
+- Noodles
+- Vermicelli
+- Semiya
+- Seviyan
+- Rava
+- Sooji
+- Suji
+- Semolina
+- Upma
+- Poha
+- Sabudana
+- Sago
