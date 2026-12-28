@@ -4,7 +4,11 @@ import path from 'node:path';
 import {parse} from 'yaml';
 import {z} from 'zod';
 import type {FoodItem, Portion} from '../../schemas/foods.ts';
-import type {PortionRequest, PortionService} from '../contracts/food_lookup.ts';
+import type {
+  PortionRequest,
+  PortionService,
+  QueryAmount,
+} from '../contracts/food_lookup.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 
 const PORTIONS_FILE = path.resolve(
@@ -44,6 +48,24 @@ const UNIT_ALIASES: Readonly<Record<string, string>> = {
   piece: 'piece',
   serve: 'serving',
 };
+
+const QUERY_NUMBER_WORDS: Readonly<Record<string, number>> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  half: 0.5,
+  quarter: 0.25,
+  dozen: 12,
+};
+const QUERY_FILLERS = new Set(['some', 'a', 'an', 'of', 'ate']);
+const QUERY_SIZE_WORDS = new Set(['large', 'big', 'small', 'medium']);
 
 const weightMapSchema = z.record(z.string().min(1), z.number().positive());
 const portionRulesSchema = z.object({
@@ -113,6 +135,164 @@ function buildWeights(
     result.push({unit: unitLabel(unit), key, grams});
   }
   return result;
+}
+
+interface QueryAmountHit {
+  readonly index: number;
+  readonly amount: number;
+  readonly unit?: string;
+}
+
+interface UnitHit {
+  readonly start: number;
+  readonly end: number;
+  readonly key: string;
+}
+
+function attachedQueryAmount(
+  token: string,
+  unitKeys: ReadonlySet<string>,
+): {amount: number; unit: string} | null {
+  const match = /^(\d+(?:\.\d+)?)([a-z]+)$/.exec(token);
+  if (match === null) return null;
+  const amount = Number(match[1] ?? '');
+  const unit = canonicalUnit(match[2] ?? '');
+  if (!Number.isFinite(amount) || !unitKeys.has(unit)) return null;
+  return {amount, unit};
+}
+
+function unitPhraseAt(
+  tokens: readonly string[],
+  start: number,
+  unitKeys: ReadonlySet<string>,
+  maxWords: number,
+): {end: number; key: string} | null {
+  for (
+    let length = Math.min(maxWords, tokens.length - start);
+    length >= 1;
+    length--
+  ) {
+    const key = canonicalUnit(tokens.slice(start, start + length).join(' '));
+    if (unitKeys.has(key)) return {end: start + length, key};
+  }
+  return null;
+}
+
+function maxUnitWords(unitKeys: ReadonlySet<string>): number {
+  let max = 1;
+  for (const key of unitKeys) {
+    const count = key.split(' ').length;
+    if (count > max) max = count;
+  }
+  return max;
+}
+
+/** Removes "35g protein" from the end: it describes the food, not the amount. */
+function withoutNutrientNote(tokens: readonly string[]): readonly string[] {
+  const text = tokens.join(' ');
+  const food = text.replace(/ \d+(?:\.\d+)? ?g (?:of )?protein$/, '');
+  return food === text ? tokens : food.split(' ');
+}
+
+/** Reads an amount, a unit and the remaining food words from one query. */
+export function readQueryAmount(
+  text: string,
+  unitKeys: ReadonlySet<string>,
+): QueryAmount {
+  const normalized = normalizeText(text);
+  const tokens = withoutNutrientNote(wordsOf(normalized));
+  if (tokens.length === 0) return {text: normalized};
+  const maxWords = maxUnitWords(unitKeys);
+  const amountHits: QueryAmountHit[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index] ?? '';
+    const attached = attachedQueryAmount(token, unitKeys);
+    if (attached !== null) {
+      amountHits.push({index, amount: attached.amount, unit: attached.unit});
+      continue;
+    }
+    if (/^\d+(?:\.\d+)?$/.test(token)) {
+      amountHits.push({index, amount: Number(token)});
+      continue;
+    }
+    const wordAmount = QUERY_NUMBER_WORDS[token];
+    if (wordAmount !== undefined) amountHits.push({index, amount: wordAmount});
+  }
+  const unitHits: UnitHit[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const unit = unitPhraseAt(tokens, index, unitKeys, maxWords);
+    if (unit === null) continue;
+    unitHits.push({start: index, end: unit.end, key: unit.key});
+    index = unit.end - 1;
+  }
+  const remove = new Set<number>();
+  let amount: number | undefined;
+  let unit: string | undefined;
+  const attachedHit = amountHits.find(hit => hit.unit !== undefined);
+  if (attachedHit !== undefined) {
+    amount = attachedHit.amount;
+    unit = attachedHit.unit;
+    remove.add(attachedHit.index);
+  } else {
+    for (const hit of amountHits) {
+      const after = unitHits.find(
+        candidate => candidate.start === hit.index + 1,
+      );
+      if (after === undefined) continue;
+      amount = hit.amount;
+      unit = after.key;
+      remove.add(hit.index);
+      for (let index = after.start; index < after.end; index++)
+        remove.add(index);
+      break;
+    }
+    if (amount === undefined && amountHits.length > 0) {
+      const first = amountHits[0];
+      if (first !== undefined) {
+        amount = first.amount;
+        remove.add(first.index);
+      }
+    }
+  }
+  if (amount === undefined && unit === undefined) {
+    for (const hit of unitHits) {
+      const before = tokens[hit.start - 1];
+      const after = tokens[hit.end];
+      if (
+        before === 'a' ||
+        before === 'an' ||
+        before === 'some' ||
+        after === 'of'
+      ) {
+        unit = hit.key;
+        for (let index = hit.start; index < hit.end; index++) remove.add(index);
+        break;
+      }
+    }
+  }
+  if (amount === undefined && unit === undefined && amountHits.length === 0) {
+    const withoutSizes = tokens.filter(token => !QUERY_SIZE_WORDS.has(token));
+    if (withoutSizes.length > 0 && withoutSizes.length < tokens.length) {
+      return {text: withoutSizes.join(' ')};
+    }
+    if (tokens.length > 1 && tokens.includes('ate')) {
+      return {text: tokens.filter(token => token !== 'ate').join(' ')};
+    }
+    return {text: tokens.join(' ')};
+  }
+  const kept: string[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    if (remove.has(index)) continue;
+    const token = tokens[index] ?? '';
+    if (QUERY_FILLERS.has(token) || QUERY_SIZE_WORDS.has(token)) continue;
+    kept.push(token);
+  }
+  if (kept.length === 0) return {text: normalized};
+  return {
+    text: kept.join(' '),
+    ...(amount === undefined ? {} : {amount}),
+    ...(unit === undefined ? {} : {unit}),
+  };
 }
 
 function buildItemRules(
@@ -199,6 +379,7 @@ export class RulePortionService implements PortionService {
   private readonly whole: readonly WholeRule[];
   private readonly wholeNot: readonly (readonly string[])[];
   private readonly drinks: readonly (readonly string[])[];
+  private readonly queryUnits: ReadonlySet<string>;
 
   constructor(rules: PortionRules) {
     this.units = buildWeights(rules.units);
@@ -210,6 +391,14 @@ export class RulePortionService implements PortionService {
     this.drinks = rules.drinks
       .map(phraseWords)
       .filter(words => words.length > 0);
+    const queryUnits = new Set<string>();
+    for (const unit of this.units) queryUnits.add(unit.key);
+    for (const key of Object.values(UNIT_ALIASES)) queryUnits.add(key);
+    this.queryUnits = queryUnits;
+  }
+
+  readQuery(text: string): QueryAmount {
+    return readQueryAmount(text, this.queryUnits);
   }
 
   resolve(request: PortionRequest): Portion {

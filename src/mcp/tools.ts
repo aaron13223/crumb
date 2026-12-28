@@ -92,7 +92,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: 'Search food',
     description:
       'Find foods by words before you log them. The search includes the catalog, own foods, recipes, saved meals and restaurant menus. ' +
-      'Send the food words without the amount. If you send amount and unit, each candidate shows the nutrients of that portion. Use kinds to limit the sources. ' +
+      'Send the food words, and the amount and unit in their own fields. Each candidate then shows the nutrients of that portion. Use kinds to limit the sources. ' +
       'The result has sure, not_sure_because and candidates. Each candidate has a food_key, a portion, nutrients and warnings. ' +
       'If sure is true, log the first food_key with log_food. If not, ask the user to choose a food_key, or search with different words. ' +
       'Do not use this tool for plain water. Use log_water. A search does not write data.',
@@ -130,7 +130,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: 'Log food',
     description:
       'Log 1 to 15 food items in one call. Each item is words, a food_key, or a name with stated nutrients. Stated values win. ' +
-      'If one item is not sure, Crumb writes nothing. Then choose a food_key for that item, and send all items again. Send words with food_key, and Crumb learns the name. ' +
+      'If one item is not sure, Crumb writes nothing. Then choose a food_key, and send all items again. Send words, amount and unit with food_key, and Crumb learns the name. ' +
       'For a recipe or saved meal, changes can remove, set or add lines for this log only. get_item shows the line ids. ' +
       'Send food_day, eaten_at and meal if you know them. The answer shows the assumed values. If you do not send a time for a different day, send meal. ' +
       'null means not known. Log plain water with log_water. Send repeat_key when you try again.',

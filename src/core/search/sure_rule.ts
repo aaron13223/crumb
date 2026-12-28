@@ -2,13 +2,14 @@
 import type {FoodCandidate} from '../../schemas/foods.ts';
 import type {LearnedName, Synonyms} from '../contracts/food_lookup.ts';
 import type {CatalogRankInfo} from './catalog_rank.ts';
-import {normalizeText, wordsOf} from '../text/normalize.ts';
+import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 import {
   brandWordForms,
   brandsMatch,
   fitWithoutExtraWords,
   groupMatchesWords,
   isExactName,
+  nameFitsWithoutExtraWords,
   nameHasBrand,
   singularWords,
 } from './word_match.ts';
@@ -17,8 +18,10 @@ const USER_FOOD_KINDS = new Set(['own', 'recipe', 'meal']);
 
 /** The data that the sure rule uses to judge the first candidate. */
 export interface SureCheck {
-  /** Normalized request text. */
+  /** Normalized request text for the food match. */
   readonly query: string;
+  /** Normalized full request text for a learned name. */
+  readonly learnedWords?: string;
   readonly synonyms: Synonyms;
   readonly candidate: FoodCandidate;
   /** All candidates, including `candidate` itself. */
@@ -31,6 +34,14 @@ export interface SureCheck {
   readonly peerRanks?: readonly (CatalogRankInfo | undefined)[];
   /** True when an own food replaces the first candidate but is not requested. */
   readonly replacedByOwn?: boolean;
+  /** True when Crumb removed amount or size words from the request. */
+  readonly mainNameRequired?: boolean;
+  /** The groups to use for the food match when they differ from the request. */
+  readonly wordGroups?: readonly (readonly string[])[];
+  /** True when the candidate matches the start of the last request word. */
+  readonly prefixMatch?: boolean;
+  /** True when very few names contain exactly this word. */
+  readonly isRareNameWord?: (word: string) => boolean;
 }
 
 /**
@@ -131,10 +142,12 @@ export function sureRule(check: SureCheck): string[] {
     }
   };
 
-  let wordGroups = query === '' ? [] : synonyms.groups(query);
+  let wordGroups =
+    check.wordGroups ?? (query === '' ? [] : synonyms.groups(query));
   if (query !== '' && wordGroups.length === 0) {
     wordGroups = wordsOf(query).map(word => [word]);
   }
+  const isPrefix = check.prefixMatch === true;
   const requestBrandRaw = query === '' ? null : synonyms.brand(query);
   const requestBrand =
     requestBrandRaw === null ? null : normalizeText(requestBrandRaw) || null;
@@ -147,33 +160,42 @@ export function sureRule(check: SureCheck): string[] {
     requestBrand !== null && brandMatched ? (foodBrand ?? requestBrand) : null;
 
   const candidateExact = isExactName(candidate.food, query);
+  const learnedQuery = normalizeText(check.learnedWords ?? query);
   const learnedApplies =
-    check.learned !== null && normalizeText(check.learned.words) === query;
+    check.learned !== null &&
+    normalizeText(check.learned.words) === learnedQuery;
   const corrected =
     learnedApplies && check.learned !== null && check.learned.corrected;
 
   let topFits = false;
 
+  if (isPrefix) {
+    add('This is a match by the beginning of a word, not a full word.');
+  }
+
   if (!corrected) {
     const names = [candidate.food.name, ...candidate.food.aliases];
     const brandWords = foodBrand === null ? [] : brandWordForms(foodBrand);
-    const anyNameMatches = names.some(name => {
-      const haystack = [...singularWords(name), ...brandWords];
-      return wordGroups.every(group => groupMatchesWords(group, haystack));
-    });
-    if (!anyNameMatches) {
-      const missing = wordGroups.find(
-        group =>
-          !names.some(name =>
-            groupMatchesWords(group, [...singularWords(name), ...brandWords]),
-          ),
-      );
-      const word = missing?.[0];
-      add(
-        word === undefined
-          ? 'No single food name has all the words you asked for.'
-          : `The food does not match the word "${word}".`,
-      );
+    let anyNameMatches = true;
+    if (!isPrefix) {
+      anyNameMatches = names.some(name => {
+        const haystack = [...singularWords(name), ...brandWords];
+        return wordGroups.every(group => groupMatchesWords(group, haystack));
+      });
+      if (!anyNameMatches) {
+        const missing = wordGroups.find(
+          group =>
+            !names.some(name =>
+              groupMatchesWords(group, [...singularWords(name), ...brandWords]),
+            ),
+        );
+        const word = missing?.[0];
+        add(
+          word === undefined
+            ? 'No single food name has all the words you asked for.'
+            : `The food does not match the word "${word}".`,
+        );
+      }
     }
 
     if (requestBrand !== null) {
@@ -188,21 +210,77 @@ export function sureRule(check: SureCheck): string[] {
       );
     }
 
-    const extra = fitWithoutExtraWords(
-      candidate.food,
-      query,
-      wordGroups,
-      matchedBrand,
-    );
-    topFits = extra.fits;
-    if (anyNameMatches && !extra.fits) {
-      add(
-        extra.words.length === 0
-          ? 'The food name has words you did not ask for.'
-          : `The food name has extra words you did not ask for: ${extra.words
-              .map(word => `"${word}"`)
-              .join(', ')}.`,
+    if (!isPrefix) {
+      const extra = fitWithoutExtraWords(
+        candidate.food,
+        query,
+        wordGroups,
+        matchedBrand,
       );
+      topFits = extra.fits;
+      if (anyNameMatches && !extra.fits) {
+        add(
+          extra.words.length === 0
+            ? 'The food name has words you did not ask for.'
+            : `The food name has extra words you did not ask for: ${extra.words
+                .map(word => `"${word}"`)
+                .join(', ')}.`,
+        );
+      }
+
+      if (check.mainNameRequired === true) {
+        const main = nameFitsWithoutExtraWords(
+          candidate.food.name,
+          query,
+          wordGroups,
+          matchedBrand,
+        );
+        if (!main.fits) {
+          add(
+            'Crumb removed words from the request. The main food name does not explain the other words.',
+          );
+        }
+      }
+
+      if (check.isRareNameWord !== undefined) {
+        const queryWords = wordsOf(query);
+        if (queryWords.length === 1) {
+          const word = queryWords[0] ?? '';
+          if (word.length >= 3 && word.length <= 4 && !/\d/.test(word)) {
+            const terms = new Set(
+              wordGroups.flatMap(group =>
+                group.flatMap(term => singularWords(term)),
+              ),
+            );
+            const matchingNames = names.filter(
+              name =>
+                nameFitsWithoutExtraWords(name, query, wordGroups, matchedBrand)
+                  .fits,
+            );
+            if (matchingNames.length > 0) {
+              let onlyRare = true;
+              for (const name of matchingNames) {
+                const matched = wordsOf(normalizeText(name)).filter(raw => {
+                  const simple = singular(raw);
+                  return terms.has(simple) || simple === singular(word);
+                });
+                if (
+                  matched.length === 0 ||
+                  matched.some(raw => !check.isRareNameWord?.(raw))
+                ) {
+                  onlyRare = false;
+                  break;
+                }
+              }
+              if (onlyRare) {
+                add(
+                  'The request is short and matches only a rare food name word.',
+                );
+              }
+            }
+          }
+        }
+      }
     }
 
     if (topFits) {

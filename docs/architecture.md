@@ -45,3 +45,4 @@ Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. I
 - Node.js 26 runs the TypeScript files directly. There is no build step.
 - `better-sqlite3` with plain SQL is sufficient for one user. There is no ORM.
 - The catalog uses SQLite full-text search. A search for similar letters finds words with typing errors.
+- Crumb does not use PostgreSQL or vector search. In a test with 411 searches, four embedding models gave the correct food first less frequently than the text search. A mix of the two was not better.

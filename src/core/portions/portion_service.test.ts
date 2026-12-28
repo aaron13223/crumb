@@ -469,3 +469,50 @@ describe('a unit that is the last word of the food name', () => {
     expect(portion.grams).toBe(50);
   });
 });
+
+describe('reads an amount from a query', () => {
+  const service = new RulePortionService(loadPortionRules());
+
+  it.each([
+    ['2 katori zorblax', 2, 'katori', 'zorblax'],
+    ['half plate zorblax', 0.5, 'plate', 'zorblax'],
+    ['250ml zorblax', 250, 'ml', 'zorblax'],
+    ['two slices of zorblax', 2, 'slice', 'zorblax'],
+    ['one piece of zorblax', 1, 'piece', 'zorblax'],
+    ['3 zorblax', 3, undefined, 'zorblax'],
+    ['1 big zorblax', 1, undefined, 'zorblax'],
+  ])('reads %s', (text, amount, unit, remaining) => {
+    const parsed = service.readQuery(text);
+    expect(parsed.amount).toBe(amount);
+    expect(parsed.unit).toBe(unit);
+    expect(parsed.text).toBe(remaining);
+  });
+
+  it('reads a unit after a filler word', () => {
+    const parsed = service.readQuery('a handful of zorblax');
+    expect(parsed).toEqual({unit: 'handful', text: 'zorblax'});
+  });
+
+  it('removes a size word and keeps the food words', () => {
+    expect(service.readQuery('medium zorblax')).toEqual({text: 'zorblax'});
+  });
+
+  it('does not read a protein value as the amount', () => {
+    expect(service.readQuery('zorblax bar 35g protein')).toEqual({
+      text: 'zorblax bar',
+    });
+    expect(service.readQuery('2 zorblax bar (35 g protein)')).toEqual({
+      amount: 2,
+      text: 'zorblax bar',
+    });
+    expect(service.readQuery('30 g protein')).toEqual({
+      amount: 30,
+      unit: 'g',
+      text: 'protein',
+    });
+  });
+
+  it('leaves a plain query unchanged', () => {
+    expect(service.readQuery('zorblax')).toEqual({text: 'zorblax'});
+  });
+});

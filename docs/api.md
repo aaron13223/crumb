@@ -59,6 +59,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 3. If it is `false`, Crumb wrote nothing. Choose a `food_key` from the candidates of each item that is not sure.
 4. Send all items again. Send `words` and `food_key` together. Then Crumb learns the name.
 
+If you send only `words`, Crumb can read an amount from them, for example "2 katori dal". If you send a `food_key`, also send `amount` and `unit`. Crumb does not read an amount from the words then.
+
 ## Food keys
 
 | Key                                          | Item                   |

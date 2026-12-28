@@ -4,6 +4,15 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Search and `log_food` read an amount and a unit from the words if the client sends none, for example "2 katori dal".
+- Search repairs each incorrect word in a request. A repaired match is never sure.
+- Search uses batched database lookups and a token index for brands.
+- Search finds a joined or split form of a request when no food name explains the full request.
+- Search treats the last request word as the start of a word when no full word gives a good match. This applies only to the catalog. Such a match is never sure.
+- Search does not mark a match to only a rare name word as sure for a one-word request of three or four letters.
+
 ## [0.2.0] - 2026-12-28
 
 The catalog can contain more than one food database, and an own food can correct a catalog food.

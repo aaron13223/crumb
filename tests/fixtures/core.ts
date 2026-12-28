@@ -81,6 +81,9 @@ export const noReplacements: Replacements = {
 
 /** Knows g, serving and the serving weights of the food. Nothing else. */
 export const fakePortions: PortionService = {
+  readQuery(text) {
+    return {text};
+  },
   resolve({food, amount = 1, unit = 'serving', grams}) {
     const weight = food.serving_weights.find(w => w.unit === unit)?.grams;
     const perUnit =

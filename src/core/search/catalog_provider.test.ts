@@ -33,7 +33,7 @@ function search(
   provider: CatalogProvider,
   text: string,
   wordGroups: readonly (readonly string[])[],
-  mode: 'words' | 'typo' = 'words',
+  mode: 'words' | 'prefix' | 'typo' = 'words',
   limit = 10,
 ) {
   return provider.find({text, wordGroups, mode, limit});
@@ -343,4 +343,96 @@ describe('CatalogProvider', () => {
     expect(exact[0]?.name).toBe('Generated Food 12345');
     expect(broad).toHaveLength(5);
   }, 20_000);
+});
+
+describe('CatalogProvider word counts and spelling repair', () => {
+  it('counts words and repairs rare words one by one', () => {
+    const provider = new CatalogProvider(
+      fixtureCatalog([
+        catalogFood('demo:1', 'Frobnicator'),
+        catalogFood('demo:2', 'Frobnicator Deluxe'),
+        catalogFood('demo:3', 'Mushroom Frobnicator Stuffed Capsicum'),
+      ]),
+    );
+    expect(provider.wordCount('frobnicator')).toBe(3);
+    expect(provider.wordCount('frobnicater')).toBe(0);
+    expect(provider.isRareWord('frobnicator')).toBe(false);
+    expect(provider.repairQuery('frobnicater')).toBe('frobnicator');
+    expect(provider.repairQuery('frobnicater deluxe')).toBe(
+      'frobnicator deluxe',
+    );
+  });
+
+  it('keeps a short prefix and repairs a longer misspelling', () => {
+    const provider = new CatalogProvider(
+      fixtureCatalog([
+        catalogFood('demo:1', 'Glimmerberry'),
+        catalogFood('demo:2', 'Glimmerberry Tart'),
+      ]),
+    );
+    expect(provider.repairQuery('glim')).toBeNull();
+    expect(provider.repairQuery('glimmerbery')).toBe('glimmerberry');
+  });
+
+  it('does not repair a word that is common in the catalog', () => {
+    const foods = [1, 2, 3, 4].map(index =>
+      catalogFood(
+        `demo:${index}`,
+        index === 1 ? 'Frobnicator' : `Frobnicator ${index}`,
+      ),
+    );
+    const provider = new CatalogProvider(fixtureCatalog(foods));
+    expect(provider.isRareWord('frobnicator')).toBe(false);
+    expect(provider.repairQuery('frobnicator')).toBeNull();
+  });
+
+  it('counts many words in one call and keeps one cache', () => {
+    const provider = new CatalogProvider(
+      fixtureCatalog([
+        catalogFood('demo:1', 'Frobnicator'),
+        catalogFood('demo:2', 'Frobnicator Deluxe'),
+        catalogFood('demo:3', 'Quuxberry Pie'),
+      ]),
+    );
+    expect(
+      provider.wordCounts(['frobnicator', 'quuxberry', 'missing']),
+    ).toEqual([2, 1, 0]);
+    expect(provider.wordCount('frobnicator')).toBe(2);
+  });
+});
+
+describe('CatalogProvider prefix search', () => {
+  it('finds the start of the last word and puts a plain short food first', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Glimmerberry Deluxe', {rank: 2}),
+      catalogFood('demo:2', 'Glimmerberry', {rank: 3}),
+      catalogFood('demo:3', 'Glimmerberry', {rank: 1, brand: 'Fizzco'}),
+      catalogFood('demo:4', 'Other Food', {rank: 1}),
+    ]);
+    const provider = new CatalogProvider(store);
+    const found = search(provider, 'glimmer', [['glimmer']], 'prefix', 10);
+    expect(found[0]).toMatchObject({
+      food_key: 'demo:2',
+      name: 'Glimmerberry',
+      brand: null,
+    });
+    expect(found.map(food => food.food_key)).not.toContain('demo:4');
+  });
+
+  it('matches a phrase before the last word and starts the last word', () => {
+    const store = fixtureCatalog([
+      catalogFood('demo:1', 'Quuxberry Glimmerberry'),
+      catalogFood('demo:2', 'Quuxberry Tart'),
+      catalogFood('demo:3', 'Other Quuxberry Glim'),
+    ]);
+    const provider = new CatalogProvider(store);
+    const found = search(
+      provider,
+      'quuxberry glim',
+      [['quuxberry'], ['glim']],
+      'prefix',
+      10,
+    );
+    expect(found.map(food => food.food_key)).toEqual(['demo:1', 'demo:3']);
+  });
 });

@@ -5,6 +5,7 @@ import type {FoodItem} from '../../schemas/foods.ts';
 import type {
   FoodProvider,
   PortionService,
+  Replacements,
   Synonyms,
 } from '../contracts/food_lookup.ts';
 import type {CatalogFood} from '../contracts/catalog.ts';
@@ -20,6 +21,10 @@ import {
   nutrients,
   noReplacements,
 } from '../../../tests/fixtures/core.ts';
+import {
+  loadPortionRules,
+  RulePortionService,
+} from '../portions/portion_service.ts';
 import {CatalogProvider} from './catalog_provider.ts';
 import type {EatenBefore, EatenHistory} from './eaten_before.ts';
 import {SqliteEatenBefore} from './eaten_before.ts';
@@ -54,6 +59,9 @@ const synonyms: Synonyms = {
 // The real PortionService chooses a default weight. This fake does that only
 // when the request has no unit, and otherwise uses the shared test fake.
 const defaultingPortions: PortionService = {
+  readQuery(text) {
+    return fakePortions.readQuery(text);
+  },
   resolve(request) {
     if (request.unit === undefined) {
       const first = request.food.serving_weights[0];
@@ -134,6 +142,36 @@ function fixtureService(
     eatenBefore,
   });
   return {db, learned, eatenBefore, service};
+}
+
+function serviceWithCatalog(foods: readonly CatalogFood[]): FoodSearchService {
+  return new FoodSearchService({
+    replacements: noReplacements,
+    providers: [new CatalogProvider(fixtureCatalog(foods))],
+    portions: defaultingPortions,
+    synonyms,
+    learned: new SqliteLearnedNames(memoryMain(), new FixedClock()),
+    eatenBefore: eatenFrom({}),
+  });
+}
+
+function catalogFoodForTest(
+  key: string,
+  name: string,
+  changes: Partial<CatalogFood> = {},
+): CatalogFood {
+  return {
+    food_key: key,
+    name,
+    aliases: [],
+    brand: null,
+    rank: 1,
+    nutrients: nutrients({kcal: 100}),
+    serving_weights: [{unit: 'serving', grams: 100}],
+    flags: [],
+    blocked: false,
+    ...changes,
+  };
 }
 
 function namesOf(output: ReturnType<FoodSearchService['search']>): string[] {
@@ -846,4 +884,336 @@ describe('FoodSearchService safety of a sure match', () => {
       expect(output.sure).toBe(true);
     },
   );
+});
+
+describe('FoodSearchService amounts, spelling and batches', () => {
+  function shopFood(
+    key: string,
+    name: string,
+    options: Partial<FoodItem> = {},
+  ): FoodItem {
+    return foodItem({
+      food_key: key,
+      kind: 'catalog',
+      name,
+      nutrients: nutrients({kcal: 100}),
+      serving_weights: [{unit: 'serving', grams: 100}],
+      ...options,
+    });
+  }
+
+  function shopCatalog(foods: readonly FoodItem[]): CatalogProvider {
+    return new CatalogProvider(
+      fixtureCatalog(
+        foods.map(food => ({
+          food_key: food.food_key,
+          name: food.name,
+          aliases: food.aliases,
+          brand: food.brand,
+          rank: null,
+          nutrients: food.nutrients,
+          serving_weights: food.serving_weights,
+          flags: food.flags,
+          blocked: false,
+        })),
+      ),
+    );
+  }
+
+  function serviceOver(
+    foods: readonly FoodItem[],
+    options: {
+      readonly replacements?: Replacements;
+      readonly eatenBefore?: EatenBefore;
+      readonly learned?: SqliteLearnedNames;
+    } = {},
+  ): FoodSearchService {
+    return new FoodSearchService({
+      replacements: options.replacements ?? noReplacements,
+      providers: [shopCatalog(foods)],
+      portions: new RulePortionService(loadPortionRules()),
+      synonyms,
+      learned:
+        options.learned ??
+        new SqliteLearnedNames(memoryMain(), new FixedClock()),
+      eatenBefore: options.eatenBefore ?? eatenFrom({}),
+    });
+  }
+
+  it('reads an amount and uses it for the portion', () => {
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')]);
+    const output = service.search({query: '3 zorblax', limit: 5});
+    expect(output.candidates[0]).toMatchObject({
+      food: {food_key: 'demo:1'},
+      match: 'exact',
+      portion: {known: true, grams: 300},
+    });
+  });
+
+  it('lets an explicit client amount and unit win', () => {
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')]);
+    const output = service.search({
+      query: '3 zorblax',
+      amount: 2,
+      unit: 'katori',
+      limit: 5,
+    });
+    expect(output.candidates[0]?.portion.grams).toBe(300);
+  });
+
+  it('does not mix a client amount with the unit of the text', () => {
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')]);
+    const output = service.search({
+      query: '200 ml zorblax',
+      amount: 2,
+      limit: 5,
+    });
+    expect(output.candidates[0]?.portion.grams).toBe(200);
+  });
+
+  it('gives one order for word matches, eaten foods and repaired names', () => {
+    const wide = shopFood('demo:wide', 'Zorblex Mild Oat Bake');
+    const near = shopFood('demo:near', 'Zorblex Bake');
+    const fixed = shopFood('demo:fixed', 'Zorblax');
+    const orders = [
+      [wide, near],
+      [near, wide],
+    ].map(words => {
+      const service = new FoodSearchService({
+        replacements: noReplacements,
+        providers: [
+          {
+            kinds: ['catalog'],
+            get: () => null,
+            find: query => (query.text === 'zorblax' ? [fixed] : words),
+            repairQuery: () => 'zorblax',
+          },
+        ],
+        portions: defaultingPortions,
+        synonyms,
+        learned: new SqliteLearnedNames(memoryMain(), new FixedClock()),
+        eatenBefore: eatenFrom({
+          'demo:wide': {uses: 3, last_eaten_at: '2026-01-01T00:00:00Z'},
+        }),
+      });
+      return keysOf(service.search({query: 'zorblex', limit: 5}));
+    });
+    expect(orders).toEqual([
+      ['demo:fixed', 'demo:wide', 'demo:near'],
+      ['demo:fixed', 'demo:wide', 'demo:near'],
+    ]);
+  });
+
+  it('reads half amounts and units', () => {
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')]);
+    expect(
+      service.search({query: 'half katori zorblax', limit: 5}).candidates[0]
+        ?.portion.grams,
+    ).toBe(75);
+    expect(
+      service.search({query: 'a handful of zorblax', limit: 5}).candidates[0]
+        ?.portion.grams,
+    ).toBe(30);
+  });
+
+  it('keeps a food name that explains the full query', () => {
+    const service = serviceOver([
+      shopFood('demo:1', 'Zorblax'),
+      shopFood('demo:2', '7 Zorblax'),
+    ]);
+    expect(
+      service.search({query: '7 zorblax', limit: 5}).candidates[0]?.food
+        .food_key,
+    ).toBe('demo:2');
+  });
+
+  it('uses the query without the amount when no name explains it', () => {
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')]);
+    expect(
+      service.search({query: '7 zorblax', limit: 5}).candidates[0]?.food
+        .food_key,
+    ).toBe('demo:1');
+  });
+
+  it('never lets a size word make a different food win', () => {
+    const service = serviceOver([
+      shopFood('demo:1', 'Large Zorblax'),
+      shopFood('demo:2', 'Zorblax'),
+    ]);
+    expect(
+      service.search({query: '1 large zorblax', limit: 5}).candidates[0]?.food
+        .food_key,
+    ).toBe('demo:2');
+  });
+
+  it('keeps the learned lookup for the full text', () => {
+    const db = memoryMain();
+    const learned = new SqliteLearnedNames(db, new FixedClock());
+    learned.learn({
+      words: '3 zorblax',
+      food_key: 'demo:1',
+      amount: 2,
+      unit: 'serving',
+      corrected: true,
+    });
+    const service = serviceOver([shopFood('demo:1', 'Zorblax')], {learned});
+    const output = service.search({query: '3 zorblax', limit: 5});
+    expect(output.candidates[0]).toMatchObject({
+      food: {food_key: 'demo:1'},
+      match: 'learned',
+    });
+  });
+
+  it('repairs a rare word and never marks the repair sure', () => {
+    const service = serviceOver([
+      shopFood('demo:1', 'Frobnicator'),
+      shopFood('demo:2', 'Frobnicator Deluxe'),
+      shopFood('demo:3', 'Mushroom Frobnicator Stuffed Capsicum'),
+    ]);
+    const output = service.search({query: 'frobnicater', limit: 5});
+    expect(output.candidates[0]?.food.food_key).toBe('demo:1');
+    expect(output.candidates[0]?.match).toBe('typo');
+    expect(output.sure).toBe(false);
+  });
+
+  it('corrects one word and keeps the correct words next to it', () => {
+    const service = serviceOver([
+      shopFood('demo:1', 'Quuxberry Omelette'),
+      shopFood('demo:2', 'Omelette'),
+      shopFood('demo:3', 'Mushroom Quuxberry'),
+    ]);
+    const output = service.search({query: 'quuxbery omelette', limit: 5});
+    expect(output.candidates[0]?.food.food_key).toBe('demo:1');
+    expect(output.candidates[0]?.match).toBe('typo');
+    expect(output.sure).toBe(false);
+  });
+
+  it('keeps a good word match before a repaired match', () => {
+    const service = serviceOver([
+      shopFood('demo:1', 'Zorblax'),
+      shopFood('demo:2', 'Zorblox'),
+      shopFood('demo:3', 'Zorblox Deluxe'),
+    ]);
+    const output = service.search({query: 'zorblax', limit: 5});
+    expect(output.candidates[0]).toMatchObject({
+      food: {food_key: 'demo:1'},
+      match: 'exact',
+    });
+  });
+
+  it('calls the batched lookups once for one search', () => {
+    const foods = [
+      shopFood('demo:1', 'Alpha One'),
+      shopFood('demo:2', 'Alpha Two'),
+    ];
+    const provider: FoodProvider = {
+      kinds: ['catalog'],
+      get: () => null,
+      find: query => (query.mode === 'words' ? foods : []),
+    };
+    let ownBatches = 0;
+    let keyBatches = 0;
+    let eatenBatches = 0;
+    let ownSingles = 0;
+    let keySingles = 0;
+    let eatenSingles = 0;
+    const replacements: Replacements = {
+      ownKeyFor: key => {
+        ownSingles++;
+        return key === 'demo:1' ? 'own:one' : null;
+      },
+      keysOf: key => {
+        keySingles++;
+        return [key];
+      },
+      ownKeysFor: keys => {
+        ownBatches++;
+        return new Map(keys.map(key => [key, null]));
+      },
+      keysOfMany: keys => {
+        keyBatches++;
+        return new Map(keys.map(key => [key, [key]]));
+      },
+    };
+    const eatenBefore: EatenBefore = {
+      get: () => {
+        eatenSingles++;
+        return null;
+      },
+      getMany: keys => {
+        eatenBatches++;
+        return keys.map(() => null);
+      },
+    };
+    const service = new FoodSearchService({
+      replacements,
+      providers: [provider],
+      portions: fakePortions,
+      synonyms,
+      learned: new SqliteLearnedNames(memoryMain(), new FixedClock()),
+      eatenBefore,
+    });
+    service.search({query: 'alpha', limit: 5});
+    expect([ownBatches, keyBatches, eatenBatches]).toEqual([1, 1, 1]);
+    expect([ownSingles, keySingles, eatenSingles]).toEqual([0, 0, 0]);
+  });
+});
+
+describe('FoodSearchService joined, split and prefix words', () => {
+  it('finds a two-word name for a joined request and ranks it before extra words', () => {
+    const service = serviceWithCatalog([
+      catalogFoodForTest('demo:1', 'Quuxberry Pie', {rank: 1}),
+      catalogFoodForTest('demo:2', 'Quuxberry Pie Deluxe', {rank: 1}),
+      catalogFoodForTest('demo:3', 'Quuxberry', {rank: 1}),
+      catalogFoodForTest('demo:4', 'Pie', {rank: 1}),
+    ]);
+    const output = service.search({query: 'quuxberrypie', limit: 5});
+    expect(output.candidates[0]?.food).toMatchObject({
+      food_key: 'demo:1',
+      name: 'Quuxberry Pie',
+    });
+    expect(
+      output.candidates.map(candidate => candidate.food.food_key),
+    ).toContain('demo:2');
+  });
+
+  it('finds a joined name for a split request', () => {
+    const service = serviceWithCatalog([
+      catalogFoodForTest('demo:1', 'Zorblaxpudding', {rank: 1}),
+      catalogFoodForTest('demo:2', 'Zorblaxpudding Deluxe', {rank: 1}),
+    ]);
+    const output = service.search({query: 'zorblax pudding', limit: 5});
+    expect(output.candidates[0]?.food).toMatchObject({
+      food_key: 'demo:1',
+      name: 'Zorblaxpudding',
+    });
+  });
+
+  it('uses a word beginning only when no full word gives a good match', () => {
+    const service = serviceWithCatalog([
+      catalogFoodForTest('demo:1', 'Glim', {rank: 1}),
+      catalogFoodForTest('demo:2', 'Glimmerberry', {rank: 1}),
+    ]);
+    const full = service.search({query: 'glim', limit: 5});
+    expect(full.candidates[0]?.food.food_key).toBe('demo:1');
+
+    const prefix = serviceWithCatalog([
+      catalogFoodForTest('demo:1', 'Glimmerberry', {rank: 1}),
+      catalogFoodForTest('demo:2', 'Glimmerberry Tart', {rank: 2}),
+      catalogFoodForTest('demo:3', 'Glimmerberry', {
+        rank: 1,
+        brand: 'Fizzco',
+      }),
+    ]).search({query: 'glimmer', limit: 5});
+    expect(prefix.candidates[0]?.food).toMatchObject({
+      food_key: 'demo:1',
+      name: 'Glimmerberry',
+    });
+    expect(prefix.sure).toBe(false);
+    expect(
+      prefix.not_sure_because.some(reason =>
+        /beginning of a word/i.test(reason),
+      ),
+    ).toBe(true);
+  });
 });

@@ -29,6 +29,9 @@ const synonyms: Synonyms = {
 };
 
 const defaultingPortions: PortionService = {
+  readQuery(text) {
+    return fakePortions.readQuery(text);
+  },
   resolve(request) {
     if (request.unit === undefined) {
       const first = request.food.serving_weights[0];

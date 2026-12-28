@@ -62,7 +62,9 @@ export const foodCandidateSchema = z.object({
 
 /** Schema of: search food input. */
 export const searchFoodInputSchema = z.object({
-  query: nameSchema.describe('Food words, without the amount.'),
+  query: nameSchema.describe(
+    'Food words. Send the amount in `amount` and `unit`. If you send none, Crumb reads an amount from the words.',
+  ),
   amount: amountSchema.optional(),
   unit: unitSchema.optional(),
   kinds: z.array(z.enum(FOOD_KINDS)).min(1).optional(),

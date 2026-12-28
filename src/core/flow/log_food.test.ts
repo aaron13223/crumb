@@ -69,6 +69,26 @@ describe('logFood day rules and sure words', () => {
     expect(result.day?.food_day).toBe('2026-12-26');
   });
 
+  it('uses an amount in the words for a food, a recipe and a saved meal', () => {
+    const {app} = setupFlow();
+    app.saveRecipe({
+      name: 'Zorblax Stew',
+      servings: 1,
+      ingredients: [{name: 'dal', food_key: 'demo:1', grams: 100}],
+    });
+    app.saveMeal({
+      name: 'Zorblax Breakfast',
+      items: [{name: 'dal', food_key: 'demo:1', grams: 100}],
+    });
+    const kcal = (item: Record<string, unknown>): number | null | undefined =>
+      app.logFood(input([item])).entries[0]?.nutrients.kcal;
+    expect(kcal({words: '2 katori dal'})).toBe(330);
+    expect(kcal({words: 'zorblax stew'})).toBe(110);
+    expect(kcal({words: '2 zorblax stew'})).toBe(220);
+    expect(kcal({words: '2 zorblax breakfast'})).toBe(220);
+    expect(kcal({words: '2 zorblax stew', amount: 3})).toBe(330);
+  });
+
   it('turns plain water words into use_log_water and names log_water', () => {
     const {app, main} = setupFlow();
     const error = crumbError(() =>

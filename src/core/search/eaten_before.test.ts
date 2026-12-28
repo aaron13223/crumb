@@ -74,3 +74,15 @@ describe('SqliteEatenBefore', () => {
     expect(new SqliteEatenBefore(db).get(['demo:3'])).toBeNull();
   });
 });
+
+describe('SqliteEatenBefore batches', () => {
+  it('gives the same answers as the single lookups', () => {
+    const db = memoryMain();
+    addEntry(db, 'demo:1', '2026-12-20', '2026-12-20T13:00:00+05:30');
+    addEntry(db, 'demo:2', '2026-12-21', null);
+    addEntry(db, 'demo:2', '2026-12-25', '2026-12-25T09:00:00+05:30');
+    const eaten = new SqliteEatenBefore(db);
+    const lists = [['demo:1'], ['demo:1', 'demo:2'], ['demo:99'], []];
+    expect(eaten.getMany(lists)).toEqual(lists.map(keys => eaten.get(keys)));
+  });
+});

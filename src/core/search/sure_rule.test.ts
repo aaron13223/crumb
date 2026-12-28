@@ -530,4 +530,47 @@ describe('sureRule', () => {
       true,
     );
   });
+  it('never makes a prefix match sure', () => {
+    const top = candidate({
+      kind: 'catalog',
+      food_key: 'demo:1',
+      name: 'Glimmerberry',
+    });
+    const reasons = sureRule({
+      query: 'glimmer',
+      synonyms: fakeSynonyms(),
+      candidate: top,
+      peers: [top],
+      learned: null,
+      prefixMatch: true,
+    });
+    expect(reasons.some(reason => /beginning of a word/i.test(reason))).toBe(
+      true,
+    );
+  });
+
+  it('rejects a short request that matches only a rare name word', () => {
+    const top = candidate({kind: 'catalog', food_key: 'demo:1', name: 'Zog'});
+    const rare = sureRule({
+      query: 'zog',
+      synonyms: fakeSynonyms(),
+      candidate: top,
+      peers: [top],
+      learned: null,
+      isRareNameWord: () => true,
+    });
+    expect(rare.some(reason => /rare food name word/i.test(reason))).toBe(true);
+
+    const common = sureRule({
+      query: 'zog',
+      synonyms: fakeSynonyms(),
+      candidate: top,
+      peers: [top],
+      learned: null,
+      isRareNameWord: () => false,
+    });
+    expect(common.some(reason => /rare food name word/i.test(reason))).toBe(
+      false,
+    );
+  });
 });

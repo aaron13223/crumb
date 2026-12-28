@@ -26,8 +26,8 @@ export interface FindQuery {
    * can have more than one word, and must then match as a phrase.
    */
   readonly wordGroups: readonly (readonly string[])[];
-  /** `typo` finds similar spellings. Ask only when `words` finds nothing. */
-  readonly mode: 'words' | 'typo';
+  /** `prefix` finds an opening of the last word. `typo` finds similar spellings. */
+  readonly mode: 'words' | 'prefix' | 'typo';
   readonly limit: number;
 }
 
@@ -35,6 +35,18 @@ export interface FindQuery {
 export interface FoodProvider extends FoodLookup {
   readonly kinds: readonly FoodKind[];
   find(query: FindQuery): FoodItem[];
+  /** Counts the names that contain a word. */
+  wordCount?(word: string): number;
+  /** Batched `wordCount` for one search. */
+  wordCounts?(words: readonly string[]): readonly number[];
+  /** True when the source has very few names with this word. */
+  isRareWord?(word: string): boolean;
+  /** True when very few names contain exactly this word, with no plural form. */
+  isRareNameWord?(word: string): boolean;
+  /** True when `find` can search an opening of the last request word. */
+  readonly prefixSearch?: boolean;
+  /** Corrects rare or unknown words and returns the new text, or null. */
+  repairQuery?(text: string): string | null;
 }
 
 /** Input of a portion question. */
@@ -48,9 +60,19 @@ export interface PortionRequest {
   readonly grams?: number;
 }
 
+/** An amount and unit read from the words of a request. */
+export interface QueryAmount {
+  readonly amount?: number;
+  readonly unit?: string;
+  /** The remaining words for the food search. */
+  readonly text: string;
+}
+
 /** Turns an amount and a unit into a weight or a number of servings. */
 export interface PortionService {
   resolve(request: PortionRequest): Portion;
+  /** Reads an amount, a unit, and the remaining food words from a query. */
+  readQuery(text: string): QueryAmount;
 }
 
 /** Other names of food words, from `synonyms.yaml`. */
@@ -96,6 +118,10 @@ export interface Replacements {
    * an own food with `replaces`, that includes the keys of the catalog food.
    */
   keysOf(foodKey: string): readonly string[];
+  /** Batched `ownKeyFor` for one search. */
+  ownKeysFor?(catalogKeys: readonly string[]): Map<string, string | null>;
+  /** Batched `keysOf` for one search. */
+  keysOfMany?(foodKeys: readonly string[]): Map<string, readonly string[]>;
 }
 
 /** Finds foods over all providers and decides if the first one is sure. */

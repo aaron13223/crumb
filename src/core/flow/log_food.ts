@@ -279,6 +279,19 @@ function keyItemPlan(
   return standardPlan(deps, when, item, food);
 }
 
+/** Uses the servings that the search read from the words, for example "2 stew". */
+function withSearchServings(item: LogItem, servings: number | null): LogItem {
+  if (
+    servings === null ||
+    item.amount !== undefined ||
+    item.unit !== undefined ||
+    item.grams !== undefined
+  ) {
+    return item;
+  }
+  return {...item, amount: servings};
+}
+
 function wordsPlan(
   deps: CrumbDeps,
   when: EntryWhen,
@@ -359,13 +372,25 @@ function wordsPlan(
   }
   if (candidate.food.kind === 'recipe') {
     return {
-      ...recipePlan(deps, when, item, candidate.food, false),
+      ...recipePlan(
+        deps,
+        when,
+        withSearchServings(item, candidate.portion.servings),
+        candidate.food,
+        false,
+      ),
       search: {kind: 'sure', index, words, candidate},
     };
   }
   if (candidate.food.kind === 'meal') {
     return {
-      ...mealPlan(deps, when, item, candidate.food, false),
+      ...mealPlan(
+        deps,
+        when,
+        withSearchServings(item, candidate.portion.servings),
+        candidate.food,
+        false,
+      ),
       search: {kind: 'sure', index, words, candidate},
     };
   }

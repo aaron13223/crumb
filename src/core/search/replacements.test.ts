@@ -199,3 +199,39 @@ describe('SqliteReplacements', () => {
     expect(replacements.keysOf('demo:old')).toEqual(['demo:old', 'demo:3']);
   });
 });
+
+describe('SqliteReplacements batches', () => {
+  it('gives the same answers as the single lookups', () => {
+    const db = memoryMain();
+    addOwn(db, 'own:replace001', 'demo:old', '2026-12-27T10:00:00.000Z');
+    const catalog = oldKeyCatalog(
+      new Map([
+        ['demo:old', 'demo:1'],
+        ['demo:older', 'demo:1'],
+      ]),
+    );
+    const replacements = new SqliteReplacements(db, catalog);
+    const catalogKeys = [
+      'demo:1',
+      'demo:old',
+      'demo:older',
+      'demo:2',
+      'not-a-catalog-key',
+    ];
+    const own = replacements.ownKeysFor(catalogKeys);
+    for (const key of catalogKeys) {
+      expect(own.get(key)).toBe(replacements.ownKeyFor(key));
+    }
+    const foodKeys = [
+      'demo:1',
+      'demo:old',
+      'own:replace001',
+      'own:missing001',
+      'demo:2',
+    ];
+    const keys = replacements.keysOfMany(foodKeys);
+    for (const key of foodKeys) {
+      expect(keys.get(key)).toEqual(replacements.keysOf(key));
+    }
+  });
+});

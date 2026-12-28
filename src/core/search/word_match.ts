@@ -3,6 +3,9 @@ import type {FoodItem} from '../../schemas/foods.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 
 const SMALL_BRAND_WORDS = new Set(['a', 'an', 'and', 'of', 'the']);
+
+/** A catalog word is rare when this many names or fewer contain it. */
+export const RARE_WORD_MAX = 30;
 const DRY_MARKERS = new Set(['dried', 'dry', 'raw', 'uncooked']);
 const MARKET_WORDS = new Set([
   'au',
@@ -119,6 +122,59 @@ export function groupMatchesWords(
   haystack: readonly string[],
 ): boolean {
   return group.some(term => containsPhrase(haystack, singularWords(term)));
+}
+
+function wordStartsWithPrefix(word: string, prefix: string): boolean {
+  return word.startsWith(prefix) || singular(word).startsWith(prefix);
+}
+
+function termPrefixMatches(term: string, haystack: readonly string[]): boolean {
+  const termWords = singularWords(term);
+  const prefix = termWords.at(-1);
+  if (prefix === undefined) return false;
+  const before = termWords.slice(0, -1);
+  if (before.length > 0 && !containsPhrase(haystack, before)) return false;
+  return haystack.some(word => wordStartsWithPrefix(word, prefix));
+}
+
+/** True when a term of the last request group is the start of a name word. */
+export function groupMatchesPrefix(
+  group: readonly string[],
+  haystack: readonly string[],
+): boolean {
+  return group.some(term => termPrefixMatches(term, haystack));
+}
+
+/** True when a name, with brand words, has every group. The last is a prefix. */
+export function prefixNameMatchesGroups(
+  name: string,
+  wordGroups: readonly (readonly string[])[],
+  brandWords: readonly string[] = [],
+): boolean {
+  if (wordGroups.length === 0) return false;
+  const haystack = [...singularWords(name), ...brandWords];
+  return wordGroups.every((group, index) =>
+    index === wordGroups.length - 1
+      ? groupMatchesPrefix(group, haystack)
+      : groupMatchesWords(group, haystack),
+  );
+}
+
+/** The raw name words that start with a term of the last request group. */
+export function prefixMatchedWords(
+  name: string,
+  wordGroups: readonly (readonly string[])[],
+): string[] {
+  const last = wordGroups.at(-1);
+  if (last === undefined) return [];
+  const prefixes = last.flatMap(term => singularWords(term));
+  const result: string[] = [];
+  for (const word of wordsOf(normalizeText(name))) {
+    if (prefixes.some(prefix => wordStartsWithPrefix(word, prefix))) {
+      result.push(word);
+    }
+  }
+  return result;
 }
 
 function compactWords(words: readonly string[]): string {
@@ -322,12 +378,29 @@ function explainedWords(
   return explained;
 }
 
-function extraWordsInName(name: string, explained: Set<string>): string[] {
+function extraWordsInName(
+  name: string,
+  explained: Set<string>,
+  prefixTerms: readonly string[] = [],
+): string[] {
   const extra: string[] = [];
   for (const word of wordsOf(normalizeText(name))) {
-    if (!explained.has(singular(word))) extra.push(word);
+    if (explained.has(singular(word))) continue;
+    if (prefixTerms.some(prefix => wordStartsWithPrefix(word, prefix)))
+      continue;
+    extra.push(word);
   }
   return extra;
+}
+
+function prefixTermsFor(
+  wordGroups: readonly (readonly string[])[],
+  prefixLast: boolean,
+): string[] {
+  if (!prefixLast) return [];
+  const last = wordGroups.at(-1);
+  if (last === undefined) return [];
+  return [...new Set(last.flatMap(term => singularWords(term)))];
 }
 
 /** Compares every name with the request words, synonyms and permitted extras. */
@@ -336,11 +409,13 @@ export function extraWordsForNames(
   query: string,
   wordGroups: readonly (readonly string[])[],
   matchedBrand: string | null,
+  prefixLast = false,
 ): ExtraWordCheck {
   const explained = explainedWords(query, wordGroups, matchedBrand);
+  const prefixTerms = prefixTermsFor(wordGroups, prefixLast);
   let closest: string[] | null = null;
   for (const name of names) {
-    const extra = extraWordsInName(name, explained);
+    const extra = extraWordsInName(name, explained, prefixTerms);
     if (extra.length === 0) return {fits: true, words: []};
     if (closest === null || extra.length < closest.length) closest = extra;
   }
@@ -356,13 +431,40 @@ export function extraWordsForFood(
   query: string,
   wordGroups: readonly (readonly string[])[],
   matchedBrand: string | null,
+  prefixLast = false,
 ): ExtraWordCheck {
   return extraWordsForNames(
     [food.name, ...food.aliases],
     query,
     wordGroups,
     matchedBrand,
+    prefixLast,
   );
+}
+
+/** True when one name matches every request group and has no unexplained word. */
+export function nameFitsWithoutExtraWords(
+  name: string,
+  query: string,
+  wordGroups: readonly (readonly string[])[],
+  matchedBrand: string | null,
+  prefixLast = false,
+): ExtraWordCheck {
+  const explained = explainedWords(query, wordGroups, matchedBrand);
+  const brandWords = matchedBrand === null ? [] : brandWordForms(matchedBrand);
+  const haystack = [...singularWords(name), ...brandWords];
+  const matches = prefixLast
+    ? prefixNameMatchesGroups(name, wordGroups, brandWords)
+    : wordGroups.every(group => groupMatchesWords(group, haystack));
+  if (!matches) {
+    return {fits: false, words: []};
+  }
+  const extra = extraWordsInName(
+    name,
+    explained,
+    prefixTermsFor(wordGroups, prefixLast),
+  );
+  return {fits: extra.length === 0, words: extra};
 }
 
 /**
@@ -375,16 +477,21 @@ export function fitWithoutExtraWords(
   query: string,
   wordGroups: readonly (readonly string[])[],
   matchedBrand: string | null,
+  prefixLast = false,
 ): ExtraWordCheck {
   const explained = explainedWords(query, wordGroups, matchedBrand);
   const brandWords = matchedBrand === null ? [] : brandWordForms(matchedBrand);
+  const prefixTerms = prefixTermsFor(wordGroups, prefixLast);
   let closest: string[] | null = null;
   for (const name of [food.name, ...food.aliases]) {
     const haystack = [...singularWords(name), ...brandWords];
-    if (!wordGroups.every(group => groupMatchesWords(group, haystack))) {
+    const matches = prefixLast
+      ? prefixNameMatchesGroups(name, wordGroups, brandWords)
+      : wordGroups.every(group => groupMatchesWords(group, haystack));
+    if (!matches) {
       continue;
     }
-    const extra = extraWordsInName(name, explained);
+    const extra = extraWordsInName(name, explained, prefixTerms);
     if (extra.length === 0) return {fits: true, words: []};
     if (closest === null || extra.length < closest.length) closest = extra;
   }
