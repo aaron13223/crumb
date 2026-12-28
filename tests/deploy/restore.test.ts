@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {runBackup} from '../../deploy/backup.ts';
+import {readManifest} from '../../deploy/backup_manifest.ts';
 import type {BackupManifest} from '../../deploy/backup_manifest.ts';
 import {restoreBackup} from '../../deploy/restore.ts';
 import {FIXED_NOW} from '../fixtures/core.ts';
@@ -43,11 +44,20 @@ async function closedHealthUrl(): Promise<string> {
   return `http://127.0.0.1:${port}/health`;
 }
 
-async function makeBackup(work: string): Promise<SourceBackup> {
+async function makeBackup(
+  work: string,
+  files: {readonly sources?: string; readonly keys?: string} = {},
+): Promise<SourceBackup> {
   const dataDir = path.join(work, 'source-data');
   fs.mkdirSync(dataDir);
   writeMainFixture(path.join(dataDir, 'main.db'));
   writeRestaurantsFixture(path.join(dataDir, 'restaurants.db'));
+  if (files.sources !== undefined) {
+    fs.writeFileSync(path.join(dataDir, 'sources.yaml'), files.sources);
+  }
+  if (files.keys !== undefined) {
+    fs.writeFileSync(path.join(dataDir, 'food_keys.json'), files.keys);
+  }
   const backupDir = await runBackup({
     dataDir,
     outDir: path.join(work, 'backups'),
@@ -388,6 +398,273 @@ describe('restore', () => {
           healthUrl: await closedHealthUrl(),
         }),
       ).rejects.toThrow(/size.*manifest/i);
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('restores sources.yaml and food_keys.json with the databases', async () => {
+    const work = makeWorkDir('restore-files-');
+    try {
+      const sourcesText =
+        'sources:\n  - type: food_file\n    path: foods.jsonl\n';
+      const keysText = '{"version":1,"keys":{}}\n';
+      const source = await makeBackup(work, {
+        sources: sourcesText,
+        keys: keysText,
+      });
+      const target = path.join(work, 'target-data');
+      await restoreBackup({
+        backupDir: source.backupDir,
+        dataDir: target,
+        healthUrl: await closedHealthUrl(),
+        now: new Date('2026-12-28T00:00:00Z'),
+      });
+      expect(fs.readdirSync(target).sort()).toEqual([
+        'food_keys.json',
+        'main.db',
+        'restaurants.db',
+        'sources.yaml',
+      ]);
+      for (const [name, expected] of [
+        ['sources.yaml', sourcesText],
+        ['food_keys.json', keysText],
+      ] as const) {
+        const file = path.join(target, name);
+        expect(fs.readFileSync(file, 'utf8')).toBe(expected);
+        expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('checks the hash of a data file before it changes the target', async () => {
+    const work = makeWorkDir('restore-file-hash-');
+    try {
+      const sourcesText = 'sources: []\n';
+      const source = await makeBackup(work, {sources: sourcesText});
+      const backupSources = path.join(source.backupDir, 'sources.yaml');
+      fs.writeFileSync(backupSources, 'sources: [X\n');
+      expect(fs.statSync(backupSources).size).toBe(sourcesText.length);
+
+      const target = path.join(work, 'target-data');
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, 'main.db'), 'old-main');
+      fs.writeFileSync(path.join(target, 'sources.yaml'), 'old-sources');
+      await expect(
+        restoreBackup({
+          backupDir: source.backupDir,
+          dataDir: target,
+          replace: true,
+          healthUrl: await closedHealthUrl(),
+        }),
+      ).rejects.toThrow(/hash.*manifest/i);
+      expect(fs.readFileSync(path.join(target, 'main.db'), 'utf8')).toBe(
+        'old-main',
+      );
+      expect(fs.readFileSync(path.join(target, 'sources.yaml'), 'utf8')).toBe(
+        'old-sources',
+      );
+      expect(fs.readdirSync(target).sort()).toEqual([
+        'main.db',
+        'sources.yaml',
+      ]);
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('moves old data files aside when replacing', async () => {
+    const work = makeWorkDir('restore-file-replace-');
+    try {
+      const newSources = 'sources:\n  - type: food_file\n    path: new.jsonl\n';
+      const newKeys = '{"version":2}\n';
+      const source = await makeBackup(work, {
+        sources: newSources,
+        keys: newKeys,
+      });
+      const target = path.join(work, 'target-data');
+      fs.mkdirSync(target);
+      writeMainFixture(path.join(target, 'main.db'));
+      fs.writeFileSync(path.join(target, 'sources.yaml'), 'old-sources\n');
+      fs.writeFileSync(path.join(target, 'food_keys.json'), 'old-keys\n');
+      fs.writeFileSync(path.join(target, 'restaurants.db'), 'old-restaurants');
+
+      await expect(
+        restoreBackup({
+          backupDir: source.backupDir,
+          dataDir: target,
+          healthUrl: await closedHealthUrl(),
+        }),
+      ).rejects.toThrow(/already has.*--replace/is);
+      expect(fs.readFileSync(path.join(target, 'sources.yaml'), 'utf8')).toBe(
+        'old-sources\n',
+      );
+
+      const result = await restoreBackup({
+        backupDir: source.backupDir,
+        dataDir: target,
+        replace: true,
+        healthUrl: await closedHealthUrl(),
+        now: new Date('2026-12-28T01:02:03.004Z'),
+      });
+      const aside = path.join(
+        target,
+        'before-restore-2026-12-28T01-02-03-004Z',
+      );
+      expect(result.movedTo).toBe(aside);
+      expect(fs.readdirSync(aside).sort()).toEqual([
+        'food_keys.json',
+        'main.db',
+        'restaurants.db',
+        'sources.yaml',
+      ]);
+      expect(fs.readFileSync(path.join(aside, 'sources.yaml'), 'utf8')).toBe(
+        'old-sources\n',
+      );
+      expect(fs.readFileSync(path.join(aside, 'food_keys.json'), 'utf8')).toBe(
+        'old-keys\n',
+      );
+      expect(fs.readFileSync(path.join(target, 'sources.yaml'), 'utf8')).toBe(
+        newSources,
+      );
+      expect(fs.readFileSync(path.join(target, 'food_keys.json'), 'utf8')).toBe(
+        newKeys,
+      );
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('restores an old backup without files and keeps the present data files', async () => {
+    const work = makeWorkDir('restore-old-manifest-');
+    try {
+      const dataDir = path.join(work, 'source-data');
+      fs.mkdirSync(dataDir);
+      writeMainFixture(path.join(dataDir, 'main.db'));
+      const backupDir = await runBackup({
+        dataDir,
+        outDir: path.join(work, 'backups'),
+        now: new Date(FIXED_NOW),
+      });
+      const manifestFile = path.join(backupDir, 'manifest.json');
+      const raw = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      delete raw['files'];
+      fs.writeFileSync(manifestFile, JSON.stringify(raw));
+
+      const target = path.join(work, 'target-data');
+      fs.mkdirSync(target);
+      writeMainFixture(path.join(target, 'main.db'));
+      fs.writeFileSync(path.join(target, 'sources.yaml'), 'present-sources\n');
+      fs.writeFileSync(path.join(target, 'food_keys.json'), 'present-keys\n');
+
+      await restoreBackup({
+        backupDir,
+        dataDir: target,
+        replace: true,
+        healthUrl: await closedHealthUrl(),
+        now: new Date('2026-12-28T00:00:00Z'),
+      });
+      expect(fs.readFileSync(path.join(target, 'sources.yaml'), 'utf8')).toBe(
+        'present-sources\n',
+      );
+      expect(fs.readFileSync(path.join(target, 'food_keys.json'), 'utf8')).toBe(
+        'present-keys\n',
+      );
+      const aside = fs
+        .readdirSync(target)
+        .find(name => name.startsWith('before-restore-'));
+      if (aside === undefined)
+        throw new Error('No old files were moved aside.');
+      expect(fs.readdirSync(path.join(target, aside))).toEqual(['main.db']);
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('refuses unknown names in the files object', async () => {
+    const work = makeWorkDir('restore-unknown-file-');
+    try {
+      const source = await makeBackup(work, {sources: 'sources: []\n'});
+      const bad = path.join(work, 'bad-backup');
+      fs.cpSync(source.backupDir, bad, {recursive: true});
+      const manifestFile = path.join(bad, 'manifest.json');
+      const raw = JSON.parse(fs.readFileSync(manifestFile, 'utf8')) as {
+        files: Record<string, unknown>;
+      };
+      raw.files['other.json'] = {size: 0, sha256: '0'.repeat(64)};
+      fs.writeFileSync(manifestFile, JSON.stringify(raw));
+      expect(() => readManifest(bad)).toThrow(/unknown file/i);
+
+      const target = path.join(work, 'target-data');
+      await expect(
+        restoreBackup({
+          backupDir: bad,
+          dataDir: target,
+          healthUrl: await closedHealthUrl(),
+        }),
+      ).rejects.toThrow(/unknown file/i);
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      fs.rmSync(work, {recursive: true, force: true});
+    }
+  });
+
+  it('rolls back copied files and old files when a copy fails', async () => {
+    const work = makeWorkDir('restore-rollback-');
+    try {
+      const source = await makeBackup(work, {
+        sources: 'new-sources\n',
+        keys: 'new-keys\n',
+      });
+      const target = path.join(work, 'target-data');
+      fs.mkdirSync(target);
+      writeMainFixture(path.join(target, 'main.db'));
+      fs.writeFileSync(path.join(target, 'sources.yaml'), 'old-sources\n');
+      fs.writeFileSync(path.join(target, 'food_keys.json'), 'old-keys\n');
+      const oldMain = fs.readFileSync(path.join(target, 'main.db'));
+
+      const originalCopy = fs.copyFileSync;
+      const spy = vi
+        .spyOn(fs, 'copyFileSync')
+        .mockImplementation((from, to, mode) => {
+          if (String(to).endsWith('food_keys.json')) {
+            throw new Error('Test copy failure.');
+          }
+          originalCopy(from, to, mode);
+        });
+      try {
+        await expect(
+          restoreBackup({
+            backupDir: source.backupDir,
+            dataDir: target,
+            replace: true,
+            healthUrl: await closedHealthUrl(),
+            now: new Date('2026-12-28T00:00:00Z'),
+          }),
+        ).rejects.toThrow('Test copy failure.');
+      } finally {
+        spy.mockRestore();
+      }
+
+      expect(fs.readdirSync(target).sort()).toEqual([
+        'food_keys.json',
+        'main.db',
+        'sources.yaml',
+      ]);
+      expect(
+        fs.readFileSync(path.join(target, 'main.db')).equals(oldMain),
+      ).toBe(true);
+      expect(fs.readFileSync(path.join(target, 'sources.yaml'), 'utf8')).toBe(
+        'old-sources\n',
+      );
+      expect(fs.readFileSync(path.join(target, 'food_keys.json'), 'utf8')).toBe(
+        'old-keys\n',
+      );
     } finally {
       fs.rmSync(work, {recursive: true, force: true});
     }
