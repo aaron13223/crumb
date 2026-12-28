@@ -281,6 +281,47 @@ describe('dataset selection and keys', () => {
     expect(foundation?.flags).toEqual([]);
   });
 
+  it('sets stable_id from the trimmed NDB number and leaves it out without one', () => {
+    const srDir = tempDir();
+    const foundationDir = tempDir();
+    writeDataset(srDir, 'sr', {
+      foods: [
+        {fdcId: '101', description: 'Test Lentils', ndb: ' 11090 '},
+        {fdcId: '102', description: 'Test Oats'},
+      ],
+    });
+    writeDataset(foundationDir, 'foundation', {
+      foods: [
+        {fdcId: '201', description: 'Test Beans', ndb: '220'},
+        {fdcId: '202', description: 'Test Peas'},
+      ],
+    });
+    const foods = byKey([
+      ...new UsdaImporter({
+        srLegacyDir: srDir,
+        foundationDir,
+      }).foods(),
+    ]);
+    expect(foods.get('usda:101')?.stable_id).toBe('sr_legacy/11090');
+    expect(foods.get('usda:201')?.stable_id).toBe('foundation/220');
+    expect(Object.hasOwn(foods.get('usda:102') ?? {}, 'stable_id')).toBe(false);
+    expect(Object.hasOwn(foods.get('usda:202') ?? {}, 'stable_id')).toBe(false);
+
+    const noColumnDir = tempDir();
+    writeDataset(noColumnDir, 'sr', {
+      foods: [{fdcId: '301', description: 'Test Rice'}],
+    });
+    writeCsv(
+      path.join(noColumnDir, 'sr_legacy_food.csv'),
+      ['fdc_id'],
+      [['301']],
+    );
+    const noColumn = [
+      ...new UsdaImporter({srLegacyDir: noColumnDir}).foods(),
+    ][0];
+    expect(Object.hasOwn(noColumn ?? {}, 'stable_id')).toBe(false);
+  });
+
   it('skips list rows that have been removed from food.csv', () => {
     const dir = tempDir();
     writeDataset(dir, 'sr', {
@@ -732,5 +773,43 @@ describe('errors', () => {
     expect(() => [...importer.foods()]).toThrow(
       /missing column "id" or "nutrient_nbr"/,
     );
+  });
+});
+
+describe('input files', () => {
+  it('lists only the files that the importer reads', () => {
+    const srDir = tempDir();
+    const foundationDir = tempDir();
+    writeDataset(srDir, 'sr', {
+      foods: [{fdcId: '1', description: 'Test Food', ndb: '1'}],
+    });
+    writeDataset(foundationDir, 'foundation', {
+      foods: [{fdcId: '2', description: 'Test Food', ndb: '2'}],
+    });
+    fs.writeFileSync(path.join(srDir, 'notes.csv'), 'x\n', 'utf8');
+
+    const importer = new UsdaImporter({srLegacyDir: srDir, foundationDir});
+    const files = importer.inputFiles();
+    expect(files.map(file => file.name)).toEqual([
+      'sr_legacy/sr_legacy_food.csv',
+      'sr_legacy/food.csv',
+      'sr_legacy/food_nutrient.csv',
+      'sr_legacy/food_portion.csv',
+      'sr_legacy/measure_unit.csv',
+      'sr_legacy/nutrient.csv',
+      'foundation/foundation_food.csv',
+      'foundation/food.csv',
+      'foundation/food_nutrient.csv',
+      'foundation/food_portion.csv',
+      'foundation/measure_unit.csv',
+      'foundation/nutrient.csv',
+    ]);
+    for (const file of files) expect(fs.existsSync(file.path)).toBe(true);
+    expect(files.some(file => file.name.endsWith('notes.csv'))).toBe(false);
+
+    fs.rmSync(path.join(srDir, 'measure_unit.csv'));
+    const after = importer.inputFiles().map(file => file.name);
+    expect(after).not.toContain('sr_legacy/measure_unit.csv');
+    expect(after).toContain('foundation/measure_unit.csv');
   });
 });

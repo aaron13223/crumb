@@ -233,6 +233,7 @@ interface FoodMeta {
 
 interface SelectedFood {
   readonly fdcId: string;
+  readonly ndb: string;
   readonly description: string;
 }
 
@@ -699,6 +700,7 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
     if (meta === undefined || meta.description.trim() === '') continue;
     selected.push({
       fdcId: entry.fdcId,
+      ndb: entry.ndb.trim(),
       description: meta.description,
     });
   }
@@ -723,6 +725,10 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
     const servingWeights = portions.weightsByFood.get(item.fdcId) ?? [];
     if (servingWeights.length > 0) withWeights++;
     if (nutrients.kcal === null) noKcal++;
+    const stableId =
+      item.ndb === ''
+        ? null
+        : `${name === 'sr' ? 'sr_legacy' : 'foundation'}/${item.ndb}`;
     foods.push({
       food_key: `usda:${item.fdcId}`,
       name: item.description,
@@ -733,6 +739,7 @@ function loadDataset(name: DatasetName, dir: string): DatasetResult {
       serving_weights: servingWeights,
       flags,
       blocked: false,
+      ...(stableId === null ? {} : {stable_id: stableId}),
     });
   }
 
