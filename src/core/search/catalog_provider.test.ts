@@ -221,6 +221,77 @@ describe('CatalogProvider', () => {
     expect(provider.get('demo:2')?.name).toBe('Beta');
   });
 
+  it('finds the present food through an old key', () => {
+    const store = fixtureCatalog(
+      [catalogFood('demo:1', 'Dal'), catalogFood('demo:2', 'Rice')],
+      new Map([['demo:old', 'demo:1']]),
+    );
+    const provider = new CatalogProvider(store);
+
+    expect(provider.get('demo:old')).toMatchObject({
+      food_key: 'demo:1',
+      name: 'Dal',
+    });
+    expect(provider.get('demo:missing')).toBeNull();
+  });
+
+  it('puts an earlier source before a later source for equal matches', () => {
+    const store = fixtureCatalog([
+      catalogFood('zsa:1', 'Millet', {rank: 100}),
+      catalogFood('aaa:1', 'Millet', {rank: 1}),
+    ]);
+    const provider = new CatalogProvider(store);
+
+    expect(
+      search(provider, 'millet', [['millet']]).map(food => food.food_key),
+    ).toEqual(['zsa:1', 'aaa:1']);
+  });
+
+  it('uses source priority for typo results too', () => {
+    const store = fixtureCatalog([
+      catalogFood('zsa:1', 'Omelette'),
+      catalogFood('aaa:1', 'Omelette'),
+    ]);
+    const provider = new CatalogProvider(store);
+    const found = search(provider, 'omlete', [['omlete']], 'typo', 5);
+    expect(found.map(food => food.food_key)).toEqual(['zsa:1', 'aaa:1']);
+  });
+
+  it('keeps brand and known kcal before source priority', () => {
+    const branded = fixtureCatalog([
+      catalogFood('hme:1', 'Millet', {brand: 'Acme', rank: 1}),
+      catalogFood('usda:1', 'Millet', {rank: 100}),
+    ]);
+    expect(
+      search(new CatalogProvider(branded), 'millet', [['millet']]).map(
+        food => food.food_key,
+      ),
+    ).toEqual(['usda:1', 'hme:1']);
+
+    const blankKcal = fixtureCatalog([
+      catalogFood('hme:1', 'Millet', {nutrients: nutrients({kcal: null})}),
+      catalogFood('usda:1', 'Millet', {rank: 100}),
+    ]);
+    expect(
+      search(new CatalogProvider(blankKcal), 'millet', [['millet']]).map(
+        food => food.food_key,
+      ),
+    ).toEqual(['usda:1', 'hme:1']);
+  });
+
+  it('compares rank only inside one source', () => {
+    const store = fixtureCatalog([
+      catalogFood('hme:1', 'Millet', {rank: 50}),
+      catalogFood('hme:2', 'Millet', {rank: 1}),
+      catalogFood('usda:1', 'Millet', {rank: 1}),
+    ]);
+    const provider = new CatalogProvider(store);
+
+    expect(
+      search(provider, 'millet', [['millet']]).map(food => food.food_key),
+    ).toEqual(['hme:2', 'hme:1', 'usda:1']);
+  });
+
   it('answers over 20,000 generated foods in under 100 ms', () => {
     const db = new Database(':memory:');
     migrate(db, 'catalog');

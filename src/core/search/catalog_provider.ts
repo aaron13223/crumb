@@ -12,10 +12,10 @@ import {
   brandMentionedInText,
   brandWordForms,
   brandWordsOf,
-  extraWordsForFood,
-  foodMatchesAllGroups,
+  extraWordsForNames,
   hasDryMarker,
-  isExactName,
+  isExactNameIn,
+  namesMatchAllGroups,
   singularWords,
 } from './word_match.ts';
 
@@ -46,11 +46,26 @@ interface FoodRow {
   readonly blocked: number;
 }
 
-interface FtsFoodRow extends FoodRow {
+interface WordCandidateRow {
+  readonly id: number;
+  readonly food_key: string;
+  readonly name: string;
+  readonly brand: string | null;
+  readonly kcal: number | null;
+  readonly flags_json: string;
   readonly fts_score: number;
+  readonly source_position: number;
+  readonly rank: number | null;
 }
 
-interface TypoFoodRow extends FtsFoodRow {
+interface TypoFoodRow {
+  readonly id: number;
+  readonly food_key: string;
+  readonly name: string;
+  readonly brand: string | null;
+  readonly fts_score: number;
+  readonly source_position: number;
+  readonly rank: number | null;
   readonly matched_name: string;
 }
 
@@ -66,7 +81,8 @@ interface WeightRow {
 }
 
 interface RankedFood {
-  readonly food: FoodItem;
+  readonly id: number;
+  readonly foodKey: string;
   readonly exact: boolean;
   readonly extraWords: number;
   readonly brandTier: number;
@@ -74,6 +90,7 @@ interface RankedFood {
   readonly dryDemoted: boolean;
   readonly score: number;
   readonly rank: number | null;
+  readonly sourcePosition: number;
 }
 
 interface BrandEntry {
@@ -91,11 +108,9 @@ interface TypoLetterGroups {
 }
 
 interface TypoRankedFood {
-  readonly food: FoodItem;
+  readonly row: TypoFoodRow;
   readonly exact: boolean;
   readonly similarity: number;
-  readonly score: number;
-  readonly rank: number | null;
 }
 
 function parseMicros(text: string): Record<string, number> {
@@ -119,6 +134,7 @@ function buildFood(
   row: FoodRow,
   names: readonly string[],
   weights: readonly ServingWeight[],
+  sourcePosition: number,
 ): FoodItem {
   const mainIndex = names.indexOf(row.name);
   const aliases =
@@ -151,7 +167,7 @@ function buildFood(
     flags,
     source_note: null,
   };
-  rememberRank(food, row.rank);
+  rememberRank(food, row.rank, sourcePosition);
   return food;
 }
 
@@ -230,6 +246,18 @@ function tightTrigramQuery(
   return parts.length === 0 ? null : parts.join(' AND ');
 }
 
+function compareSameSourceRank(
+  leftSource: number,
+  leftRank: number | null,
+  rightSource: number,
+  rightRank: number | null,
+): number {
+  if (leftSource !== rightSource) return 0;
+  const leftValue = leftRank ?? RANK_FALLBACK;
+  const rightValue = rightRank ?? RANK_FALLBACK;
+  return leftValue === rightValue ? 0 : leftValue - rightValue;
+}
+
 function compareRankedFood(left: RankedFood, right: RankedFood): number {
   if (left.dryDemoted !== right.dryDemoted) {
     return left.dryDemoted ? 1 : -1;
@@ -242,26 +270,36 @@ function compareRankedFood(left: RankedFood, right: RankedFood): number {
     return right.brandTier - left.brandTier;
   }
   if (left.kcalKnown !== right.kcalKnown) return left.kcalKnown ? -1 : 1;
+  if (left.sourcePosition !== right.sourcePosition) {
+    return left.sourcePosition - right.sourcePosition;
+  }
   if (left.exact && right.exact) {
-    const leftRank = left.rank ?? RANK_FALLBACK;
-    const rightRank = right.rank ?? RANK_FALLBACK;
-    if (leftRank !== rightRank) return leftRank - rightRank;
+    const rank = compareSameSourceRank(
+      left.sourcePosition,
+      left.rank,
+      right.sourcePosition,
+      right.rank,
+    );
+    if (rank !== 0) return rank;
   }
   if (left.score !== right.score) return left.score - right.score;
-  const leftRank = left.rank ?? RANK_FALLBACK;
-  const rightRank = right.rank ?? RANK_FALLBACK;
-  if (leftRank !== rightRank) return leftRank - rightRank;
-  if (left.food.food_key === right.food.food_key) return 0;
-  return left.food.food_key < right.food.food_key ? -1 : 1;
+  const rank = compareSameSourceRank(
+    left.sourcePosition,
+    left.rank,
+    right.sourcePosition,
+    right.rank,
+  );
+  if (rank !== 0) return rank;
+  if (left.foodKey === right.foodKey) return 0;
+  return left.foodKey < right.foodKey ? -1 : 1;
 }
 
-function loadNamesAndWeights(
+function loadNames(
   db: Database.Database,
   foodIds: readonly number[],
-): {names: Map<number, string[]>; weights: Map<number, ServingWeight[]>} {
+): Map<number, string[]> {
   const names = new Map<number, string[]>();
-  const weights = new Map<number, ServingWeight[]>();
-  if (foodIds.length === 0) return {names, weights};
+  if (foodIds.length === 0) return names;
   const placeholders = foodIds.map(() => '?').join(',');
   const nameRows = db
     .prepare(
@@ -274,6 +312,16 @@ function loadNamesAndWeights(
     list.push(row.name);
     names.set(row.food_id, list);
   }
+  return names;
+}
+
+function loadWeights(
+  db: Database.Database,
+  foodIds: readonly number[],
+): Map<number, ServingWeight[]> {
+  const weights = new Map<number, ServingWeight[]>();
+  if (foodIds.length === 0) return weights;
+  const placeholders = foodIds.map(() => '?').join(',');
   const weightRows = db
     .prepare(
       `SELECT food_id, unit, grams FROM serving_weights
@@ -285,21 +333,48 @@ function loadNamesAndWeights(
     list.push({unit: row.unit, grams: row.grams});
     weights.set(row.food_id, list);
   }
-  return {names, weights};
+  return weights;
+}
+
+function loadFoodRowsById(
+  db: Database.Database,
+  foodIds: readonly number[],
+): Map<number, FoodRow> {
+  const result = new Map<number, FoodRow>();
+  if (foodIds.length === 0) return result;
+  const placeholders = foodIds.map(() => '?').join(',');
+  const rows = db
+    .prepare(
+      `SELECT ${FOOD_COLUMNS} FROM foods f WHERE f.id IN (${placeholders})`,
+    )
+    .all(...foodIds) as FoodRow[];
+  for (const row of rows) result.set(row.id, row);
+  return result;
+}
+
+function orderedNames(mainName: string, names: readonly string[]): string[] {
+  const mainIndex = names.indexOf(mainName);
+  if (mainIndex === -1) return [mainName, ...names];
+  return [
+    mainName,
+    ...names.slice(0, mainIndex),
+    ...names.slice(mainIndex + 1),
+  ];
 }
 
 function bestSimilarity(
-  food: FoodItem,
   query: string,
   matchedName: string,
+  name: string,
+  brand: string | null,
 ): number {
   let best = 0;
-  for (const name of [matchedName, food.name]) {
-    best = Math.max(best, similarity(query, normalizeText(name)));
-    if (food.brand !== null) {
+  for (const candidate of [matchedName, name]) {
+    best = Math.max(best, similarity(query, normalizeText(candidate)));
+    if (brand !== null) {
       best = Math.max(
         best,
-        similarity(query, normalizeText(`${food.brand} ${name}`)),
+        similarity(query, normalizeText(`${brand} ${candidate}`)),
       );
     }
   }
@@ -326,6 +401,14 @@ export class CatalogProvider implements FoodProvider {
   readonly kinds = ['catalog'] as const;
   private readonly store: CatalogStore;
   private readonly brandIndexes = new WeakMap<Database.Database, BrandIndex>();
+  private readonly sourcePositions = new WeakMap<
+    Database.Database,
+    Map<string, number>
+  >();
+  private readonly trigramCounts = new WeakMap<
+    Database.Database,
+    Map<string, number>
+  >();
 
   constructor(store: CatalogStore) {
     this.store = store;
@@ -335,9 +418,14 @@ export class CatalogProvider implements FoodProvider {
     if (!isCatalogKey(foodKey)) return null;
     const db = this.store.current();
     if (db === null) return null;
-    const row = db
-      .prepare(`SELECT ${FOOD_COLUMNS} FROM foods f WHERE f.food_key = ?`)
-      .get(foodKey) as FoodRow | undefined;
+    let row = this.foodRowByKey(db, foodKey);
+    if (row === undefined) {
+      const present = db
+        .prepare('SELECT food_key FROM old_keys WHERE old_key = ?')
+        .pluck()
+        .get(foodKey) as string | undefined;
+      if (present !== undefined) row = this.foodRowByKey(db, present);
+    }
     if (row === undefined) return null;
     const nameRows = db
       .prepare('SELECT name FROM food_names WHERE food_id = ? ORDER BY id')
@@ -349,7 +437,36 @@ export class CatalogProvider implements FoodProvider {
          WHERE food_id = ? ORDER BY position`,
       )
       .all(row.id) as ServingWeight[];
-    return buildFood(row, nameRows, weightRows);
+    return buildFood(
+      row,
+      nameRows,
+      weightRows,
+      this.sourcePositionFor(db, row.food_key),
+    );
+  }
+
+  private foodRowByKey(
+    db: Database.Database,
+    foodKey: string,
+  ): FoodRow | undefined {
+    return db
+      .prepare(`SELECT ${FOOD_COLUMNS} FROM foods f WHERE f.food_key = ?`)
+      .get(foodKey) as FoodRow | undefined;
+  }
+
+  private sourcePositionFor(db: Database.Database, foodKey: string): number {
+    let positions = this.sourcePositions.get(db);
+    if (positions === undefined) {
+      positions = new Map<string, number>();
+      const rows = db
+        .prepare('SELECT prefix, position FROM sources')
+        .all() as Array<{readonly prefix: string; readonly position: number}>;
+      for (const row of rows) positions.set(row.prefix, row.position);
+      this.sourcePositions.set(db, positions);
+    }
+    const colon = foodKey.indexOf(':');
+    const prefix = colon === -1 ? '' : foodKey.slice(0, colon);
+    return positions.get(prefix) ?? 0;
   }
 
   find(query: FindQuery): FoodItem[] {
@@ -369,80 +486,123 @@ export class CatalogProvider implements FoodProvider {
     const queryText = normalizeText(query.text);
     const rows = db
       .prepare(
-        `WITH hits AS MATERIALIZED (
+        `WITH exact AS MATERIALIZED (
+           SELECT id FROM food_names WHERE norm = ?
+         ),
+         hits AS MATERIALIZED (
            SELECT rowid, bm25(name_words) AS score
            FROM name_words WHERE name_words MATCH ?
+         ),
+         top AS MATERIALIZED (
+           SELECT no.name_id AS name_id, no.food_key AS food_key,
+             no.word_count AS word_count, no.source_position AS source_position,
+             no.rank AS rank, h.score AS fts_score,
+             CASE WHEN no.name_id IN (SELECT id FROM exact) THEN 1 ELSE 0 END
+               AS is_exact
+           FROM hits h
+           JOIN name_order no ON no.name_id = h.rowid
+           ORDER BY is_exact DESC,
+             no.word_count ASC,
+             no.source_position ASC,
+             CASE WHEN is_exact = 1 THEN COALESCE(no.rank, ?) ELSE 0 END ASC,
+             h.score ASC,
+             COALESCE(no.rank, ?) ASC,
+             no.food_key ASC
+           LIMIT ?
          )
-         SELECT ${FOOD_COLUMNS}, h.score AS fts_score
-         FROM hits h
-         JOIN food_names fn ON fn.id = h.rowid
-         JOIN foods f ON f.id = fn.food_id
+         SELECT f.id AS id, f.food_key AS food_key, f.name AS name,
+           f.brand AS brand, f.kcal AS kcal, f.flags_json AS flags_json,
+           t.fts_score AS fts_score, t.source_position AS source_position,
+           t.rank AS rank
+         FROM top t
+         JOIN foods f ON f.food_key = t.food_key
          WHERE f.blocked = 0
-         ORDER BY CASE WHEN fn.norm = ? THEN 1 ELSE 0 END DESC,
-           (length(fn.norm) - length(replace(fn.norm, ' ', '')) + 1) ASC,
-           CASE WHEN fn.norm = ? THEN COALESCE(f.rank, ?) ELSE 0 END ASC,
-           h.score ASC, COALESCE(f.rank, ?) ASC, f.food_key ASC
-         LIMIT ?`,
+         ORDER BY t.is_exact DESC,
+           t.word_count ASC,
+           t.source_position ASC,
+           CASE WHEN t.is_exact = 1 THEN COALESCE(t.rank, ?) ELSE 0 END ASC,
+           t.fts_score ASC,
+           COALESCE(t.rank, ?) ASC,
+           t.food_key ASC`,
       )
       .all(
+        queryText,
         ftsQuery,
-        queryText,
-        queryText,
         RANK_FALLBACK,
         RANK_FALLBACK,
         rowLimit,
-      ) as FtsFoodRow[];
+        RANK_FALLBACK,
+        RANK_FALLBACK,
+      ) as WordCandidateRow[];
 
-    const rowById = new Map<number, FoodRow>();
-    const scoreById = new Map<number, number>();
+    const candidateById = new Map<number, WordCandidateRow>();
     const nameMatchedIds = new Set<number>();
     for (const row of rows) {
-      if (rowById.has(row.id)) continue;
-      rowById.set(row.id, row);
-      scoreById.set(row.id, row.fts_score);
+      if (candidateById.has(row.id)) continue;
+      candidateById.set(row.id, row);
       nameMatchedIds.add(row.id);
     }
 
     for (const row of this.brandCandidateRows(db, queryText)) {
-      if (rowById.has(row.id)) continue;
-      rowById.set(row.id, row);
-      scoreById.set(row.id, 0);
+      if (candidateById.has(row.id)) continue;
+      candidateById.set(row.id, row);
     }
-    if (rowById.size === 0) return [];
+    if (candidateById.size === 0) return [];
 
-    const {names, weights} = loadNamesAndWeights(db, [...rowById.keys()]);
+    const ids = [...candidateById.keys()];
+    const namesByFood = loadNames(db, ids);
     const dryMarker = hasDryMarker(queryText);
     const scored: RankedFood[] = [];
-    for (const [id, row] of rowById) {
-      const food = buildFood(row, names.get(id) ?? [], weights.get(id) ?? []);
+    for (const [id, row] of candidateById) {
+      const names = orderedNames(row.name, namesByFood.get(id) ?? []);
       if (!nameMatchedIds.has(id)) {
-        const brandWords =
-          food.brand === null ? [] : brandWordForms(food.brand);
-        if (!foodMatchesAllGroups(food, query.wordGroups, brandWords)) {
+        const brandWords = row.brand === null ? [] : brandWordForms(row.brand);
+        if (!namesMatchAllGroups(names, query.wordGroups, brandWords)) {
           continue;
         }
       }
       const brandNamed =
-        food.brand !== null && brandMentionedInText(food.brand, queryText);
-      const extra = extraWordsForFood(
-        food,
+        row.brand !== null && brandMentionedInText(row.brand, queryText);
+      const extra = extraWordsForNames(
+        names,
         queryText,
         query.wordGroups,
-        brandNamed ? food.brand : null,
+        brandNamed ? row.brand : null,
       );
       scored.push({
-        food,
-        exact: isExactName(food, queryText),
+        id,
+        foodKey: row.food_key,
+        exact: isExactNameIn(names, queryText),
         extraWords: extra.words.length,
-        brandTier: brandNamed ? 2 : food.brand === null ? 1 : 0,
-        kcalKnown: food.nutrients.kcal !== null,
-        dryDemoted: !dryMarker && food.flags.includes('dry_values'),
-        score: scoreById.get(id) ?? 0,
+        brandTier: brandNamed ? 2 : row.brand === null ? 1 : 0,
+        kcalKnown: row.kcal !== null,
+        dryDemoted:
+          !dryMarker && parseFlags(row.flags_json).includes('dry_values'),
+        score: row.fts_score,
         rank: row.rank,
+        sourcePosition: row.source_position,
       });
     }
     scored.sort(compareRankedFood);
-    return scored.slice(0, limit).map(item => item.food);
+
+    const top = scored.slice(0, limit);
+    const topIds = top.map(item => item.id);
+    const fullById = loadFoodRowsById(db, topIds);
+    const weights = loadWeights(db, topIds);
+    const foods: FoodItem[] = [];
+    for (const item of top) {
+      const full = fullById.get(item.id);
+      if (full === undefined) continue;
+      foods.push(
+        buildFood(
+          full,
+          namesByFood.get(item.id) ?? [full.name],
+          weights.get(item.id) ?? [],
+          item.sourcePosition,
+        ),
+      );
+    }
+    return foods;
   }
 
   private brandIndex(db: Database.Database): BrandIndex {
@@ -473,7 +633,7 @@ export class CatalogProvider implements FoodProvider {
   private brandCandidateRows(
     db: Database.Database,
     queryText: string,
-  ): FoodRow[] {
+  ): WordCandidateRow[] {
     const index = this.brandIndex(db);
     if (index.entries.length === 0) return [];
     const queryWords = singularWords(queryText);
@@ -496,19 +656,29 @@ export class CatalogProvider implements FoodProvider {
       if (!tokenHit && !compactHit) continue;
       for (const id of entry.ids) ids.add(id);
     }
-    const rows: FoodRow[] = [];
+    const rows: WordCandidateRow[] = [];
     const allIds = [...ids];
     for (let start = 0; start < allIds.length; start += BRAND_ROW_CHUNK) {
       const chunk = allIds.slice(start, start + BRAND_ROW_CHUNK);
       const placeholders = chunk.map(() => '?').join(',');
-      rows.push(
-        ...(db
-          .prepare(
-            `SELECT ${FOOD_COLUMNS} FROM foods f
-             WHERE f.id IN (${placeholders}) AND f.blocked = 0`,
-          )
-          .all(...chunk) as FoodRow[]),
-      );
+      const chunkRows = db
+        .prepare(
+          `SELECT f.id AS id, f.food_key AS food_key, f.name AS name,
+             f.brand AS brand, f.kcal AS kcal, f.flags_json AS flags_json,
+             f.rank AS rank
+           FROM foods f
+           WHERE f.id IN (${placeholders}) AND f.blocked = 0`,
+        )
+        .all(...chunk) as Array<
+        Omit<WordCandidateRow, 'fts_score' | 'source_position'>
+      >;
+      for (const row of chunkRows) {
+        rows.push({
+          ...row,
+          fts_score: 0,
+          source_position: this.sourcePositionFor(db, row.food_key),
+        });
+      }
     }
     return rows;
   }
@@ -523,16 +693,33 @@ export class CatalogProvider implements FoodProvider {
         `WITH hits AS MATERIALIZED (
            SELECT rowid, bm25(name_trigrams) AS score
            FROM name_trigrams WHERE name_trigrams MATCH ?
+         ),
+         top AS MATERIALIZED (
+           SELECT no.name_id AS name_id, no.food_key AS food_key,
+             no.source_position AS source_position, no.rank AS rank,
+             h.score AS fts_score
+           FROM hits h
+           JOIN name_order no ON no.name_id = h.rowid
+           ORDER BY h.score ASC,
+             no.source_position ASC,
+             COALESCE(no.rank, ?) ASC,
+             no.food_key ASC
+           LIMIT ?
          )
-         SELECT ${FOOD_COLUMNS}, h.score AS fts_score, fn.name AS matched_name
-         FROM hits h
-         JOIN food_names fn ON fn.id = h.rowid
-         JOIN foods f ON f.id = fn.food_id
+         SELECT f.id AS id, f.food_key AS food_key, f.name AS name,
+           f.brand AS brand, t.fts_score AS fts_score,
+           t.source_position AS source_position, t.rank AS rank,
+           fn.name AS matched_name
+         FROM top t
+         JOIN foods f ON f.food_key = t.food_key
+         JOIN food_names fn ON fn.id = t.name_id
          WHERE f.blocked = 0
-         ORDER BY h.score ASC, COALESCE(f.rank, ?) ASC, f.food_key ASC
-         LIMIT ?`,
+         ORDER BY t.fts_score ASC,
+           t.source_position ASC,
+           COALESCE(t.rank, ?) ASC,
+           t.food_key ASC`,
       )
-      .all(ftsQuery, RANK_FALLBACK, rowLimit) as TypoFoodRow[];
+      .all(ftsQuery, RANK_FALLBACK, rowLimit, RANK_FALLBACK) as TypoFoodRow[];
   }
 
   private rarestTrigramQuery(
@@ -543,8 +730,18 @@ export class CatalogProvider implements FoodProvider {
     const countStatement = db
       .prepare('SELECT count(*) FROM name_trigrams WHERE name_trigrams MATCH ?')
       .pluck();
-    const countOf = (group: string): number =>
-      Number(countStatement.get(quoteFts(group)) ?? 0);
+    let counts = this.trigramCounts.get(db);
+    if (counts === undefined) {
+      counts = new Map<string, number>();
+      this.trigramCounts.set(db, counts);
+    }
+    const countOf = (group: string): number => {
+      const cached = counts.get(group);
+      if (cached !== undefined) return cached;
+      const value = Number(countStatement.get(quoteFts(group)) ?? 0);
+      counts.set(group, value);
+      return value;
+    };
     const scored = groups.all.map(group => ({group, count: countOf(group)}));
     scored.sort((left, right) => left.count - right.count);
     const chosen: string[] = [];
@@ -624,10 +821,8 @@ export class CatalogProvider implements FoodProvider {
         this.trigramRows(db, ftsQuery, rawLimit),
         poolSize,
       );
-      const ranked = this.rankTypoRows(db, rows, queryText);
-      if (ranked.length > 0) {
-        return ranked.slice(0, limit).map(item => item.food);
-      }
+      const ranked = this.rankTypoRows(db, rows, queryText, limit);
+      if (ranked.length > 0) return ranked;
     }
 
     const rowLimit = Math.max(limit * 16, 400);
@@ -638,20 +833,16 @@ export class CatalogProvider implements FoodProvider {
           this.trigramRows(db, tight, rowLimit),
           rowLimit,
         );
-        const tightRanked = this.rankTypoRows(db, tightRows, queryText);
-        if (tightRanked.length > 0) {
-          return tightRanked.slice(0, limit).map(item => item.food);
-        }
+        const tightRanked = this.rankTypoRows(db, tightRows, queryText, limit);
+        if (tightRanked.length > 0) return tightRanked;
       }
       const dropped = this.dropOneTrigramRows(
         db,
         groups.perWord,
         Math.min(rowLimit, 200),
       );
-      const droppedRanked = this.rankTypoRows(db, dropped, queryText);
-      if (droppedRanked.length > 0) {
-        return droppedRanked.slice(0, limit).map(item => item.food);
-      }
+      const droppedRanked = this.rankTypoRows(db, dropped, queryText, limit);
+      if (droppedRanked.length > 0) return droppedRanked;
     }
     const rare = this.rarestTrigramQuery(db, groups);
     if (rare === null) return [];
@@ -659,36 +850,34 @@ export class CatalogProvider implements FoodProvider {
       this.trigramRows(db, rare, rowLimit),
       rowLimit,
     );
-    return this.rankTypoRows(db, rareRows, queryText)
-      .slice(0, limit)
-      .map(item => item.food);
+    return this.rankTypoRows(db, rareRows, queryText, limit);
   }
 
   private rankTypoRows(
     db: Database.Database,
     rows: readonly TypoFoodRow[],
     queryText: string,
-  ): TypoRankedFood[] {
+    limit: number,
+  ): FoodItem[] {
     if (rows.length === 0) return [];
-    const {names, weights} = loadNamesAndWeights(
+    const namesByFood = loadNames(
       db,
       rows.map(row => row.id),
     );
     const ranked: TypoRankedFood[] = [];
     for (const row of rows) {
-      const food = buildFood(
-        row,
-        names.get(row.id) ?? [],
-        weights.get(row.id) ?? [],
+      const score = bestSimilarity(
+        queryText,
+        row.matched_name,
+        row.name,
+        row.brand,
       );
-      const score = bestSimilarity(food, queryText, row.matched_name);
       if (score < MIN_SIMILARITY) continue;
+      const names = namesByFood.get(row.id) ?? [row.name];
       ranked.push({
-        food,
-        exact: isExactName(food, queryText),
+        row,
+        exact: isExactNameIn(names, queryText),
         similarity: score,
-        score: row.fts_score,
-        rank: row.rank,
       });
     }
     ranked.sort((left, right) => {
@@ -696,13 +885,42 @@ export class CatalogProvider implements FoodProvider {
       if (left.similarity !== right.similarity) {
         return right.similarity - left.similarity;
       }
-      if (left.score !== right.score) return left.score - right.score;
-      const leftRank = left.rank ?? RANK_FALLBACK;
-      const rightRank = right.rank ?? RANK_FALLBACK;
-      if (leftRank !== rightRank) return leftRank - rightRank;
-      if (left.food.food_key === right.food.food_key) return 0;
-      return left.food.food_key < right.food.food_key ? -1 : 1;
+      const leftRow = left.row;
+      const rightRow = right.row;
+      if (leftRow.source_position !== rightRow.source_position) {
+        return leftRow.source_position - rightRow.source_position;
+      }
+      if (leftRow.fts_score !== rightRow.fts_score) {
+        return leftRow.fts_score - rightRow.fts_score;
+      }
+      const rank = compareSameSourceRank(
+        leftRow.source_position,
+        leftRow.rank,
+        rightRow.source_position,
+        rightRow.rank,
+      );
+      if (rank !== 0) return rank;
+      if (leftRow.food_key === rightRow.food_key) return 0;
+      return leftRow.food_key < rightRow.food_key ? -1 : 1;
     });
-    return ranked;
+
+    const top = ranked.slice(0, limit);
+    const ids = top.map(item => item.row.id);
+    const fullById = loadFoodRowsById(db, ids);
+    const weights = loadWeights(db, ids);
+    const foods: FoodItem[] = [];
+    for (const item of top) {
+      const full = fullById.get(item.row.id);
+      if (full === undefined) continue;
+      foods.push(
+        buildFood(
+          full,
+          namesByFood.get(full.id) ?? [full.name],
+          weights.get(full.id) ?? [],
+          item.row.source_position,
+        ),
+      );
+    }
+    return foods;
   }
 }

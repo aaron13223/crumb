@@ -1,14 +1,42 @@
-/** @fileoverview Private catalog rank metadata for rival checks. */
+/** @fileoverview Private catalog rank and source metadata for rival checks. */
 import type {FoodItem} from '../../schemas/foods.ts';
 
-const ranks = new WeakMap<FoodItem, number | null>();
-
-/** Remembers the catalog rank of a food without changing the public schema. */
-export function rememberRank(food: FoodItem, rank: number | null): void {
-  ranks.set(food, rank);
+/** The rank of a catalog food and the priority position of its source. */
+export interface CatalogRankInfo {
+  /** Lower is more common. Null when the source has no rank. */
+  readonly rank: number | null;
+  /** Position of the source. 0 is first. */
+  readonly sourcePosition: number;
 }
 
-/** The remembered catalog rank, or undefined for a food from another source. */
-export function rankOf(food: FoodItem): number | null | undefined {
-  return ranks.get(food);
+const info = new WeakMap<FoodItem, CatalogRankInfo>();
+
+/** Remembers the catalog rank and source without changing the public schema. */
+export function rememberRank(
+  food: FoodItem,
+  rank: number | null,
+  sourcePosition: number,
+): void {
+  info.set(food, {rank, sourcePosition});
+}
+
+/** The remembered catalog rank and source, or undefined for another food. */
+export function rankOf(food: FoodItem): CatalogRankInfo | undefined {
+  return info.get(food);
+}
+
+/**
+ * Compares catalog ranks only when both foods come from the same source.
+ * Returns null when the sources differ, because the ranks are not comparable.
+ */
+export function compareRank(
+  left: CatalogRankInfo | undefined,
+  right: CatalogRankInfo | undefined,
+  fallback: number,
+): number | null {
+  if (left === undefined || right === undefined) return null;
+  if (left.sourcePosition !== right.sourcePosition) return null;
+  const leftRank = left.rank ?? fallback;
+  const rightRank = right.rank ?? fallback;
+  return leftRank === rightRank ? 0 : leftRank - rightRank;
 }

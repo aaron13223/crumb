@@ -247,29 +247,50 @@ export function nameHasBrand(food: FoodItem, requestBrand: string): boolean {
   });
 }
 
+/** True when one of the names, with brand words, matches every group. */
+export function namesMatchAllGroups(
+  names: readonly string[],
+  wordGroups: readonly (readonly string[])[],
+  brandWords: readonly string[] = [],
+): boolean {
+  return names.some(name => {
+    const haystack = [...singularWords(name), ...brandWords];
+    return wordGroups.every(group => groupMatchesWords(group, haystack));
+  });
+}
+
 /** True when one of the food's names, with its brand words, matches every group. */
 export function foodMatchesAllGroups(
   food: FoodItem,
   wordGroups: readonly (readonly string[])[],
   brandWords: readonly string[] = [],
 ): boolean {
-  return [food.name, ...food.aliases].some(name => {
-    const haystack = [...singularWords(name), ...brandWords];
-    return wordGroups.every(group => groupMatchesWords(group, haystack));
-  });
+  return namesMatchAllGroups(
+    [food.name, ...food.aliases],
+    wordGroups,
+    brandWords,
+  );
 }
 
-/** True when one of the food's names is exactly the request, ignoring case and simple plurals. */
-export function isExactName(food: FoodItem, query: string): boolean {
+/** True when one of the names is exactly the request, ignoring case and simple plurals. */
+export function isExactNameIn(
+  names: readonly string[],
+  query: string,
+): boolean {
   const queryWords = singularWords(query);
   if (queryWords.length === 0) return false;
-  return [food.name, ...food.aliases].some(name => {
+  return names.some(name => {
     const nameWords = singularWords(name);
     return (
       nameWords.length === queryWords.length &&
       nameWords.every((word, index) => word === queryWords[index])
     );
   });
+}
+
+/** True when one of the food's names is exactly the request, ignoring case and simple plurals. */
+export function isExactName(food: FoodItem, query: string): boolean {
+  return isExactNameIn([food.name, ...food.aliases], query);
 }
 
 /** What the extra-word check found for a food. */
@@ -309,6 +330,23 @@ function extraWordsInName(name: string, explained: Set<string>): string[] {
   return extra;
 }
 
+/** Compares every name with the request words, synonyms and permitted extras. */
+export function extraWordsForNames(
+  names: readonly string[],
+  query: string,
+  wordGroups: readonly (readonly string[])[],
+  matchedBrand: string | null,
+): ExtraWordCheck {
+  const explained = explainedWords(query, wordGroups, matchedBrand);
+  let closest: string[] | null = null;
+  for (const name of names) {
+    const extra = extraWordsInName(name, explained);
+    if (extra.length === 0) return {fits: true, words: []};
+    if (closest === null || extra.length < closest.length) closest = extra;
+  }
+  return {fits: false, words: closest ?? []};
+}
+
 /**
  * Compares the words of every name of a food with the request words, their
  * synonyms, the matched brand and a small list of neutral extras.
@@ -319,14 +357,12 @@ export function extraWordsForFood(
   wordGroups: readonly (readonly string[])[],
   matchedBrand: string | null,
 ): ExtraWordCheck {
-  const explained = explainedWords(query, wordGroups, matchedBrand);
-  let closest: string[] | null = null;
-  for (const name of [food.name, ...food.aliases]) {
-    const extra = extraWordsInName(name, explained);
-    if (extra.length === 0) return {fits: true, words: []};
-    if (closest === null || extra.length < closest.length) closest = extra;
-  }
-  return {fits: false, words: closest ?? []};
+  return extraWordsForNames(
+    [food.name, ...food.aliases],
+    query,
+    wordGroups,
+    matchedBrand,
+  );
 }
 
 /**

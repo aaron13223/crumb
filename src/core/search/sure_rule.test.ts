@@ -1,3 +1,4 @@
+import type {CatalogRankInfo} from './catalog_rank.ts';
 import {describe, expect, it} from 'vitest';
 import type {FoodItem, FoodCandidate, Portion} from '../../schemas/foods.ts';
 import type {Synonyms} from '../contracts/food_lookup.ts';
@@ -470,5 +471,63 @@ describe('sureRule', () => {
         fakeSynonyms({}, ['cluckers']),
       ).some(reason => /extra words.*burger/i.test(reason)),
     ).toBe(true);
+  });
+
+  it('uses the source priority and not the rank for two sources', () => {
+    const first = candidate({
+      kind: 'catalog',
+      food_key: 'demo:1',
+      name: 'Millet',
+      nutrients: nutrients({kcal: 100}),
+    });
+    const second = candidate({
+      kind: 'catalog',
+      food_key: 'demo:2',
+      name: 'Millet',
+      nutrients: nutrients({kcal: 400}),
+    });
+    const isSure = (
+      candidateRank: CatalogRankInfo,
+      peerRank: CatalogRankInfo,
+    ): boolean =>
+      sureRule({
+        query: 'millet',
+        synonyms: fakeSynonyms(),
+        candidate: first,
+        peers: [first, second],
+        learned: null,
+        candidateRank,
+        peerRanks: [candidateRank, peerRank],
+      }).length === 0;
+    const ranked = {rank: 5, sourcePosition: 1};
+    // One source: only a peer with no rank is less common.
+    expect(isSure(ranked, {rank: null, sourcePosition: 1})).toBe(true);
+    expect(isSure(ranked, {rank: 9, sourcePosition: 1})).toBe(false);
+    // A later source has a lower priority. Its rank is not important.
+    expect(isSure(ranked, {rank: null, sourcePosition: 2})).toBe(true);
+    expect(isSure(ranked, {rank: 1, sourcePosition: 2})).toBe(true);
+    expect(isSure(ranked, {rank: null, sourcePosition: 0})).toBe(false);
+    // Without a rank, nothing shows that the first food is the usual one.
+    const unranked = {rank: null, sourcePosition: 1};
+    expect(isSure(unranked, {rank: null, sourcePosition: 2})).toBe(false);
+  });
+
+  it('reports when an own food replaces the catalog food', () => {
+    const top = candidate({
+      kind: 'catalog',
+      food_key: 'demo:1',
+      name: 'Dal',
+    });
+    const reasons = sureRule({
+      query: 'dal',
+      synonyms: fakeSynonyms(),
+      candidate: top,
+      peers: [top],
+      learned: null,
+      replacedByOwn: true,
+    });
+    expect(reasons.some(reason => /own food replaces/i.test(reason))).toBe(
+      true,
+    );
   });
 });
