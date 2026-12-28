@@ -2,7 +2,7 @@
 
 ```text
 REST client  -> /api --+
-                       +-> core -> main.db, restaurants.db, catalog.db
+                       +-> core -> main.db, restaurants.db, catalog.db, images/
 MCP client   -> /mcp --+
 ```
 
@@ -24,6 +24,7 @@ MCP client   -> /mcp --+
 | `src/auth/`           | Tokens                                                         |
 | `src/catalog/`        | The catalog build and the catalog reader                       |
 | `src/sources/`        | One importer for each type of food source                      |
+| `src/images/`         | The image files: change, write, read and remove them           |
 | `src/transfer/`       | Import and export                                              |
 | `data/`               | Rules in YAML: units, synonyms and an example menu             |
 | `migrations/`         | SQL files for each database                                    |
@@ -38,11 +39,14 @@ A service depends on the interface of a different service, not on its class. Onl
 - **`restaurants.db`** contains menus. It has its own file, because menus change independently of your log.
 - **`catalog.db`** is read-only. Each build makes a new file with a new name. Then `current.json` points to the new file, and the server opens it without a restart. It contains the foods of all sources, because search scores from different files are not comparable.
 
+The image files are in the folder `images/`, not in a database. `main.db` contains their sizes and captions, and the items that use them.
+
 Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. It refuses an old `catalog.db`, and you build a new one.
 
 ## Technical decisions
 
 - Node.js 26 runs the TypeScript files directly. There is no build step.
 - `better-sqlite3` with plain SQL is sufficient for one user. There is no ORM.
+- `sharp` makes the WebP files. This work is asynchronous and occurs before the database transaction.
 - The catalog uses SQLite full-text search. A search for similar letters finds words with typing errors.
 - Crumb does not use PostgreSQL or vector search. In a test with 411 searches, four embedding models gave the correct food first less frequently than the text search. A mix of the two was not better.

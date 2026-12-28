@@ -1,6 +1,6 @@
 # API and MCP
 
-The REST API and the MCP server have the same functions. The server gives a full OpenAPI document at `/api/openapi.json`.
+The REST API and the MCP server use the same code. Only the REST API can upload images and add many old entries in one call. The server gives a full OpenAPI document at `/api/openapi.json`.
 
 ## Tokens
 

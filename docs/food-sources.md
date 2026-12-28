@@ -116,7 +116,7 @@ A food file has one JSON object on each line. Each object is one food:
 [flags]: search.md#food-flags
 
 - All foods in one file have the same prefix. Each database must have a different prefix.
-- These prefixes are not permitted: `entry`, `water`, `own`, `recipe`, `meal` and `menu`.
+- These prefixes are not permitted: `entry`, `water`, `image`, `own`, `recipe`, `meal` and `menu`.
 - Do not change the ID of a food in a new version of the file. The log and the recipes use the food key.
 - If you do not know a value, do not include it. Do not write 0.
 - If a line is not correct, the build stops and shows the number of the line. The old catalog stays.

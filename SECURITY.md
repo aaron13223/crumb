@@ -12,8 +12,9 @@ Only the newest version gets security corrections.
 - A `read` token cannot change data.
 - The database keeps only the SHA-256 hash of a token. You can revoke a token at any time.
 - The server listens on `127.0.0.1` by default. It refuses unknown `Host` and `Origin` values.
-- A request body can have a maximum of 1 MB.
-- Only the owner can read the database files and the backups.
+- A request body can have a maximum of 1 MB. An image upload can have a maximum of 10 MB and 50 megapixels.
+- Crumb writes each image again as a new WebP file, without the location and other metadata. It does not keep the original file.
+- Only the owner can read the database files, the images and the backups.
 - The container has a read-only file system, no added capabilities, and a user without root access.
 
 ## What you must do

@@ -95,8 +95,8 @@ backup folder alone does not contain its images. If you move a backup, copy
 `images/` also, next to the backup folder. The script removes an image when no
 backup names it.
 
-The script examines each copy and writes a manifest
-with sizes, hashes and row counts. Only the owner can read the files. The script
+The script examines each copy and writes a manifest with sizes, hashes and row
+counts. Only the owner can read the files. The script
 keeps the newest 14 daily backups and 8 weekly backups.
 
 To make one backup, run this command:
