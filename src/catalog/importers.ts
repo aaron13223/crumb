@@ -3,8 +3,12 @@ import type {
   CatalogImporter,
   CatalogSource,
 } from '../core/contracts/catalog.ts';
+import {CrumbError} from '../core/contracts/errors.ts';
 import type {SourceType} from '../schemas/sources.ts';
 import {FoodFileImporter} from '../sources/food_file/food_file_importer.ts';
+import {createHealthifyImporter} from '../sources/healthify/healthify_source.ts';
+import type {HealthifyFiles} from '../sources/healthify/healthify_source.ts';
+import {IndbImporter} from '../sources/indb/indb_importer.ts';
 import {UsdaImporter} from '../sources/usda/usda_importer.ts';
 
 /** The files and folders of the food databases. */
@@ -15,6 +19,35 @@ export interface ImporterInputs {
   /** Food files of other databases. */
   readonly foodFiles: readonly string[];
 }
+
+/** Folders for the USDA importer. */
+export interface UsdaImporterInputs {
+  /** Folder with the SR Legacy CSV files. */
+  readonly srLegacyDir?: string;
+  /** Folder with the Foundation CSV files. */
+  readonly foundationDir?: string;
+}
+
+/** Makers for the importers that `sources.yaml` names. */
+export interface SourceImporterFactories {
+  /** Makes the Healthify importer. */
+  readonly healthify?: (files: HealthifyFiles) => CatalogImporter;
+  /** Makes the INDB importer. */
+  readonly indb?: (file: string) => CatalogImporter;
+  /** Makes the USDA importer. */
+  readonly usda?: (options: UsdaImporterInputs) => CatalogImporter;
+  /** Makes a food file importer. */
+  readonly food_file?: (file: string) => CatalogImporter;
+}
+
+/** The real importer makers for the four source types. */
+export const DEFAULT_SOURCE_IMPORTER_FACTORIES: Required<SourceImporterFactories> =
+  {
+    healthify: createHealthifyImporter,
+    indb: file => new IndbImporter(file),
+    usda: options => new UsdaImporter(options),
+    food_file: file => new FoodFileImporter(file),
+  };
 
 function plainSource(
   importer: CatalogImporter,
@@ -34,13 +67,23 @@ function plainSource(
   };
 }
 
-/** Throws when two sources have the same key prefix. */
-export function requireOwnPrefixes(sources: readonly CatalogSource[]): void {
+/**
+ * Throws when two sources have the same key prefix. If `file` is given, the
+ * message starts with that file name.
+ */
+export function requireOwnPrefixes(
+  sources: readonly CatalogSource[],
+  file?: string,
+): void {
   const prefixes = sources.map(({importer}) => importer.source);
   const repeated = prefixes.find((name, i) => prefixes.indexOf(name) !== i);
   if (repeated !== undefined) {
-    throw new Error(
-      `Two food databases have the prefix "${repeated}". Give each database its own prefix.`,
+    const message =
+      `Two food databases have the prefix "${repeated}". ` +
+      'Give each database its own prefix.';
+    throw new CrumbError(
+      'invalid_input',
+      file === undefined ? message : `${file}: ${message}`,
     );
   }
 }

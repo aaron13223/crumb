@@ -5,11 +5,16 @@ import {pathToFileURL} from 'node:url';
 import Database from 'better-sqlite3';
 import {
   BACKUP_DATABASES,
+  BACKUP_FILES,
   backupTimestamp,
   readManifest,
   sha256File,
 } from './backup_manifest.ts';
-import type {BackupDatabase, BackupManifest} from './backup_manifest.ts';
+import type {
+  BackupDatabase,
+  BackupFile,
+  BackupManifest,
+} from './backup_manifest.ts';
 
 const DEFAULT_HEALTH_URL = 'http://127.0.0.1:8484/health';
 const HEALTH_TIMEOUT_MS = 1500;
@@ -31,7 +36,7 @@ export interface RestoreOptions {
   readonly now?: Date;
 }
 
-/** What a restore copied and where the old database files went. */
+/** What a restore copied and where the old files went. */
 export interface RestoreResult {
   readonly restored: readonly BackupDatabase[];
   readonly movedTo: string | null;
@@ -41,20 +46,32 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function checkBackupEntry(
+  folder: string,
+  name: string,
+  info: {readonly size: number; readonly sha256: string},
+): void {
+  const file = path.join(folder, name);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    throw new Error(`Backup is missing ${name}.`);
+  }
+  if (fs.statSync(file).size !== info.size) {
+    throw new Error(`Backup size for ${name} does not match the manifest.`);
+  }
+  if (sha256File(file) !== info.sha256) {
+    throw new Error(`Backup hash for ${name} does not match the manifest.`);
+  }
+}
+
 function validateBackupFolder(folder: string): BackupManifest {
   const manifest = readManifest(folder);
   for (const [name, info] of Object.entries(manifest.databases)) {
     if (info === undefined) continue;
-    const file = path.join(folder, name);
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-      throw new Error(`Backup is missing ${name}.`);
-    }
-    if (fs.statSync(file).size !== info.size) {
-      throw new Error(`Backup size for ${name} does not match the manifest.`);
-    }
-    if (sha256File(file) !== info.sha256) {
-      throw new Error(`Backup hash for ${name} does not match the manifest.`);
-    }
+    checkBackupEntry(folder, name, info);
+  }
+  for (const [name, info] of Object.entries(manifest.files ?? {})) {
+    if (info === undefined) continue;
+    checkBackupEntry(folder, name, info);
   }
   return manifest;
 }
@@ -71,15 +88,16 @@ async function serverAnswers(healthUrl: string): Promise<boolean> {
   }
 }
 
-function existingDatabaseFiles(dataDir: string): string[] {
-  return TARGET_FILES.filter(name => fs.existsSync(path.join(dataDir, name)));
+function existingTargetFiles(
+  dataDir: string,
+  controlFiles: readonly BackupFile[],
+): string[] {
+  return [...TARGET_FILES, ...controlFiles].filter(name =>
+    fs.existsSync(path.join(dataDir, name)),
+  );
 }
 
-function moveDatabasesAside(
-  dataDir: string,
-  files: readonly string[],
-  now: Date,
-): string {
+function makeAsideFolder(dataDir: string, now: Date): string {
   const base = `before-restore-${backupTimestamp(now)}`;
   let aside = path.join(dataDir, base);
   let index = 1;
@@ -89,10 +107,44 @@ function moveDatabasesAside(
   }
   fs.mkdirSync(aside, {recursive: true, mode: 0o700});
   fs.chmodSync(aside, 0o700);
-  for (const name of files) {
-    fs.renameSync(path.join(dataDir, name), path.join(aside, name));
-  }
   return aside;
+}
+
+function rollbackRestore(
+  dataDir: string,
+  copied: readonly string[],
+  moved: readonly string[],
+  movedTo: string | null,
+  createdDataDir: boolean,
+): void {
+  for (const name of copied) {
+    try {
+      fs.rmSync(path.join(dataDir, name), {force: true});
+    } catch {
+      continue;
+    }
+  }
+  if (movedTo !== null) {
+    for (const name of moved) {
+      try {
+        fs.renameSync(path.join(movedTo, name), path.join(dataDir, name));
+      } catch {
+        continue;
+      }
+    }
+    try {
+      fs.rmdirSync(movedTo);
+    } catch {
+      // The folder can still hold a file that the restore did not copy.
+    }
+  }
+  if (createdDataDir) {
+    try {
+      fs.rmdirSync(dataDir);
+    } catch {
+      // The folder can still hold a file that the restore did not copy.
+    }
+  }
 }
 
 function assertIntegrity(file: string): void {
@@ -124,7 +176,11 @@ export async function restoreBackup(
   }
 
   const manifest = validateBackupFolder(backupDir);
-  const existing = existingDatabaseFiles(dataDir);
+  const manifestFiles = manifest.files ?? {};
+  const controlFiles = BACKUP_FILES.filter(
+    name => manifestFiles[name] !== undefined,
+  );
+  const existing = existingTargetFiles(dataDir, controlFiles);
   if (existing.length > 0 && options.replace !== true) {
     throw new Error(
       `Target ${dataDir} already has ${existing.join(', ')}. ` +
@@ -132,26 +188,54 @@ export async function restoreBackup(
     );
   }
 
-  fs.mkdirSync(dataDir, {recursive: true, mode: 0o700});
-  const movedTo =
-    existing.length === 0 ? null : moveDatabasesAside(dataDir, existing, now);
-
+  const dataDirExisted = fs.existsSync(dataDir);
+  let createdDataDir = false;
+  let movedTo: string | null = null;
+  const moved: string[] = [];
+  const copied: string[] = [];
   const restored: BackupDatabase[] = [];
-  for (const name of BACKUP_DATABASES) {
-    if (manifest.databases[name] === undefined) continue;
-    const dest = path.join(dataDir, name);
-    fs.copyFileSync(
-      path.join(backupDir, name),
-      dest,
-      fs.constants.COPYFILE_EXCL,
-    );
-    fs.chmodSync(dest, 0o600);
-    restored.push(name);
+  try {
+    if (!dataDirExisted) {
+      fs.mkdirSync(dataDir, {recursive: true, mode: 0o700});
+      createdDataDir = true;
+    }
+    if (existing.length > 0) {
+      movedTo = makeAsideFolder(dataDir, now);
+      for (const name of existing) {
+        fs.renameSync(path.join(dataDir, name), path.join(movedTo, name));
+        moved.push(name);
+      }
+    }
+    for (const name of BACKUP_DATABASES) {
+      if (manifest.databases[name] === undefined) continue;
+      const dest = path.join(dataDir, name);
+      copied.push(name);
+      fs.copyFileSync(
+        path.join(backupDir, name),
+        dest,
+        fs.constants.COPYFILE_EXCL,
+      );
+      fs.chmodSync(dest, 0o600);
+      restored.push(name);
+    }
+    for (const name of controlFiles) {
+      const dest = path.join(dataDir, name);
+      copied.push(name);
+      fs.copyFileSync(
+        path.join(backupDir, name),
+        dest,
+        fs.constants.COPYFILE_EXCL,
+      );
+      fs.chmodSync(dest, 0o600);
+    }
+    for (const name of restored) {
+      assertIntegrity(path.join(dataDir, name));
+    }
+    return {restored, movedTo};
+  } catch (error) {
+    rollbackRestore(dataDir, copied, moved, movedTo, createdDataDir);
+    throw error;
   }
-  for (const name of restored) {
-    assertIntegrity(path.join(dataDir, name));
-  }
-  return {restored, movedTo};
 }
 
 interface CliArgs {

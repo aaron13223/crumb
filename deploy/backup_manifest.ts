@@ -9,8 +9,14 @@ export const MANIFEST_FILE = 'manifest.json';
 /** The databases that a backup can contain. */
 export const BACKUP_DATABASES = ['main.db', 'restaurants.db'] as const;
 
+/** The data files that a backup can contain next to the databases. */
+export const BACKUP_FILES = ['sources.yaml', 'food_keys.json'] as const;
+
 /** Name of one database in a backup. */
 export type BackupDatabase = (typeof BACKUP_DATABASES)[number];
+
+/** Name of one data file in a backup. */
+export type BackupFile = (typeof BACKUP_FILES)[number];
 
 /** Size, hash, schema version and row counts of one backed-up database. */
 export interface BackupFileInfo {
@@ -20,10 +26,17 @@ export interface BackupFileInfo {
   readonly tables: Readonly<Record<string, number>>;
 }
 
+/** Size and hash of one backed-up data file. */
+export interface BackupPlainFileInfo {
+  readonly size: number;
+  readonly sha256: string;
+}
+
 /** Contents of `manifest.json`: when the backup ran and what it contains. */
 export interface BackupManifest {
   readonly created_at: string;
   readonly databases: Readonly<Partial<Record<BackupDatabase, BackupFileInfo>>>;
+  readonly files?: Readonly<Partial<Record<BackupFile, BackupPlainFileInfo>>>;
 }
 
 const BACKUP_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
@@ -81,6 +94,20 @@ function parseFileInfo(name: string, value: unknown): BackupFileInfo {
   return {size, sha256, user_version: userVersion, tables: counts};
 }
 
+function parsePlainFileInfo(name: string, value: unknown): BackupPlainFileInfo {
+  if (!isRecord(value)) {
+    throw new Error(`manifest: ${name} must be an object.`);
+  }
+  const {size, sha256} = value;
+  if (!isNonNegativeInteger(size)) {
+    throw new Error(`manifest: ${name}.size must be a whole number.`);
+  }
+  if (typeof sha256 !== 'string' || !SHA256.test(sha256)) {
+    throw new Error(`manifest: ${name}.sha256 must be a SHA-256 hex string.`);
+  }
+  return {size, sha256};
+}
+
 /** Reads and checks the shape of `manifest.json` in a backup folder. */
 export function readManifest(folder: string): BackupManifest {
   const file = path.join(folder, MANIFEST_FILE);
@@ -115,5 +142,20 @@ export function readManifest(folder: string): BackupManifest {
   if (databases['main.db'] === undefined) {
     throw new Error(`Backup manifest ${file} does not include main.db.`);
   }
-  return {created_at: raw['created_at'], databases};
+
+  const base = {created_at: raw['created_at'], databases};
+  if (raw['files'] === undefined) return base;
+  if (!isRecord(raw['files'])) {
+    throw new Error(`Backup manifest ${file} has an invalid files object.`);
+  }
+  const files: Partial<Record<BackupFile, BackupPlainFileInfo>> = {};
+  for (const [name, info] of Object.entries(raw['files'])) {
+    if (!(BACKUP_FILES as readonly string[]).includes(name)) {
+      throw new Error(
+        `Backup manifest ${file} names an unknown file: ${name}.`,
+      );
+    }
+    files[name as BackupFile] = parsePlainFileInfo(name, info);
+  }
+  return {...base, files};
 }
