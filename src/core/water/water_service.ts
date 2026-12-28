@@ -173,10 +173,20 @@ export class SqliteWaterService implements WaterService {
     return this.get(id);
   }
 
-  copyDay(fromDay: string, toDay: string): WaterEntry[] {
+  copyDay(
+    fromDay: string,
+    toDay: string,
+    moveTime?: (eatenAt: string) => string | null,
+  ): WaterEntry[] {
     const entries = this.day(fromDay);
     const copy = this.db.transaction(() =>
-      entries.map(entry => this.copyRow(entry, toDay, entry.eaten_at)),
+      entries.map(entry => {
+        const eatenAt =
+          entry.eaten_at === null || moveTime === undefined
+            ? entry.eaten_at
+            : moveTime(entry.eaten_at);
+        return this.copyRow(entry, toDay, eatenAt);
+      }),
     );
     return copy();
   }

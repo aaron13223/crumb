@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {
   FIXED_NOW,
   FixedClock,
@@ -119,19 +119,632 @@ function setup(): {
   };
 }
 
-describe('SqliteHistoryService.read meal stub', () => {
-  it('returns empty meal subtotals for each day and not for day()', () => {
+describe('SqliteHistoryService.read meal subtotals', () => {
+  it('adds meal subtotals to read days and leaves day() without them', () => {
     const {foodLog, history} = setup();
-    foodLog.add([food('Egg', '2026-12-27')]);
-    const entries = history.read(
+    foodLog.add([
+      food('Egg', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('Dal', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+        nutrients: nutrients({kcal: 200}),
+      }),
+    ]);
+
+    const entriesView = history.read(
       getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
     );
-    expect(entries.days[0]?.meals).toEqual([]);
-    const day = history.read(
+    const dayView = history.read(
       getLogInputSchema.parse({from: '2026-12-27', view: 'day'}),
     );
-    expect(day.days[0]?.meals).toEqual([]);
+    expect(entriesView.days[0]?.meals).toHaveLength(2);
+    expect(entriesView.days[0]?.meals).toEqual(dayView.days[0]?.meals);
+    expect(entriesView.days[0]?.meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'lunch',
+    ]);
     expect(history.day('2026-12-27')).not.toHaveProperty('meals');
+  });
+
+  it('orders timed blocks by first time and sums known values with missing names', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Egg', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+        nutrients: nutrients({kcal: 100, protein_g: 10}),
+      }),
+      food('Toast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:30:00+05:30',
+        nutrients: nutrients({kcal: 50}),
+      }),
+      food('Apple', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T11:00:00+05:30',
+        nutrients: nutrients({kcal: 80}),
+      }),
+      food('Dal', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+        nutrients: nutrients({kcal: 200}),
+      }),
+      food('Rice', '2026-12-27', {
+        meal: 'dinner',
+        eaten_at: '2026-12-27T13:30:00+05:30',
+        nutrients: nutrients(),
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const day = result.days[0];
+    expect(day?.entry_count).toBe(5);
+    expect(day?.meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'snack',
+      'lunch',
+      'dinner',
+    ]);
+    expect(day?.meals[0]).toMatchObject({
+      meal: 'breakfast',
+      entry_count: 2,
+      first_eaten_at: '2026-12-27T08:00:00+05:30',
+      last_eaten_at: '2026-12-27T08:30:00+05:30',
+    });
+    expect(day?.meals[0]?.total.nutrients.kcal).toBe(150);
+    expect(day?.meals[0]?.total.nutrients.protein_g).toBe(10);
+    expect(day?.meals[0]?.total.missing).toContainEqual({
+      nutrient: 'protein_g',
+      names: ['Toast'],
+    });
+    expect(day?.meals[1]?.total.nutrients.kcal).toBe(80);
+    expect(day?.meals[2]?.total.nutrients.kcal).toBe(200);
+    expect(day?.meals[3]?.total.nutrients.kcal).toBeNull();
+    expect(day?.meals[3]?.total.missing).toContainEqual({
+      nutrient: 'kcal',
+      names: ['Rice'],
+    });
+    const count = day?.meals.reduce((sum, block) => sum + block.entry_count, 0);
+    expect(count).toBe(day?.entry_count);
+  });
+
+  it('splits snack blocks around other meals and keeps other meals whole', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Breakfast early', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+      }),
+      food('Snack morning', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T09:00:00+05:30',
+      }),
+      food('Breakfast late', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T10:30:00+05:30',
+      }),
+      food('Lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+      food('Snack afternoon', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T13:00:00+05:30',
+      }),
+      food('Snack afternoon 2', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T13:30:00+05:30',
+      }),
+      food('Dinner', '2026-12-27', {
+        meal: 'dinner',
+        eaten_at: '2026-12-27T19:00:00+05:30',
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const day = result.days[0];
+    expect(day?.meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'snack',
+      'lunch',
+      'snack',
+      'dinner',
+    ]);
+    expect(day?.meals[0]).toMatchObject({
+      entry_count: 2,
+      first_eaten_at: '2026-12-27T08:00:00+05:30',
+      last_eaten_at: '2026-12-27T10:30:00+05:30',
+    });
+    expect(day?.meals[1]).toMatchObject({
+      entry_count: 1,
+      first_eaten_at: '2026-12-27T09:00:00+05:30',
+      last_eaten_at: '2026-12-27T09:00:00+05:30',
+    });
+    expect(day?.meals[3]).toMatchObject({
+      entry_count: 2,
+      first_eaten_at: '2026-12-27T13:00:00+05:30',
+      last_eaten_at: '2026-12-27T13:30:00+05:30',
+    });
+    const count = day?.meals.reduce((sum, block) => sum + block.entry_count, 0);
+    expect(count).toBe(day?.entry_count);
+  });
+
+  it('keeps snack entries together when no other meal is between them', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Snack A', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T11:00:00+05:30',
+      }),
+      food('Snack B', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T11:30:00+05:30',
+      }),
+      food('Lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals.map(block => block.meal)).toEqual(['snack', 'lunch']);
+    expect(meals[0]).toMatchObject({
+      entry_count: 2,
+      first_eaten_at: '2026-12-27T11:00:00+05:30',
+      last_eaten_at: '2026-12-27T11:30:00+05:30',
+    });
+  });
+
+  it('keeps timed and untimed entries of the same meal in separate blocks', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Timed breakfast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('Untimed breakfast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 50}),
+      }),
+      food('Timed lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+        nutrients: nutrients({kcal: 200}),
+      }),
+      food('Untimed lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 25}),
+      }),
+      food('Untimed snack', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 10}),
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const day = result.days[0];
+    expect(day?.meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'breakfast',
+      'lunch',
+      'lunch',
+      'snack',
+    ]);
+    expect(day?.meals[0]).toMatchObject({
+      entry_count: 1,
+      first_eaten_at: '2026-12-27T08:00:00+05:30',
+      last_eaten_at: '2026-12-27T08:00:00+05:30',
+    });
+    expect(day?.meals[1]).toMatchObject({
+      entry_count: 1,
+      first_eaten_at: null,
+      last_eaten_at: null,
+    });
+    expect(day?.meals[1]?.total.nutrients.kcal).toBe(50);
+    expect(day?.meals[2]).toMatchObject({
+      entry_count: 1,
+      first_eaten_at: '2026-12-27T12:00:00+05:30',
+      last_eaten_at: '2026-12-27T12:00:00+05:30',
+    });
+    expect(day?.meals[3]).toMatchObject({
+      entry_count: 1,
+      first_eaten_at: null,
+      last_eaten_at: null,
+    });
+    expect(day?.meals[4]).toMatchObject({
+      meal: 'snack',
+      entry_count: 1,
+      first_eaten_at: null,
+      last_eaten_at: null,
+    });
+    const count = day?.meals.reduce((sum, block) => sum + block.entry_count, 0);
+    expect(count).toBe(day?.entry_count);
+  });
+
+  it('places untimed blocks by MEALS after timed blocks of the same or an earlier meal', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Untimed snack', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: null,
+      }),
+      food('Dinner', '2026-12-27', {
+        meal: 'dinner',
+        eaten_at: '2026-12-27T20:00:00+05:30',
+      }),
+      food('Untimed lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: null,
+      }),
+      food('Breakfast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: '2026-12-27T08:00:00+05:30',
+      }),
+      food('Untimed breakfast', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: null,
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'breakfast',
+      'lunch',
+      'snack',
+      'dinner',
+    ]);
+    expect(meals.map(block => block.first_eaten_at)).toEqual([
+      '2026-12-27T08:00:00+05:30',
+      null,
+      null,
+      null,
+      '2026-12-27T20:00:00+05:30',
+    ]);
+  });
+
+  it('orders a day with only untimed entries by MEALS and keeps one block per meal', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Dinner', '2026-12-27', {
+        meal: 'dinner',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 400}),
+      }),
+      food('Snack', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 40}),
+      }),
+      food('Breakfast A', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 60}),
+      }),
+      food('Breakfast B', '2026-12-27', {
+        meal: 'breakfast',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 40}),
+      }),
+      food('Lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: null,
+        nutrients: nutrients({kcal: 200}),
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals.map(block => block.meal)).toEqual([
+      'breakfast',
+      'lunch',
+      'snack',
+      'dinner',
+    ]);
+    expect(meals.every(block => block.first_eaten_at === null)).toBe(true);
+    expect(meals.every(block => block.last_eaten_at === null)).toBe(true);
+    expect(meals.map(block => block.entry_count)).toEqual([2, 1, 1, 1]);
+    expect(meals.map(block => block.total.nutrients.kcal)).toEqual([
+      100, 200, 40, 400,
+    ]);
+  });
+
+  it('compares real instants across offsets and returns the original time text', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Late text, early instant', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+      food('Early text, late instant', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T07:00:00Z',
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals).toHaveLength(1);
+    expect(meals[0]).toMatchObject({
+      first_eaten_at: '2026-12-27T12:00:00+05:30',
+      last_eaten_at: '2026-12-27T07:00:00Z',
+    });
+  });
+
+  it('uses real instants to split snacks across different offsets', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Snack early', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+      food('Lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T07:00:00Z',
+      }),
+      food('Snack late', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T13:00:00+05:30',
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals.map(block => block.meal)).toEqual(['snack', 'lunch', 'snack']);
+    expect(meals[0]?.entry_count).toBe(1);
+    expect(meals[2]?.entry_count).toBe(1);
+  });
+
+  it('keeps an untimed snack block separate from split timed snack blocks', () => {
+    const {foodLog, history} = setup();
+    foodLog.add([
+      food('Snack early', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T09:00:00+05:30',
+      }),
+      food('Lunch', '2026-12-27', {
+        meal: 'lunch',
+        eaten_at: '2026-12-27T12:00:00+05:30',
+      }),
+      food('Snack late', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: '2026-12-27T13:00:00+05:30',
+      }),
+      food('Snack unknown', '2026-12-27', {
+        meal: 'snack',
+        eaten_at: null,
+      }),
+    ]);
+
+    const result = history.read(
+      getLogInputSchema.parse({from: '2026-12-27', view: 'entries'}),
+    );
+    const meals = result.days[0]?.meals ?? [];
+    expect(meals.map(block => block.meal)).toEqual([
+      'snack',
+      'lunch',
+      'snack',
+      'snack',
+    ]);
+    expect(meals[3]).toMatchObject({
+      first_eaten_at: null,
+      last_eaten_at: null,
+      entry_count: 1,
+    });
+  });
+
+  it('does not change subtotals with filters, a limit or a cursor', () => {
+    const {foodLog, history} = setup();
+    const foodDay = '2026-12-27';
+    foodLog.add([
+      food('Egg', foodDay, {
+        meal: 'breakfast',
+        eaten_at: `${foodDay}T08:00:00+05:30`,
+        food_key: 'own:testfood01',
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('Dal', foodDay, {
+        meal: 'lunch',
+        eaten_at: `${foodDay}T12:00:00+05:30`,
+        food_key: 'own:testfood02',
+        nutrients: nutrients({kcal: 200}),
+      }),
+      food('Rice', foodDay, {
+        meal: 'lunch',
+        eaten_at: `${foodDay}T12:30:00+05:30`,
+        food_key: 'own:testfood03',
+        nutrients: nutrients({kcal: 50}),
+      }),
+      food('Apple', foodDay, {
+        meal: 'snack',
+        eaten_at: `${foodDay}T16:00:00+05:30`,
+        food_key: 'own:testfood04',
+        nutrients: nutrients({kcal: 80}),
+      }),
+    ]);
+
+    const base = history.read(
+      getLogInputSchema.parse({from: foodDay, to: foodDay}),
+    );
+    const expectedMeals = base.days[0]?.meals;
+    expect(base.days[0]?.entry_count).toBe(4);
+    expect(expectedMeals).toHaveLength(3);
+
+    const byMeal = history.read(
+      getLogInputSchema.parse({from: foodDay, to: foodDay, meal: 'lunch'}),
+    );
+    expect(byMeal.entries).toHaveLength(2);
+    expect(byMeal.days[0]?.entry_count).toBe(4);
+    expect(byMeal.days[0]?.meals).toEqual(expectedMeals);
+
+    const byKey = history.read(
+      getLogInputSchema.parse({
+        from: foodDay,
+        to: foodDay,
+        food_key: 'own:testfood02',
+      }),
+    );
+    expect(byKey.entries).toHaveLength(1);
+    expect(byKey.days[0]?.meals).toEqual(expectedMeals);
+
+    const byText = history.read(
+      getLogInputSchema.parse({from: foodDay, to: foodDay, text: 'dal'}),
+    );
+    expect(byText.entries).toHaveLength(1);
+    expect(byText.days[0]?.meals).toEqual(expectedMeals);
+
+    const page1 = history.read(
+      getLogInputSchema.parse({from: foodDay, to: foodDay, limit: 1}),
+    );
+    expect(page1.entries).toHaveLength(1);
+    expect(page1.days[0]?.meals).toEqual(expectedMeals);
+    expect(page1.next_cursor).not.toBeNull();
+
+    const page2 = history.read(
+      getLogInputSchema.parse({
+        from: foodDay,
+        to: foodDay,
+        limit: 1,
+        cursor: page1.next_cursor ?? undefined,
+      }),
+    );
+    expect(page2.entries).toHaveLength(1);
+    expect(page2.days[0]?.meals).toEqual(expectedMeals);
+  });
+
+  it('does not change subtotals with deleted entries', () => {
+    const {foodLog, history} = setup();
+    const foodDay = '2026-12-27';
+    const [, , removed] = foodLog.add([
+      food('Breakfast', foodDay, {
+        meal: 'breakfast',
+        eaten_at: `${foodDay}T08:00:00+05:30`,
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('Live lunch', foodDay, {
+        meal: 'lunch',
+        eaten_at: `${foodDay}T12:00:00+05:30`,
+        nutrients: nutrients({kcal: 200}),
+      }),
+      food('Removed lunch', foodDay, {
+        meal: 'lunch',
+        eaten_at: `${foodDay}T13:00:00+05:30`,
+        nutrients: nutrients({kcal: 400}),
+      }),
+      food('Snack', foodDay, {
+        meal: 'snack',
+        eaten_at: `${foodDay}T16:00:00+05:30`,
+        nutrients: nutrients({kcal: 80}),
+      }),
+    ]);
+    foodLog.remove(removed?.['id'] ?? '');
+
+    const live = history.read(
+      getLogInputSchema.parse({from: foodDay, to: foodDay}),
+    );
+    const liveMeals = live.days[0]?.meals;
+    expect(live.days[0]?.entry_count).toBe(3);
+    expect(liveMeals).toHaveLength(3);
+
+    const withDeleted = history.read(
+      getLogInputSchema.parse({
+        from: foodDay,
+        to: foodDay,
+        include_deleted: true,
+      }),
+    );
+    expect(withDeleted.entries).toHaveLength(4);
+    expect(withDeleted.days[0]?.entry_count).toBe(3);
+    expect(withDeleted.days[0]?.meals).toEqual(liveMeals);
+
+    const deletedLunch = history.read(
+      getLogInputSchema.parse({
+        from: foodDay,
+        to: foodDay,
+        meal: 'lunch',
+        include_deleted: true,
+      }),
+    );
+    expect(deletedLunch.entries).toHaveLength(2);
+    expect(deletedLunch.days[0]?.entry_count).toBe(3);
+    expect(deletedLunch.days[0]?.meals).toEqual(liveMeals);
+  });
+
+  it('returns no meal blocks for an empty or water-only day', () => {
+    const {db, foodLog, history} = setup();
+    const foodDay = '2026-12-27';
+    addWater(db, foodDay, 250);
+    expect(
+      history.read(getLogInputSchema.parse({from: foodDay, to: foodDay}))
+        .days[0]?.meals,
+    ).toEqual([]);
+    expect(
+      history.read(
+        getLogInputSchema.parse({from: foodDay, to: foodDay, view: 'day'}),
+      ).days[0]?.meals,
+    ).toEqual([]);
+    foodLog.add([food('Egg', foodDay)]);
+    expect(
+      history.read(getLogInputSchema.parse({from: '2026-12-28'})).days,
+    ).toEqual([]);
+  });
+
+  it('does not add SQL queries for each day when it already has the rows', () => {
+    function countQueries(dayCount: number, view: 'entries' | 'day'): number {
+      const {db, foodLog, history} = setup();
+      const items: NewLogEntry[] = [];
+      for (let index = 0; index < dayCount; index++) {
+        const foodDay = `2026-12-${String(20 + index)}`;
+        items.push(
+          food(`Food ${index}`, foodDay, {
+            nutrients: nutrients({kcal: 100}),
+          }),
+        );
+      }
+      foodLog.add(items);
+      const spy = vi.spyOn(db, 'prepare');
+      try {
+        history.read(
+          getLogInputSchema.parse({
+            from: '2026-12-20',
+            to: `2026-12-${String(19 + dayCount)}`,
+            view,
+          }),
+        );
+        return spy.mock.calls.length;
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    expect(countQueries(4, 'entries')).toBe(countQueries(2, 'entries'));
+    expect(countQueries(4, 'day')).toBe(countQueries(2, 'day'));
   });
 });
 

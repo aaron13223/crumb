@@ -272,4 +272,42 @@ describe('SqliteWaterService copies', () => {
     expect(service.total(NEXT_DAY)).toBe(550);
     expect(service.copyDay('2026-12-01', NEXT_DAY)).toEqual([]);
   });
+
+  it('moves known times with the callback and keeps an unknown time null', () => {
+    const {service} = makeService();
+    const first = service.add({
+      food_day: DAY,
+      eaten_at: '2026-12-27T08:00:00+05:30',
+      ml: 250,
+      exact_words: 'glass one',
+    });
+    const late = service.add({
+      food_day: DAY,
+      eaten_at: '2026-12-27T20:00:00+05:30',
+      ml: 200,
+      exact_words: 'glass two',
+    });
+    const unknown = service.add({
+      food_day: DAY,
+      eaten_at: null,
+      ml: 300,
+      exact_words: 'glass three',
+    });
+    const calls: string[] = [];
+    const copies = service.copyDay(DAY, NEXT_DAY, old => {
+      calls.push(old);
+      return old === late.eaten_at ? null : '2026-12-28T08:00:00+05:30';
+    });
+    expect(calls).toEqual([first.eaten_at, late.eaten_at]);
+    expect(copies).toMatchObject([
+      {
+        food_day: NEXT_DAY,
+        eaten_at: '2026-12-28T08:00:00+05:30',
+        ml: 250,
+      },
+      {food_day: NEXT_DAY, eaten_at: null, ml: 200},
+      {food_day: NEXT_DAY, eaten_at: null, ml: 300},
+    ]);
+    expect(unknown.eaten_at).toBeNull();
+  });
 });

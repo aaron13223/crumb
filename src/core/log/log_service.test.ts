@@ -71,7 +71,7 @@ describe('SqliteLogService.add and get', () => {
     expect(service.get(saved?.['id'] ?? '')).toEqual(saved);
   });
 
-  it('writes logged_from and log_group, and copies them as null', () => {
+  it('writes logged_from and log_group, and gives copies a new log_group', () => {
     const db = memoryMain();
     const service = new SqliteLogService(db, new FixedClock());
     const [saved] = service.add([
@@ -106,7 +106,9 @@ describe('SqliteLogService.add and get', () => {
       logged_from: string | null;
       log_group: string | null;
     };
-    expect(copiedRow).toEqual({logged_from: null, log_group: null});
+    expect(copiedRow.logged_from).toBe('meal:testmeal01');
+    expect(copiedRow.log_group).toMatch(/^group:[a-z0-9]{10}$/);
+    expect(copiedRow.log_group).not.toBe('group12345');
   });
 
   it('keeps a sent food day for a time after midnight', () => {
@@ -235,6 +237,103 @@ describe('SqliteLogService.copy', () => {
       flags: ['estimate'],
       deleted: false,
     });
+  });
+
+  it('keeps logged_from and maps source groups to new groups', () => {
+    const db = memoryMain();
+    const service = new SqliteLogService(db, new FixedClock());
+    service.add([
+      entry({
+        name: 'A',
+        log_group: 'groupA',
+        logged_from: 'meal:testmeal01',
+      }),
+      entry({
+        name: 'B',
+        log_group: 'groupA',
+        logged_from: 'meal:testmeal01',
+      }),
+      entry({name: 'C'}),
+      entry({name: 'D'}),
+    ]);
+    const rowOf = (id: string) =>
+      db
+        .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
+        .get(id) as {logged_from: string | null; log_group: string | null};
+    const copied = service.copy({
+      from_day: '2026-12-27',
+      to_day: '2026-12-28',
+      eaten_at: null,
+    });
+    const byName = new Map(copied.map(item => [item.name, item.id]));
+    const a = rowOf(byName.get('A') ?? '');
+    const b = rowOf(byName.get('B') ?? '');
+    const c = rowOf(byName.get('C') ?? '');
+    const d = rowOf(byName.get('D') ?? '');
+    expect(a.logged_from).toBe('meal:testmeal01');
+    expect(b.logged_from).toBe('meal:testmeal01');
+    expect(a.log_group).not.toBeNull();
+    expect(a.log_group).not.toBe('groupA');
+    expect(b.log_group).toBe(a.log_group);
+    expect(c.log_group).not.toBeNull();
+    expect(c.log_group).not.toBe(a.log_group);
+    expect(d.log_group).not.toBeNull();
+    expect(d.log_group).not.toBe(a.log_group);
+    expect(d.log_group).not.toBe(c.log_group);
+    expect(c.logged_from).toBeNull();
+
+    const next = service.copy({
+      from_day: '2026-12-27',
+      to_day: '2026-12-29',
+      eaten_at: null,
+    });
+    const nextA = rowOf(next.find(item => item.name === 'A')?.id ?? '');
+    expect(nextA.log_group).not.toBe(a.log_group);
+  });
+
+  it('moves each known time with move_time and keeps an unknown time null', () => {
+    const service = new SqliteLogService(memoryMain(), new FixedClock());
+    service.add([
+      entry({name: 'Early', eaten_at: '2026-12-27T08:00:00+05:30'}),
+      entry({name: 'Late', eaten_at: '2026-12-27T20:00:00+05:30'}),
+      entry({name: 'Unknown', eaten_at: null}),
+    ]);
+    const calls: string[] = [];
+    const copied = service.copy({
+      from_day: '2026-12-27',
+      to_day: '2026-12-28',
+      eaten_at: null,
+      move_time: old => {
+        calls.push(old);
+        return old === '2026-12-27T20:00:00+05:30'
+          ? null
+          : '2026-12-28T08:00:00+05:30';
+      },
+    });
+    expect(calls).toEqual([
+      '2026-12-27T08:00:00+05:30',
+      '2026-12-27T20:00:00+05:30',
+    ]);
+    const byName = new Map(copied.map(item => [item.name, item.eaten_at]));
+    expect(byName.get('Early')).toBe('2026-12-28T08:00:00+05:30');
+    expect(byName.get('Late')).toBeNull();
+    expect(byName.get('Unknown')).toBeNull();
+  });
+
+  it('lets eaten_at win over move_time for each copied food row', () => {
+    const service = new SqliteLogService(memoryMain(), new FixedClock());
+    service.add([
+      entry({name: 'First', eaten_at: '2026-12-27T08:00:00+05:30'}),
+      entry({name: 'Second', eaten_at: '2026-12-27T12:00:00+05:30'}),
+    ]);
+    const explicit = '2026-12-28T10:00:00+05:30';
+    const copied = service.copy({
+      from_day: '2026-12-27',
+      to_day: '2026-12-28',
+      eaten_at: explicit,
+      move_time: () => '2026-12-28T09:00:00+05:30',
+    });
+    expect(copied.map(item => item.eaten_at)).toEqual([explicit, explicit]);
   });
 
   it('copies a meal or a day, keeps old meals, skips deleted rows, and handles a day copied onto itself', () => {

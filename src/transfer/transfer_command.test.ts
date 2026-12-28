@@ -69,6 +69,46 @@ function historyCsv(rows: readonly (readonly string[])[]): string {
   ]);
 }
 
+function timedHistoryCsv(rows: readonly (readonly string[])[]): string {
+  return writeCsv([
+    [
+      'date',
+      'meal',
+      'name',
+      'kcal',
+      'protein',
+      'carbs',
+      'fat',
+      'source',
+      'food_ref',
+      'flags',
+      'record_id',
+      'micros',
+      'eaten_at',
+    ],
+    ...rows,
+  ]);
+}
+
+function savedTime(
+  dbFile: string,
+  importKey: string,
+): {eaten_at: string | null; updated_at: string} {
+  const db = openDatabase(dbFile, 'main');
+  try {
+    const row = db
+      .prepare(
+        'SELECT eaten_at, updated_at FROM log_entries WHERE import_key = ?',
+      )
+      .get(importKey) as
+      {eaten_at: string | null; updated_at: string} | undefined;
+    if (row === undefined) throw new Error('expected a saved row');
+    return row;
+  } finally {
+    db.close();
+  }
+}
+
 describe('transfer command', () => {
   it('rolls back a dry run, imports once and leaves a repeat unchanged', () => {
     const work = makeWorkDir();
@@ -101,6 +141,7 @@ describe('transfer command', () => {
       rows: 1,
       added: 1,
       already_there: 0,
+      times_filled: 0,
       bad_rows: [],
     });
     expect(countRows(path.join(dataDir, 'main.db'), 'log_entries')).toBe(0);
@@ -110,6 +151,7 @@ describe('transfer command', () => {
     expect(JSON.parse(String(first.stdout))).toMatchObject({
       added: 1,
       already_there: 0,
+      times_filled: 0,
       bad_rows: [],
     });
 
@@ -118,6 +160,7 @@ describe('transfer command', () => {
     expect(JSON.parse(String(second.stdout))).toMatchObject({
       added: 0,
       already_there: 1,
+      times_filled: 0,
       bad_rows: [],
     });
     expect(countRows(path.join(dataDir, 'main.db'), 'log_entries')).toBe(1);
@@ -181,8 +224,117 @@ describe('transfer command', () => {
     expect(JSON.parse(String(skipped.stdout))).toMatchObject({
       added: 1,
       already_there: 0,
+      times_filled: 0,
     });
     expect(countRows(path.join(dataDir, 'main.db'), 'log_entries')).toBe(1);
+  });
+
+  it('fills a null time with --fill-times and rolls back on --dry-run', () => {
+    const work = makeWorkDir();
+    const dataDir = path.join(work, 'data');
+    const csvFile = path.join(work, 'times.csv');
+    fs.writeFileSync(
+      csvFile,
+      historyCsv([
+        [
+          '2026-12-27',
+          'lunch',
+          'Dal',
+          '250',
+          '12',
+          '30',
+          '8',
+          '',
+          '',
+          '',
+          'rec-fill-1',
+          '{}',
+        ],
+      ]),
+      'utf8',
+    );
+    const initial = runCommand(envWith(dataDir), ['history', csvFile]);
+    expect(initial.status).toBe(0);
+    const dbFile = path.join(dataDir, 'main.db');
+    const before = savedTime(dbFile, 'history:rec-fill-1');
+    expect(before.eaten_at).toBeNull();
+
+    fs.writeFileSync(
+      csvFile,
+      timedHistoryCsv([
+        [
+          '2026-12-27',
+          'lunch',
+          'Dal',
+          '250',
+          '12',
+          '30',
+          '8',
+          '',
+          '',
+          '',
+          'rec-fill-1',
+          '{}',
+          '2026-12-27T02:30:00-08:00',
+        ],
+      ]),
+      'utf8',
+    );
+
+    const noOption = runCommand(envWith(dataDir), ['history', csvFile]);
+    expect(noOption.status).toBe(0);
+    expect(JSON.parse(String(noOption.stdout))).toMatchObject({
+      added: 0,
+      already_there: 1,
+      times_filled: 0,
+    });
+    expect(savedTime(dbFile, 'history:rec-fill-1')).toEqual(before);
+
+    const dry = runCommand(envWith(dataDir), [
+      'history',
+      csvFile,
+      '--dry-run',
+      '--fill-times',
+    ]);
+    expect(dry.status).toBe(0);
+    expect(JSON.parse(String(dry.stdout))).toMatchObject({
+      rows: 1,
+      added: 0,
+      already_there: 1,
+      times_filled: 1,
+      bad_rows: [],
+    });
+    expect(savedTime(dbFile, 'history:rec-fill-1')).toEqual(before);
+
+    const filled = runCommand(envWith(dataDir), [
+      'history',
+      csvFile,
+      '--fill-times',
+    ]);
+    expect(filled.status).toBe(0);
+    expect(JSON.parse(String(filled.stdout))).toMatchObject({
+      rows: 1,
+      added: 0,
+      already_there: 1,
+      times_filled: 1,
+      bad_rows: [],
+    });
+    const after = savedTime(dbFile, 'history:rec-fill-1');
+    expect(after.eaten_at).toBe('2026-12-27T02:30:00-08:00');
+    expect(after.updated_at).not.toBe(before.updated_at);
+
+    const repeat = runCommand(envWith(dataDir), [
+      'history',
+      csvFile,
+      '--fill-times',
+    ]);
+    expect(repeat.status).toBe(0);
+    expect(JSON.parse(String(repeat.stdout))).toMatchObject({
+      added: 0,
+      already_there: 1,
+      times_filled: 0,
+    });
+    expect(savedTime(dbFile, 'history:rec-fill-1')).toEqual(after);
   });
 
   it('imports learned names and exports the data folder', () => {
@@ -329,6 +481,8 @@ describe('transfer command', () => {
       expect(result.status).toBe(2);
       expect(String(result.stderr)).toContain('Usage:');
     }
+    const usage = runCommand(envWith(dataDir), ['history']);
+    expect(String(usage.stderr)).toContain('--fill-times');
   });
 
   it('exits with code 1 when a file cannot be read', () => {

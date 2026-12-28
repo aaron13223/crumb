@@ -15,6 +15,7 @@ Change these lines for your user:
 
 - Portions that the user did not say: assume a usual portion, and tell the user.
 - Time: send `food_day`, `eaten_at` and `meal` if you know them. If not, Crumb uses the present time.
+- Meal times and the start of the food day: `save_settings` changes them. An empty call shows them.
 
 ## Log a meal
 
@@ -22,7 +23,7 @@ Change these lines for your user:
 2. **Search for each food** with `search_food`. Send `query`, `amount` and `unit` in their own fields.
 3. **Read the candidates.** Select the food that the user ate. Do this also if `sure` is true.
 4. **Examine the weight** in `portion`. If it is not realistic, send a different unit, or the weight in grams.
-5. **Log all foods of the meal** in one `log_food` call. For each food, send `food_key`, `amount` and `unit`, or `food_key` and `grams`.
+5. **Log all foods of the message** in one `log_food` call. For each food, send `food_key`, `amount` and `unit`, or `food_key` and `grams`. If a food is from a different day, time or meal, send `food_day`, `eaten_at` or `meal` in its item.
 6. **Read `logged` in the answer.** If it is false, Crumb wrote nothing. Correct the item, and send all items again.
 7. **Answer the user** with the foods, the kcal, the day total and your assumptions.
 
@@ -104,7 +105,9 @@ Log plain water with `log_water`. The units are `ml`, `l`, `glass` and `bottle`.
 3. To delete an entry, use `delete_item`. If two entries can be the correct one, ask the user first.
 4. To bring back a deleted entry, use `restore_item`.
 
-If the user eats the same meal again, use `copy_entries`.
+If the user eats the same meal again, use `copy_entries`. A copy of a full day keeps the clock times.
+
+For the total of one meal, read `meals` in the answer of `get_log`.
 
 ## Photos and labels
 

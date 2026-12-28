@@ -1,6 +1,6 @@
 /** @fileoverview Imports old food-history CSV rows into `main.db`. */
 import type Database from 'better-sqlite3';
-import {MEALS, foodKeySchema} from '../schemas/common.ts';
+import {MEALS, eatenAtSchema, foodKeySchema} from '../schemas/common.ts';
 import type {Meal, Nutrients} from '../schemas/common.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
 import type {Clock} from '../core/contracts/platform.ts';
@@ -44,6 +44,8 @@ export interface ImportReport {
   readonly rows: number;
   readonly added: number;
   readonly already_there: number;
+  /** The number of existing rows that got an `eaten_at` time. */
+  readonly times_filled: number;
   readonly bad_rows: readonly BadRow[];
   readonly day_totals: readonly DayTotals[];
 }
@@ -55,6 +57,8 @@ export interface ImportHistoryOptions {
   readonly clock: Clock;
   /** Skip bad rows instead of leaving every row unwritten. */
   readonly skipBad?: boolean;
+  /** Fill a null `eaten_at` time on rows that already exist. */
+  readonly fillTimes?: boolean;
 }
 
 interface ImportEntry {
@@ -68,6 +72,8 @@ interface ImportEntry {
   readonly foodKey: string | null;
   readonly exactWords: string | null;
   readonly flags: readonly string[];
+  readonly recordId: string;
+  readonly eatenAt: string | null;
   readonly importKey: string;
 }
 
@@ -81,6 +87,10 @@ interface DbMacroRow {
   readonly protein_g: number | null;
   readonly carbs_g: number | null;
   readonly fat_g: number | null;
+}
+
+interface ExistingRow {
+  readonly id: string;
 }
 
 function errorMessage(error: unknown): string {
@@ -476,6 +486,20 @@ function parseMetadata(
   };
 }
 
+function parseEatenAt(
+  row: readonly string[],
+  columns: Map<string, number>,
+  reasons: string[],
+): string | null {
+  const text = cell(row, columns, 'eaten_at').trim();
+  if (text === '') return null;
+  if (!eatenAtSchema.safeParse(text).success) {
+    reasons.push('eaten_at must be an ISO 8601 time with an offset');
+    return null;
+  }
+  return text;
+}
+
 function parseRow(
   row: readonly string[],
   rowNumber: number,
@@ -493,6 +517,7 @@ function parseRow(
   const identity = parseIdentity(row, columns, reasons, seenRecords);
   const measures = parseMeasures(row, columns, reasons);
   const metadata = parseMetadata(row, columns, reasons);
+  const eatenAt = parseEatenAt(row, columns, reasons);
   const contribution: DayContribution | null =
     identity.foodDay === null
       ? null
@@ -543,6 +568,8 @@ function parseRow(
       foodKey: metadata.foodKey,
       exactWords: metadata.exactWords,
       flags: metadata.flags,
+      recordId: identity.recordId,
+      eatenAt,
       importKey: `history:${identity.recordId}`,
     },
     bad: null,
@@ -580,9 +607,11 @@ function collectDayTotals(
 }
 
 /**
- * Imports old food-history rows into `main.db` in one transaction. Rows whose
- * `import_key` already exists are left untouched. Bad rows are reported, and
- * unless `skipBad` is set, no row is written when any row is bad.
+ * Imports old food-history rows into `main.db` in one transaction. The import
+ * leaves a row untouched when its `entry:` ID or `import_key` exists. With
+ * `fillTimes`, the import writes the CSV time to an existing live row with a
+ * null `eaten_at`. The report lists bad rows. Unless `skipBad` is set, the
+ * import writes no row when any row is bad.
  */
 export function importHistory(options: ImportHistoryOptions): ImportReport {
   let table: string[][];
@@ -624,30 +653,59 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
        micros_json, food_key, source, exact_words, flags_json, import_key,
        created_at, updated_at, deleted_at
      ) VALUES (
-       ?, ?, NULL, ?, ?, ?, ?, ?,
+       ?, ?, ?, ?, ?, ?, ?, ?,
        ?, ?, ?, ?, ?, ?, ?,
        ?, ?, 'import', ?, ?, ?,
        ?, ?, NULL
-     )
-     ON CONFLICT(import_key) DO NOTHING`,
+     )`,
   );
-  const exists = options.db.prepare(
-    'SELECT 1 FROM log_entries WHERE import_key = ?',
+  const selectById = options.db.prepare(
+    'SELECT id FROM log_entries WHERE id = ?',
+  );
+  const selectByImportKey = options.db.prepare(
+    'SELECT id FROM log_entries WHERE import_key = ?',
+  );
+  const updateEatenAt = options.db.prepare(
+    `UPDATE log_entries
+     SET eaten_at = ?, updated_at = ?
+     WHERE id = ? AND deleted_at IS NULL AND eaten_at IS NULL`,
   );
 
   return options.db.transaction(() => {
     let added = 0;
     let alreadyThere = 0;
+    let timesFilled = 0;
+    const findExisting = (entry: ImportEntry): ExistingRow | null => {
+      if (entry.recordId.startsWith('entry:')) {
+        const byId = selectById.get(entry.recordId) as ExistingRow | undefined;
+        if (byId !== undefined) return byId;
+      }
+      const byKey = selectByImportKey.get(entry.importKey) as
+        ExistingRow | undefined;
+      return byKey ?? null;
+    };
+    const fillTime = (entry: ImportEntry, existing: ExistingRow): void => {
+      if (options.fillTimes !== true || entry.eatenAt === null) return;
+      const result = updateEatenAt.run(entry.eatenAt, now, existing.id);
+      if (result.changes > 0) timesFilled++;
+    };
     const blocked = badRows.length > 0 && options.skipBad !== true;
     if (blocked) {
       for (const entry of entries) {
-        if (exists.get(entry.importKey) !== undefined) alreadyThere++;
+        if (findExisting(entry) !== null) alreadyThere++;
       }
     } else {
       for (const entry of entries) {
-        const result = insert.run(
+        const existing = findExisting(entry);
+        if (existing !== null) {
+          alreadyThere++;
+          fillTime(entry, existing);
+          continue;
+        }
+        insert.run(
           newId('entry'),
           entry.foodDay,
+          entry.eatenAt,
           entry.meal,
           entry.name,
           entry.amount,
@@ -668,14 +726,14 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
           now,
           now,
         );
-        if (result.changes > 0) added++;
-        else alreadyThere++;
+        added++;
       }
     }
     return {
       rows,
       added,
       already_there: alreadyThere,
+      times_filled: timesFilled,
       bad_rows: badRows,
       day_totals: collectDayTotals(contributions, options.db),
     };
