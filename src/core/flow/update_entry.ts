@@ -15,6 +15,7 @@ import {
 } from '../nutrition/nutrients.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {CrumbDeps} from './flow_types.ts';
+import {fillImageItem, setImageIds} from './image_links.ts';
 import {
   foodFlags,
   overlayStated,
@@ -305,8 +306,22 @@ export function updateEntry(
   deps: CrumbDeps,
   input: UpdateEntryInput,
 ): UpdateEntryOutput {
-  return deps.repeatKeys.run(input.repeat_key, input, () => {
-    if (input.id.startsWith('water:')) return updateWater(deps, input);
-    return updateFood(deps, input);
-  });
+  if (input.id.startsWith('water:') && input.image_ids !== undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'Water entries have no images. Remove image_ids or use a food entry ID.',
+    );
+  }
+  return deps.repeatKeys.run(input.repeat_key, input, () =>
+    deps.atomic(() => {
+      const output = input.id.startsWith('water:')
+        ? updateWater(deps, input)
+        : updateFood(deps, input);
+      if (output.entry !== null) {
+        setImageIds(deps, output.entry.id, input.image_ids);
+        return {...output, entry: fillImageItem(deps, output.entry)};
+      }
+      return output;
+    }),
+  );
 }

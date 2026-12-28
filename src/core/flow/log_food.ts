@@ -25,6 +25,7 @@ import {nutrientsForPortion, unknownNutrients} from '../nutrition/nutrients.ts';
 import {newId} from '../db/ids.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {CrumbDeps} from './flow_types.ts';
+import {fillImages, mergeImageIds} from './image_links.ts';
 import type {EntryWhen} from './food_entries.ts';
 import {
   duplicateNote,
@@ -674,6 +675,36 @@ function duplicateNotes(
   return notes;
 }
 
+/** The images of each item: its own first, then those of the call. */
+function imageIdsOf(input: LogFoodInput): string[][] {
+  return input.items.map((item, index) => {
+    const ids = mergeImageIds(item.image_ids ?? [], input.image_ids ?? []);
+    if (ids.length > 10) {
+      throw new CrumbError(
+        'invalid_input',
+        `items[${index}]: An entry can have at most 10 images. Remove image IDs from the item or the call.`,
+      );
+    }
+    return ids;
+  });
+}
+
+/** `entries` has the entries of all plans, in order. */
+function linkImages(
+  deps: CrumbDeps,
+  plans: readonly ItemPlan[],
+  entries: readonly LogEntry[],
+  imageIds: readonly string[][],
+): void {
+  const idsOfEntries = plans.flatMap((plan, index) =>
+    plan.entries.map(() => imageIds[index] ?? []),
+  );
+  entries.forEach((entry, index) => {
+    const ids = idsOfEntries[index] ?? [];
+    if (ids.length > 0) deps.images.setLinks(entry.id, ids);
+  });
+}
+
 function writePlans(
   deps: CrumbDeps,
   plans: readonly ItemPlan[],
@@ -741,6 +772,7 @@ function selectDay(
  */
 export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
   const run = (): LogFoodOutput => {
+    const imageIds = imageIdsOf(input);
     const resolved = resolveItemWhens(deps, input);
     const itemAssumed = resolved.items.map((item, index) => ({
       index,
@@ -764,11 +796,12 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
         day: null,
       };
     }
-    const written = writePlans(
-      deps,
-      withLogGroups(plans),
-      input.repeat_key === undefined,
-    );
+    const grouped = withLogGroups(plans);
+    const written = deps.atomic(() => {
+      const result = writePlans(deps, grouped, input.repeat_key === undefined);
+      linkImages(deps, grouped, result.entries, imageIds);
+      return {...result, entries: fillImages(deps, result.entries)};
+    });
     return {
       logged: true,
       entries: written.entries,

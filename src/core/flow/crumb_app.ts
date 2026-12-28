@@ -45,10 +45,16 @@ import type {NewImage} from '../contracts/images.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {setGoal} from './goals.ts';
+import {fillImages} from './image_links.ts';
 import {importLog} from './import_log.ts';
 import {deleteItem, getItem, restoreItem} from './items.ts';
 import {logFood} from './log_food.ts';
 import {logWater} from './log_water.ts';
+import {
+  saveFood as saveFoodItem,
+  saveMeal as saveMealItem,
+  saveRecipe as saveRecipeItem,
+} from './save_items.ts';
 import {updateEntry} from './update_entry.ts';
 
 /** The whole application, joining the finished core services. */
@@ -88,19 +94,20 @@ export class CrumbApp implements Crumb {
   }
 
   getLog(input: GetLogInput): GetLogOutput {
-    return this.deps.history.read(input);
+    const output = this.deps.history.read(input);
+    return {...output, entries: fillImages(this.deps, output.entries)};
   }
 
   saveFood(input: SaveFoodInput): OwnFood {
-    return this.deps.foods.save(input);
+    return saveFoodItem(this.deps, input);
   }
 
   saveRecipe(input: SaveRecipeInput): SaveRecipeOutput {
-    return this.deps.recipes.save(input);
+    return saveRecipeItem(this.deps, input);
   }
 
   saveMeal(input: SaveMealInput): SavedMeal {
-    return this.deps.meals.save(input);
+    return saveMealItem(this.deps, input);
   }
 
   saveMenuItem(input: SaveMenuItemInput): MenuItem {

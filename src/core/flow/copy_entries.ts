@@ -6,10 +6,25 @@ import type {
 } from '../../schemas/log.ts';
 import {duplicateNote} from './food_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
+import {fillImages} from './image_links.ts';
 
 function kindOfId(id: string): string {
   const colon = id.indexOf(':');
   return colon < 0 ? '' : id.slice(0, colon);
+}
+
+function copyLinksToCopies(
+  deps: CrumbDeps,
+  sources: readonly LogEntry[],
+  copies: readonly LogEntry[],
+): void {
+  const count = Math.min(sources.length, copies.length);
+  for (let index = 0; index < count; index += 1) {
+    const source = sources[index];
+    const target = copies[index];
+    if (source === undefined || target === undefined) continue;
+    deps.images.copyLinks(source.id, target.id);
+  }
 }
 
 function copySingle(
@@ -36,6 +51,7 @@ function copySingle(
     ...(input.to_meal === undefined ? {} : {to_meal: input.to_meal}),
     eaten_at: eatenAt,
   });
+  copyLinksToCopies(deps, [source], entries);
   const notes =
     input.repeat_key === undefined &&
     toDay === source.food_day &&
@@ -78,6 +94,7 @@ function copyWholeOrMeal(
         ? {move_time: moveTime}
         : {}),
     });
+    copyLinksToCopies(deps, sourceEntries, entries);
   }
   const water =
     waterSource.length > 0 && moveTime !== undefined
@@ -100,22 +117,27 @@ export function copyEntries(
   deps: CrumbDeps,
   input: CopyEntriesInput,
 ): CopyEntriesOutput {
-  return deps.repeatKeys.run(input.repeat_key, input, () => {
-    const toDay = input.to_day ?? deps.rules.today();
-    const wholeDay =
-      input.entry_id === undefined &&
-      input.from_day !== undefined &&
-      input.from_meal === undefined;
-    if (wholeDay) {
-      return copyWholeOrMeal(deps, input, toDay, input.eaten_at ?? null);
-    }
-    const resolved = deps.rules.resolveDay({
-      food_day: toDay,
-      ...(input.eaten_at === undefined ? {} : {eaten_at: input.eaten_at}),
-    });
-    if (input.entry_id !== undefined) {
-      return copySingle(deps, input, toDay, resolved.eaten_at);
-    }
-    return copyWholeOrMeal(deps, input, toDay, resolved.eaten_at);
-  });
+  return deps.repeatKeys.run(input.repeat_key, input, () =>
+    deps.atomic(() => {
+      const toDay = input.to_day ?? deps.rules.today();
+      const wholeDay =
+        input.entry_id === undefined &&
+        input.from_day !== undefined &&
+        input.from_meal === undefined;
+      let output: CopyEntriesOutput;
+      if (wholeDay) {
+        output = copyWholeOrMeal(deps, input, toDay, input.eaten_at ?? null);
+      } else {
+        const resolved = deps.rules.resolveDay({
+          food_day: toDay,
+          ...(input.eaten_at === undefined ? {} : {eaten_at: input.eaten_at}),
+        });
+        output =
+          input.entry_id !== undefined
+            ? copySingle(deps, input, toDay, resolved.eaten_at)
+            : copyWholeOrMeal(deps, input, toDay, resolved.eaten_at);
+      }
+      return {...output, entries: fillImages(deps, output.entries)};
+    }),
+  );
 }
