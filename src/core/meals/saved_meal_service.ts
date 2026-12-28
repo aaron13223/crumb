@@ -17,6 +17,7 @@ import type {
 import type {ListQuery, Page, SavedMealService} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {SqliteUsage} from '../history/usage.ts';
 import {sumNutrients} from '../nutrition/nutrients.ts';
 import {listTextMatches, matchItems} from '../text/match.ts';
 import {
@@ -76,6 +77,7 @@ export class SqliteSavedMealService implements SavedMealService {
   private readonly db: Database.Database;
   private readonly clock: Clock;
   private readonly lines: IngredientLines;
+  private readonly usage: SqliteUsage;
 
   constructor(options: {
     db: Database.Database;
@@ -85,6 +87,7 @@ export class SqliteSavedMealService implements SavedMealService {
   }) {
     this.db = options.db;
     this.clock = options.clock;
+    this.usage = new SqliteUsage(options.db);
     this.lines = new IngredientLines({
       foods: options.foods,
       portions: options.portions,
@@ -113,10 +116,7 @@ export class SqliteSavedMealService implements SavedMealService {
           query.text,
         ),
       );
-    return {
-      items: matching.slice(query.offset, query.offset + query.limit),
-      total: matching.length,
-    };
+    return this.usage.page(matching, query, 'logged_from');
   }
 
   remove(id: string): boolean {
@@ -469,7 +469,7 @@ export class SqliteSavedMealService implements SavedMealService {
     if (meal === null) {
       throw new CrumbError('not_found', `Saved meal ${id} was not found.`);
     }
-    return meal;
+    return this.usage.withUsage(meal, 'logged_from');
   }
 
   private now(): string {

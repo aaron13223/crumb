@@ -385,3 +385,194 @@ describe('SqliteSavedMealService list and store', () => {
     expect(alpha.id).not.toBe(zeta.id);
   });
 });
+
+interface MealLogOptions {
+  readonly foodKey?: string | null;
+  readonly logGroup?: string | null;
+  readonly foodDay?: string;
+  readonly eatenAt?: string | null;
+  readonly deletedAt?: string | null;
+}
+
+let mealLogSequence = 0;
+
+function addMealLog(
+  db: ReturnType<typeof memoryMain>,
+  mealId: string,
+  options: MealLogOptions = {},
+): void {
+  mealLogSequence++;
+  db.prepare(
+    `INSERT INTO log_entries
+       (id, food_day, eaten_at, meal, name, source, food_key, logged_from,
+        log_group, created_at, updated_at, deleted_at)
+     VALUES (?, ?, ?, 'lunch', 'Test', 'meal', ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    `entry:meal${String(mealLogSequence).padStart(8, '0')}`,
+    options.foodDay ?? '2026-12-27',
+    options.eatenAt ?? null,
+    options.foodKey === undefined ? FOOD_KEY : options.foodKey,
+    mealId,
+    options.logGroup ?? null,
+    '2026-12-27T00:00:00.000Z',
+    '2026-12-27T00:00:00.000Z',
+    options.deletedAt ?? null,
+  );
+}
+
+describe('SqliteSavedMealService usage and sort', () => {
+  it('fills counts and latest log on save, view and list from logged_from', () => {
+    const {db, service} = setup();
+    const meal = service.save({name: 'Thali', items: [item()]});
+    expect(meal).toMatchObject({times_logged: 0, last_logged: null});
+    addMealLog(db, meal.id, {
+      logGroup: 'group:meal1',
+      eatenAt: '2026-12-27T08:00:00+05:30',
+    });
+    addMealLog(db, meal.id, {
+      foodKey: OTHER_KEY,
+      logGroup: 'group:meal1',
+      eatenAt: '2026-12-27T09:00:00+05:30',
+    });
+    addMealLog(db, meal.id, {
+      logGroup: 'group:meal2',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    addMealLog(db, meal.id, {
+      logGroup: 'group:meal3',
+      eatenAt: '2026-12-27T11:00:00+05:30',
+      deletedAt: '2026-12-27T12:00:00.000Z',
+    });
+    db.prepare(
+      `INSERT INTO log_entries
+         (id, food_day, eaten_at, meal, name, source, food_key, logged_from,
+          created_at, updated_at)
+       VALUES ('entry:oldmeal001', '2026-12-20',
+               '2026-12-20T08:00:00+05:30', 'lunch', 'Old', 'meal', ?, NULL,
+               '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+    ).run(meal.id);
+
+    const saved = service.save({
+      id: meal.id,
+      version: meal.version,
+      name: 'Thali 2',
+    });
+    expect(saved).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    expect(service.view(meal.id)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+    });
+    expect(at(page.items, 0)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+  });
+
+  it('sorts by name, newest, last_eaten and most_eaten', () => {
+    const {db, service} = setup();
+    const alpha = service.save({name: 'alpha', items: [item()]});
+    const bravo = service.save({name: 'Bravo', items: [item()]});
+    const charlie = service.save({name: 'Charlie', items: [item()]});
+    const delta = service.save({name: 'delta', items: [item()]});
+    const echo = service.save({name: 'echo', items: [item()]});
+    const setCreated = db.prepare(
+      'UPDATE saved_meals SET created_at = ? WHERE id = ?',
+    );
+    setCreated.run('2026-12-20T00:00:00.000Z', alpha.id);
+    setCreated.run('2026-12-21T00:00:00.000Z', bravo.id);
+    setCreated.run('2026-12-22T00:00:00.000Z', charlie.id);
+    setCreated.run('2026-12-23T00:00:00.000Z', delta.id);
+    setCreated.run('2026-12-24T00:00:00.000Z', echo.id);
+    addMealLog(db, alpha.id, {
+      logGroup: 'group:a1',
+      eatenAt: '2026-12-27T06:00:00Z',
+    });
+    addMealLog(db, bravo.id, {
+      logGroup: 'group:b1',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    addMealLog(db, bravo.id, {
+      logGroup: 'group:b2',
+      foodDay: '2026-12-20',
+    });
+    addMealLog(db, charlie.id, {logGroup: 'group:c1'});
+    addMealLog(db, charlie.id, {logGroup: 'group:c2'});
+    addMealLog(db, charlie.id, {logGroup: 'group:c3', foodDay: '2026-12-28'});
+    addMealLog(db, echo.id, {
+      logGroup: 'group:e1',
+      foodDay: '2026-12-27',
+    });
+
+    const query = {include_deleted: false, limit: 10, offset: 0};
+    expect(
+      service.list({...query, sort: 'name'}).items.map(meal => meal.name),
+    ).toEqual(['alpha', 'Bravo', 'Charlie', 'delta', 'echo']);
+    expect(
+      service.list({...query, sort: 'newest'}).items.map(meal => meal.name),
+    ).toEqual(['echo', 'delta', 'Charlie', 'Bravo', 'alpha']);
+    expect(
+      service.list({...query, sort: 'most_eaten'}).items.map(meal => meal.name),
+    ).toEqual(['Charlie', 'Bravo', 'alpha', 'echo', 'delta']);
+    expect(
+      service.list({...query, sort: 'last_eaten'}).items.map(meal => meal.name),
+    ).toEqual(['Charlie', 'alpha', 'Bravo', 'echo', 'delta']);
+
+    const firstPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    expect(firstPage.items.map(meal => meal.name)).toEqual([
+      'Charlie',
+      'Bravo',
+    ]);
+    expect(firstPage.total).toBe(5);
+    const secondPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 2,
+      sort: 'most_eaten',
+    });
+    expect(secondPage.items.map(meal => meal.name)).toEqual(['alpha', 'echo']);
+    expect(secondPage.total).toBe(5);
+  });
+
+  it('queries counts only for the page when the sort does not use them', () => {
+    const {db, service} = setup();
+    service.save({name: 'Alpha', items: [item()]});
+    service.save({name: 'Beta', items: [item()]});
+    service.save({name: 'Gamma', items: [item()]});
+    const original = db.prepare.bind(db);
+    const logQueries: string[] = [];
+    Object.defineProperty(db, 'prepare', {
+      value: (sql: string) => {
+        if (sql.includes('FROM log_entries')) logQueries.push(sql);
+        return original(sql);
+      },
+    });
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'name',
+    });
+    expect((logQueries[0]?.match(/\?/g) ?? []).length).toBe(1);
+
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'last_eaten',
+    });
+    expect((logQueries[1]?.match(/\?/g) ?? []).length).toBe(3);
+  });
+});

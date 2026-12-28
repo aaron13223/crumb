@@ -986,3 +986,276 @@ describe('SqliteRecipeService refresh replacements', () => {
     expect(at(refreshed.recipe.ingredients, 1).nutrients.kcal).toBe(200);
   });
 });
+
+interface RecipeLogOptions {
+  readonly logGroup?: string | null;
+  readonly foodDay?: string;
+  readonly eatenAt?: string | null;
+}
+
+let recipeLogSequence = 0;
+
+function addRecipeLog(
+  db: ReturnType<typeof memoryMain>,
+  recipeId: string,
+  options: RecipeLogOptions = {},
+): void {
+  recipeLogSequence++;
+  db.prepare(
+    `INSERT INTO log_entries
+       (id, food_day, eaten_at, meal, name, source, food_key, log_group,
+        created_at, updated_at)
+     VALUES (?, ?, ?, 'lunch', 'Test', 'recipe', ?, ?, ?, ?)`,
+  ).run(
+    `entry:recipe${String(recipeLogSequence).padStart(7, '0')}`,
+    options.foodDay ?? '2026-12-27',
+    options.eatenAt ?? null,
+    recipeId,
+    options.logGroup ?? null,
+    '2026-12-27T00:00:00.000Z',
+    '2026-12-27T00:00:00.000Z',
+  );
+}
+
+function recipeInput(
+  name: string,
+  tags: string[] = [],
+): {
+  name: string;
+  tags: string[];
+  ingredients: {food_key: string; amount: number; unit: string}[];
+} {
+  return {name, tags, ingredients: [ingredient()]};
+}
+
+describe('SqliteRecipeService usage, sort and tag', () => {
+  it('fills counts and latest log on save, view, list and scale', () => {
+    const {db, service} = setup();
+    const recipe = service.save(recipeInput('Dal')).recipe;
+    expect(recipe).toMatchObject({times_logged: 0, last_logged: null});
+    addRecipeLog(db, recipe.id, {
+      logGroup: 'group:r1',
+      eatenAt: '2026-12-27T08:00:00+05:30',
+    });
+    addRecipeLog(db, recipe.id, {
+      logGroup: 'group:r1',
+      eatenAt: '2026-12-27T09:00:00+05:30',
+    });
+    addRecipeLog(db, recipe.id, {
+      logGroup: 'group:r2',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    const saved = service.save({
+      id: recipe.id,
+      version: recipe.version,
+      name: 'Dal 2',
+    }).recipe;
+    expect(saved).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    expect(service.view(recipe.id)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    expect(service.scale(recipe.id, {factor: 2})).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+    });
+    expect(at(page.items, 0)).toMatchObject({
+      times_logged: 2,
+      last_logged: '2026-12-27T10:00:00+05:30',
+    });
+  });
+
+  it('sorts by name, newest, last_eaten and most_eaten', () => {
+    const {db, service} = setup();
+    const alpha = service.save(recipeInput('alpha')).recipe;
+    const bravo = service.save(recipeInput('Bravo')).recipe;
+    const charlie = service.save(recipeInput('Charlie')).recipe;
+    const delta = service.save(recipeInput('delta')).recipe;
+    const echo = service.save(recipeInput('echo')).recipe;
+    const foxtrot = service.save(recipeInput('Foxtrot')).recipe;
+    const setCreated = db.prepare(
+      'UPDATE recipes SET created_at = ? WHERE id = ?',
+    );
+    setCreated.run('2026-12-20T00:00:00.000Z', alpha.id);
+    setCreated.run('2026-12-21T00:00:00.000Z', bravo.id);
+    setCreated.run('2026-12-22T00:00:00.000Z', charlie.id);
+    setCreated.run('2026-12-23T00:00:00.000Z', delta.id);
+    setCreated.run('2026-12-24T00:00:00.000Z', echo.id);
+    setCreated.run('2026-12-25T00:00:00.000Z', foxtrot.id);
+    addRecipeLog(db, alpha.id, {
+      logGroup: 'group:a1',
+      eatenAt: '2026-12-27T06:00:00Z',
+    });
+    addRecipeLog(db, bravo.id, {
+      logGroup: 'group:b1',
+      eatenAt: '2026-12-27T10:00:00+05:30',
+    });
+    addRecipeLog(db, bravo.id, {
+      logGroup: 'group:b2',
+      foodDay: '2026-12-20',
+    });
+    addRecipeLog(db, charlie.id, {logGroup: 'group:c1'});
+    addRecipeLog(db, charlie.id, {logGroup: 'group:c2'});
+    addRecipeLog(db, charlie.id, {logGroup: 'group:c3', foodDay: '2026-12-28'});
+    addRecipeLog(db, echo.id, {
+      logGroup: 'group:e1',
+      foodDay: '2026-12-27',
+    });
+    addRecipeLog(db, echo.id, {
+      logGroup: 'group:e2',
+      eatenAt: '2026-12-27T00:30:00+05:30',
+    });
+    addRecipeLog(db, foxtrot.id, {
+      logGroup: 'group:f1',
+      foodDay: '2026-12-27',
+    });
+
+    const query = {include_deleted: false, limit: 10, offset: 0};
+    expect(
+      service.list({...query, sort: 'name'}).items.map(recipe => recipe.name),
+    ).toEqual(['alpha', 'Bravo', 'Charlie', 'delta', 'echo', 'Foxtrot']);
+    expect(
+      service.list({...query, sort: 'newest'}).items.map(recipe => recipe.name),
+    ).toEqual(['Foxtrot', 'echo', 'delta', 'Charlie', 'Bravo', 'alpha']);
+    expect(
+      service
+        .list({...query, sort: 'most_eaten'})
+        .items.map(recipe => recipe.name),
+    ).toEqual(['Charlie', 'Bravo', 'echo', 'alpha', 'Foxtrot', 'delta']);
+    expect(
+      service
+        .list({...query, sort: 'last_eaten'})
+        .items.map(recipe => recipe.name),
+    ).toEqual(['Charlie', 'alpha', 'Bravo', 'echo', 'Foxtrot', 'delta']);
+
+    const firstPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    expect(firstPage.items.map(recipe => recipe.name)).toEqual([
+      'Charlie',
+      'Bravo',
+    ]);
+    expect(firstPage.total).toBe(6);
+    const secondPage = service.list({
+      include_deleted: false,
+      limit: 2,
+      offset: 2,
+      sort: 'most_eaten',
+    });
+    expect(secondPage.items.map(recipe => recipe.name)).toEqual([
+      'echo',
+      'alpha',
+    ]);
+    expect(secondPage.total).toBe(6);
+  });
+
+  it('breaks ties by name and then by ID', () => {
+    const {service} = setup();
+    const tieOne = service.save(recipeInput('Tie')).recipe;
+    const tieTwo = service.save(recipeInput('Tie')).recipe;
+    const another = service.save(recipeInput('Another')).recipe;
+    const page = service.list({
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    expect(page.items.map(recipe => recipe.id)).toEqual([
+      another.id,
+      ...[tieOne.id, tieTwo.id].sort(),
+    ]);
+  });
+
+  it('filters a full tag without case or outer spaces', () => {
+    const {db, service} = setup();
+    const full = service.save(recipeInput('Dal', ['Quick Dinner'])).recipe;
+    const partial = service.save(recipeInput('Dal', ['Quick'])).recipe;
+    const spaced = service.save(recipeInput('Dal')).recipe;
+    db.prepare('UPDATE recipes SET tags_json = ? WHERE id = ?').run(
+      '["  quick dinner  "]',
+      spaced.id,
+    );
+    const other = service.save(recipeInput('Rice', ['Quick Dinner'])).recipe;
+    const removed = service.save(recipeInput('Dal', ['Quick Dinner'])).recipe;
+    service.remove(removed.id);
+    addRecipeLog(db, full.id, {logGroup: 'group:full'});
+    addRecipeLog(db, spaced.id, {logGroup: 'group:s1'});
+    addRecipeLog(db, spaced.id, {logGroup: 'group:s2'});
+
+    const live = service.list({
+      text: 'dal',
+      tag: '  QUICK DINNER  ',
+      sort: 'most_eaten',
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+    });
+    expect(live.items.map(recipe => recipe.id)).toEqual([spaced.id, full.id]);
+    expect(live.total).toBe(2);
+
+    const withDeleted = service.list({
+      text: 'dal',
+      tag: '  quick dinner ',
+      sort: 'most_eaten',
+      include_deleted: true,
+      limit: 10,
+      offset: 0,
+    });
+    expect(withDeleted.items.map(recipe => recipe.id)).toEqual([
+      spaced.id,
+      full.id,
+      removed.id,
+    ]);
+    expect(withDeleted.total).toBe(3);
+
+    const shortTag = service.list({
+      tag: 'QUICK',
+      include_deleted: false,
+      limit: 10,
+      offset: 0,
+    });
+    expect(shortTag.items.map(recipe => recipe.id)).toEqual([partial.id]);
+    expect(shortTag.items.map(recipe => recipe.id)).not.toContain(other.id);
+  });
+
+  it('queries counts only for the page when the sort does not use them', () => {
+    const {db, service} = setup();
+    service.save(recipeInput('Alpha'));
+    service.save(recipeInput('Beta'));
+    service.save(recipeInput('Gamma'));
+    const original = db.prepare.bind(db);
+    const logQueries: string[] = [];
+    Object.defineProperty(db, 'prepare', {
+      value: (sql: string) => {
+        if (sql.includes('FROM log_entries')) logQueries.push(sql);
+        return original(sql);
+      },
+    });
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'name',
+    });
+    expect((logQueries[0]?.match(/\?/g) ?? []).length).toBe(1);
+
+    service.list({
+      include_deleted: false,
+      limit: 1,
+      offset: 0,
+      sort: 'most_eaten',
+    });
+    expect((logQueries[1]?.match(/\?/g) ?? []).length).toBe(3);
+  });
+});
