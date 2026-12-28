@@ -55,6 +55,7 @@ const TOOL_NAMES = [
   'set_goal',
   'delete_item',
   'restore_item',
+  'list_sources',
 ] as const;
 
 const dbs: ReturnType<typeof memoryMain>[] = [];
@@ -470,6 +471,7 @@ const TOOL_CALLS: readonly ToolCall[] = [
     method: 'restoreItem',
     input: {id: 'entry:testentry1'},
   },
+  {name: 'list_sources', method: 'listSources', input: {}},
 ];
 
 const EXPECTED_HINTS: Record<string, Record<string, boolean>> = {
@@ -557,6 +559,12 @@ const EXPECTED_HINTS: Record<string, Record<string, boolean>> = {
     idempotentHint: true,
     openWorldHint: false,
   },
+  list_sources: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
 };
 
 function makeApp(crumb: Crumb) {
@@ -615,7 +623,7 @@ function toolNamed(list: ToolList, name: string) {
 }
 
 describe('tools/list', () => {
-  it('shows all 14 tools with schemas and hints under 60 KB', async () => {
+  it('shows all 15 tools with schemas and hints under 60 KB', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -676,6 +684,22 @@ describe('tools/list', () => {
         expect.arrayContaining(['logged', 'entries', 'unsure', 'day']),
       );
 
+      const listSources = toolNamed(list, 'list_sources');
+      expect(listSources.title).toBe('List sources');
+      expect(listSources.inputSchema).toMatchObject({
+        type: 'object',
+        additionalProperties: false,
+        properties: {},
+      });
+      const listSourcesOutput = listSources.outputSchema as {
+        type?: string;
+        properties?: Record<string, unknown>;
+      };
+      expect(listSourcesOutput.type).toBe('object');
+      expect(Object.keys(listSourcesOutput.properties ?? {})).toEqual(
+        expect.arrayContaining(['built_at', 'sources']),
+      );
+
       const size = new TextEncoder().encode(JSON.stringify(list)).length;
       expect(size).toBeLessThan(60 * 1024);
     } finally {
@@ -685,7 +709,7 @@ describe('tools/list', () => {
 });
 
 describe('tool calls', () => {
-  it('calls each of the 14 tools once with structuredContent and JSON text', async () => {
+  it('calls each of the 15 tools once with structuredContent and JSON text', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -734,6 +758,58 @@ describe('tool calls', () => {
         expect(fake.calls.filter(item => item === method)).toHaveLength(1);
       }
       expect(fake.calls).toHaveLength(TOOL_NAMES.length);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe('list_sources', () => {
+  it('returns the build time and source metadata', async () => {
+    const fake = new FakeCrumb();
+    const output = {
+      built_at: '2026-12-27T08:00:00.000Z',
+      sources: [
+        {
+          prefix: 'demo',
+          type: 'food_file' as const,
+          name: 'Invented Food File',
+          version: '1.0',
+          license: 'CC0 1.0',
+          attribution: null,
+          url: null,
+          sha256: 'a'.repeat(64),
+          food_count: 3,
+        },
+      ],
+    };
+    fake.override('listSources', () => output);
+    const {app, readToken} = makeApp(fake);
+    const client = await connect(app, readToken);
+    try {
+      const result = await client.callTool({name: 'list_sources'});
+      expect(result.isError ?? false).toBe(false);
+      expect(result.structuredContent).toEqual(output);
+      expect(textOf(result)).toBe(JSON.stringify(output));
+      expect(fake.calls).toEqual(['listSources']);
+      expect(fake.inputs.get('listSources')).toEqual({});
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('rejects an unknown input field', async () => {
+    const fake = new FakeCrumb();
+    const {app, readToken} = makeApp(fake);
+    const client = await connect(app, readToken);
+    try {
+      const result = await client.callTool({
+        name: 'list_sources',
+        arguments: {bogus: true},
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/unrecognized key/i);
+      expect(fake.calls).toEqual([]);
     } finally {
       await client.close();
     }
@@ -883,7 +959,13 @@ describe('read tokens', () => {
         arguments: {query: 'dal'},
       });
       expect(read.isError ?? false).toBe(false);
-      expect(fake.calls).toEqual(['searchFood']);
+      const sources = await client.callTool({
+        name: 'list_sources',
+        arguments: {},
+      });
+      expect(sources.isError ?? false).toBe(false);
+      expect(sources.structuredContent).toEqual(DEFAULT_OUTPUTS.listSources);
+      expect(fake.calls).toEqual(['searchFood', 'listSources']);
     } finally {
       await client.close();
     }

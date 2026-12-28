@@ -24,6 +24,7 @@ const NAMES = [
   'set_goal',
   'delete_item',
   'restore_item',
+  'list_sources',
 ];
 
 function descriptionOf(name: string): string {
@@ -33,7 +34,7 @@ function descriptionOf(name: string): string {
 }
 
 describe('tool table', () => {
-  it('has exactly the 14 required tools with all hints set', () => {
+  it('has exactly the 15 required tools with all hints set', () => {
     expect(TOOLS.map(tool => tool.name)).toEqual(NAMES);
     for (const tool of TOOLS) {
       expect(tool.title.length).toBeGreaterThan(0);
@@ -70,6 +71,11 @@ describe('tool table', () => {
     const saveMenuItem = descriptionOf('save_menu_item');
     expect(saveMenuItem).toContain('estimate');
     expect(saveMenuItem).toContain('source');
+
+    const listSources = descriptionOf('list_sources');
+    expect(listSources).toContain('license');
+    expect(listSources).toContain('version');
+    expect(listSources).toContain('priority');
   });
 });
 
