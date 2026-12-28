@@ -1,5 +1,6 @@
 /** @fileoverview Fallback rules for the food day, the time and the meal. */
 import type {Meal} from '../../schemas/common.ts';
+import type {MealStart, UserSettings} from '../../schemas/settings.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {
   DayRules,
@@ -8,18 +9,44 @@ import type {
   WhenInput,
 } from '../contracts/log.ts';
 import type {Clock} from '../contracts/platform.ts';
+import {DEFAULT_USER_SETTINGS} from '../contracts/settings.ts';
 import type {SettingsService} from '../contracts/settings.ts';
 import {moveTime as moveEntryTime, toLocalIso} from './move_time.ts';
 
 export {toLocalIso};
 
-/** The meal for a clock hour, the same as `day.py` with no wake event. */
-export function mealForHour(hour: number): Meal {
-  if (hour >= 5 && hour <= 10) return 'breakfast';
-  if (hour >= 11 && hour <= 15) return 'lunch';
-  if (hour >= 16 && hour <= 18) return 'snack';
-  if (hour >= 19 && hour <= 23) return 'dinner';
-  return 'snack';
+function previousDay(day: string): string {
+  const date = new Date(
+    Date.UTC(
+      Number(day.slice(0, 4)),
+      Number(day.slice(5, 7)) - 1,
+      Number(day.slice(8, 10)) - 1,
+    ),
+  );
+  return date.toISOString().slice(0, 10);
+}
+
+function foodDayFor(local: string, dayStart: string): string {
+  const calendarDay = local.slice(0, 10);
+  // Compare clock text, so daylight saving changes do not move the food day.
+  return local.slice(11, 16) < dayStart
+    ? previousDay(calendarDay)
+    : calendarDay;
+}
+
+function mealForClock(clock: string, mealTimes: readonly MealStart[]): Meal {
+  const starts =
+    mealTimes.length === 0 ? DEFAULT_USER_SETTINGS.meal_times : mealTimes;
+  const sorted = [...starts].sort((left, right) =>
+    left.time.localeCompare(right.time),
+  );
+  // The last start continues past midnight until the first start.
+  let meal = sorted[sorted.length - 1]?.meal ?? 'snack';
+  for (const start of sorted) {
+    if (start.time > clock) break;
+    meal = start.meal;
+  }
+  return meal;
 }
 
 /** `DayRules` for one timezone. */
@@ -38,37 +65,55 @@ export class ClockDayRules implements DayRules {
     this.settings = settings;
   }
 
-  today(): string {
-    return toLocalIso(this.clock.now(), this.timezone).slice(0, 10);
+  private currentSettings(): UserSettings {
+    return this.settings === undefined
+      ? DEFAULT_USER_SETTINGS
+      : this.settings.read();
   }
 
-  resolveDay(input: WhenInput): ResolvedDay {
+  today(): string {
+    const settings = this.currentSettings();
+    const now = toLocalIso(this.clock.now(), this.timezone);
+    return foodDayFor(now, settings.day_start);
+  }
+
+  private resolveDayWith(
+    input: WhenInput,
+    settings: UserSettings,
+  ): ResolvedDay {
     const now = toLocalIso(this.clock.now(), this.timezone);
     if (input.eaten_at !== undefined) {
       const local = toLocalIso(new Date(input.eaten_at), this.timezone);
       return {
-        food_day: input.food_day ?? local.slice(0, 10),
+        food_day: input.food_day ?? foodDayFor(local, settings.day_start),
         eaten_at: input.eaten_at,
         assumed: input.food_day === undefined ? ['food_day'] : [],
       };
     }
     if (input.food_day === undefined) {
       return {
-        food_day: now.slice(0, 10),
+        food_day: foodDayFor(now, settings.day_start),
         eaten_at: now,
         assumed: ['food_day', 'eaten_at'],
       };
     }
-    const isToday = input.food_day === now.slice(0, 10);
+    const isPresent =
+      input.food_day === foodDayFor(now, settings.day_start) ||
+      input.food_day === now.slice(0, 10);
     return {
       food_day: input.food_day,
-      eaten_at: isToday ? now : null,
-      assumed: isToday ? ['eaten_at'] : [],
+      eaten_at: isPresent ? now : null,
+      assumed: isPresent ? ['eaten_at'] : [],
     };
   }
 
+  resolveDay(input: WhenInput): ResolvedDay {
+    return this.resolveDayWith(input, this.currentSettings());
+  }
+
   resolve(input: WhenInput): ResolvedWhen {
-    const day = this.resolveDay(input);
+    const settings = this.currentSettings();
+    const day = this.resolveDayWith(input, settings);
     if (input.meal !== undefined) return {...day, meal: input.meal};
     if (day.eaten_at === null) {
       throw new CrumbError(
@@ -80,7 +125,7 @@ export class ClockDayRules implements DayRules {
     const local = toLocalIso(new Date(day.eaten_at), this.timezone);
     return {
       ...day,
-      meal: mealForHour(Number(local.slice(11, 13))),
+      meal: mealForClock(local.slice(11, 16), settings.meal_times),
       assumed: [...day.assumed, 'meal'],
     };
   }
