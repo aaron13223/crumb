@@ -50,7 +50,9 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 
 ## Instructions for an AI agent
 
-[`skills/food-log/SKILL.md`](../skills/food-log/SKILL.md) is a starter skill. It tells an agent how to divide a message into foods, search, examine the result and log it. Copy the folder into the skill folder of your agent. Then change it for your user.
+[`skills/food-log/SKILL.md`](../skills/food-log/SKILL.md) is a starter skill. It tells an agent how to divide a message into foods, search, examine the result and log it. It also tells the agent when to ask the user. Copy the folder into the skill folder of your agent. Then change it for your user.
+
+The tool descriptions contain the most important rules. Thus an agent without the skill can also use the tools.
 
 In a test with 219 foods, a small model with this method found the correct food for 96%. When it used the first result of each search, it found 93%. When Crumb received the undivided text of a short request, it found 83%.
 
@@ -68,6 +70,8 @@ In a test with 219 foods, a small model with this method found the correct food 
 2. Read `logged` in the answer. If it is `true`, the answer has the entries and the day total.
 3. If it is `false`, Crumb wrote nothing. Choose a `food_key` from the candidates of each item that is not sure.
 4. Send all items again. Send `words` and `food_key` together. Then Crumb learns the name.
+
+`words` and `exact_words` are fields of an item. If `exact_words` is outside `items`, Crumb refuses the call and writes nothing.
 
 If an item has `words`, Crumb learns `words`. It keeps `exact_words` with the entry, for example the full message of the user. If an item has `food_key` and `exact_words` but no `words`, Crumb learns `exact_words`. The usual conditions for a sure match then apply.
 

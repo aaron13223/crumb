@@ -92,11 +92,12 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'search_food',
     title: 'Search food',
     description:
-      'Find foods by words before you log them. The search includes the catalog, own foods, recipes, saved meals and restaurant menus. ' +
-      'Send the food words, and the amount and unit in their own fields. Each candidate then shows the nutrients of that portion. Use kinds to limit the sources. ' +
-      'The result has sure, not_sure_because and candidates. Each candidate has a food_key, a portion, nutrients and warnings. ' +
-      'If sure is true, log the first food_key with log_food. If not, ask the user to choose a food_key, or search with different words. ' +
-      'Do not use this tool for plain water. Use log_water. A search does not write data.',
+      'Find foods before you log them. The search includes the catalog, own foods, recipes, saved meals and menus. Use kinds to limit them. ' +
+      'Send the food words, and the amount and unit in their own fields. Each candidate shows the nutrients of that portion. ' +
+      'If sure is true, log the first food_key with log_food. If not, choose the candidate that the user ate. ' +
+      'If none is correct, correct the spelling or the name, and search again, at most three times. Do not log a different food. ' +
+      'If varieties have almost equal kcal, log the plainest one and name it. Ask the user only if you cannot know the food. ' +
+      'Log plain water with log_water. A search does not write data.',
     inputSchema: strictSchema(searchFoodInputSchema),
     outputSchema: searchFoodOutputSchema,
     annotations: {

@@ -25,6 +25,8 @@ If no food name explains the full request, Crumb searches with the other words. 
 
 Crumb repairs spelling in three cases. The cases are no word match, unexplained words in the best word match, or a rare request word in the catalog. Crumb repairs one word at a time and keeps the correct words. A good word match stays before a repaired match. A repaired match is never sure.
 
+Crumb does not repair a word that is very different from the catalog word. For example, this can occur with a brand name. The client must then correct the spelling and search again.
+
 Crumb also searches a joined or split form of the request. It does this only when no food name explains the full request. It uses words that the catalog has. A food that explains the full request comes before a food with extra words.
 
 If the last word is not a full word with a good match, Crumb treats it as the start of a word. Crumb puts a plain, short, unbranded and well-known food first. A full word with a good match stays first. A match by the start of a word is never sure. This function finds only foods in the catalog.
@@ -47,7 +49,7 @@ If Crumb removed an amount, a unit or a size word from the request, the main foo
 
 Crumb treats a joined or split form as the words of the request. A request of one word with three or four letters must not match only a rare name word.
 
-If a match is not sure, `not_sure_because` gives the reasons. The client must then choose a candidate or ask the user.
+If a match is not sure, `not_sure_because` gives the reasons. The client must then choose the correct candidate. If there is none, the client corrects the spelling or the name, and searches again. If the candidates are varieties with almost equal kcal, the client logs the plainest one. The client asks the user only if it cannot know the food.
 
 "Sure" applies to the name of the food. The true portion of the user can be different from the usual weight.
 

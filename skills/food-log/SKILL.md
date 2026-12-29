@@ -55,6 +55,7 @@ If you send the same call again after an error of the network, use the same `rep
 - If no candidate is correct, search again with a different name. Do a maximum of three searches for each food.
 - If the catalog does not have the food, do not select a different food. See [No correct food](#no-correct-food).
 - Ask the user only if you cannot know which food it was.
+- If the candidates are varieties of the same product with almost equal kcal, do not ask. Log the plainest variety, and name it in your answer.
 
 ### Examine the weight
 
@@ -69,7 +70,7 @@ If you send `words` and `food_key` together, Crumb learns the name. The next sea
 - Send `words` only if you are certain that the food is correct. An incorrect name comes back in each later search.
 - Crumb also learns the amount and the unit. It uses them if a later search has no amount.
 - In `words`, send the food name that the user uses, without the amount. If the user described the food, send its name.
-- Put the text of the user in `exact_words`. Crumb keeps it with the entry.
+- Put the text of the user in `exact_words`, in each item. Do not put it outside `items`. Crumb keeps it with the entry.
 
 ```json
 {

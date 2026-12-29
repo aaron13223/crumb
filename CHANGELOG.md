@@ -4,6 +4,16 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-29
+
+An AI agent asks fewer questions that are not necessary, and corrects the spelling of a brand before it searches again.
+
+### Changed
+
+- The starter skill tells the agent not to ask about varieties with almost equal kcal. It logs the plainest variety and names it.
+- The starter skill tells the agent to put `exact_words` in each item.
+- The description of `search_food` tells the agent to choose a candidate, or to search again at most three times. The agent asks the user only if it cannot know the food.
+
 ## [0.6.0] - 2026-12-28
 
 Recipes, own foods, saved meals and entries can have images, and you can sort lists by use.
@@ -126,7 +136,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/aaron13223/crumb/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/aaron13223/crumb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/aaron13223/crumb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/aaron13223/crumb/compare/v0.3.0...v0.4.0
