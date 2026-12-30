@@ -82,11 +82,73 @@ A saved meal is a list of foods with amounts, for example a usual breakfast. Whe
 - Only plain water is in the water log. Tea, milk and other drinks are food.
 - The amount can be in ml, litres, glasses or bottles. The settings give the size of a glass and a bottle.
 
+## Day status
+
+A food day can have a status. Set it with `set_day` or `PUT /api/days/{food_day}`. Without a statement of the user, the status is `null`.
+
+| Status       | Meaning                | When you can set it         |
+| ------------ | ---------------------- | --------------------------- |
+| `complete`   | All food is in the log | The day has food            |
+| `incomplete` | Some food is missing   | Today or a day before       |
+| `fast`       | The user ate no food   | The day has no food         |
+| `null`       | Not stated             | Removes the status of a day |
+
+- You cannot set a status for a future day.
+- `fast` applies only while the day has no food. If you log food later, Crumb treats the status as not stated.
+- `complete` applies only while the day has food. Thus a deleted entry cannot make a false fast.
+- Water is not food.
+
 ## Goals
 
-- A goal is a target, a minimum or a maximum for one nutrient or for water.
+- A goal is for kcal, protein, carbs, fat, saturated fat, fibre, sugar, sodium, potassium or water.
+- A `minimum` or a `maximum` is one limit. A `target` is one amount to be near.
+- A `range` has a minimum in `amount` and a maximum in `amount_max`. The maximum must be larger than the minimum.
 - Each goal has a start date. A new goal does not change the days before that date.
+- A goal with `amount: null` ends the goal of that nutrient from its start date.
+
+An empty call of `set_goal`, or `GET /api/goals`, gives the goals of today and all dated goals.
+
+## Which days count
+
+The averages of `get_log` (week and month) and the figures of `get_metrics` use the same rules. A day counts for the nutrients if all these conditions are true:
+
+- The day is before today.
+- Its status is not `incomplete`.
+- It has food, or its status is `fast`.
+
+A fast counts with 0 for each nutrient. A day with food and no status counts. `get_metrics` lists such a day in `check_days` if it has only one meal.
+
+For water, a day counts if it is before today, is not `incomplete` and has water in the log. A day without water in the log is not known, not 0.
+
+## Which values count
+
+A day that counts can have entries with unknown values. Then it is in the average of a nutrient only if its values are sufficient:
+
+- **kcal:** each entry has a kcal value.
+- **Other nutrients:** each entry has a value. As an alternative, all entries have kcal, and 90% of the kcal is from entries with a value.
+- **Sodium:** if a value is missing, 90% of the entries must also have a value. Salt and pickles have few kcal.
+- If all entries of a day have 0 kcal, Crumb uses the share of entries with a value.
+
+The limit of 90% is a threshold of Crumb. It is not a scientific standard. `days_used` shows the number of days in each average.
+
+`at_least` in `get_metrics` is the sum of the known values divided by all days that count. It is a true minimum, also if the mean is `null`.
+
+## Goal results
+
+`get_metrics` compares each day that counts with the goal of that day. For water, it uses the days that count for water.
+
+| Kind                 | Results                    | Rule                                     |
+| -------------------- | -------------------------- | ---------------------------------------- |
+| `minimum`, `maximum` | `met`, `not_met`           | The limit itself meets the goal          |
+| `range`              | `below`, `within`, `above` | The two limits are part of the range     |
+| `target`             | `below`, `within`, `above` | `within` is the amount plus or minus 15% |
+
+The answer shows the tolerance of a target in `tolerance_percent`.
+
+The known values can be sufficient for a result. For example, a known sodium sum above a maximum is certain. A day is `not_certain` only if the missing values can change its result.
+
+Saturated fat and potassium are often unknown, because many foods do not have these values. Thus many days can be `not_certain`, and these averages can use few days.
 
 ## Averages
 
-An average uses only the days with food in the log. The result shows the number of these days. A week starts on Monday.
+A week starts on Monday. The week and month views of `get_log` use the rules above for days and values.

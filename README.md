@@ -1,6 +1,6 @@
 # Crumb
 
-Crumb is a self-hosted food log for one user. You can find foods, log food and water, and keep recipes, saved meals and goals. Crumb has a REST API and an MCP server. It has no user interface and no AI model.
+Crumb is a self-hosted food log for one user. You can find foods, log food and water, and keep recipes, saved meals and goals. You can also see averages and goal results for a period. Crumb has a REST API and an MCP server. It has no user interface and no AI model.
 
 An AI agent or an app is the client. The client reads the message of the user, and Crumb finds the food and calculates the nutrients.
 
@@ -13,8 +13,9 @@ An AI agent or an app is the client. The client reads the message of the user, a
 - **Household units.** Crumb knows units such as katori, cup, piece and tablespoon.
 - **Safe repeats.** A client can send the same call again with a `repeat_key`. Crumb does the work only one time.
 - **History that does not change.** A log entry is a copy. A new catalog or a changed recipe does not change an old day.
-- **Two interfaces, one core.** The REST API and the 16 MCP tools use the same code. Only the REST API can upload images and add many old entries in one call.
+- **Two interfaces, one core.** The REST API and the 18 MCP tools use the same code. Only the REST API can upload images and add many old entries in one call.
 - **Your day.** You set the meal times and the start of the food day. A snack at 01:30 can be part of the day before.
+- **Metrics.** Crumb gives averages, goal results and the largest food sources of a nutrient. It does not count today or an incomplete day.
 - **Images.** Recipes, foods, meals and entries can have images. Crumb removes the location and all other metadata.
 
 ## Requirements
@@ -79,7 +80,7 @@ If the client is an AI agent, also give it the [starter skill](skills/food-log/S
 | [Configuration](docs/configuration.md)    | Settings, files and commands                         |
 | [API and MCP](docs/api.md)                | Routes, tools, tokens and errors                     |
 | [Starter skill](skills/food-log/SKILL.md) | Instructions for an AI agent that logs food          |
-| [Data rules](docs/data-rules.md)          | Food days, recipes, goals and unknown values         |
+| [Data rules](docs/data-rules.md)          | Food days, goals, averages and unknown values        |
 | [Search](docs/search.md)                  | How Crumb finds a food and when a match is sure      |
 | [Food sources](docs/food-sources.md)      | The catalog, its sources and the menu files          |
 | [Import and export](docs/transfer.md)     | Old food entries, learned names and the export files |

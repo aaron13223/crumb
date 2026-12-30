@@ -34,11 +34,13 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry                 |
 | `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day           |
 | `get_log`        | `GET /api/log`                                 | Read days, totals, goals and averages    |
+| `get_metrics`    | `GET /api/metrics`                             | Read the figures of a period             |
+| `set_day`        | `PUT /api/days/{food_day}`                     | Set or clear the status of a day         |
 | `save_food`      | `POST /api/foods`, `PATCH /api/foods/{id}`     | Save an own food                         |
 | `save_recipe`    | `POST /api/recipes`, `PATCH /api/recipes/{id}` | Save a recipe                            |
 | `save_meal`      | `POST /api/meals`, `PATCH /api/meals/{id}`     | Save a meal                              |
 | `save_menu_item` | `PUT /api/menu-items`                          | Save a restaurant menu item              |
-| `set_goal`       | `PUT /api/goals`                               | Set daily goals                          |
+| `set_goal`       | `GET /api/goals`, `PUT /api/goals`             | Read or set the daily goals              |
 | `save_settings`  | `GET /api/settings`, `PUT /api/settings`       | Read or set the meal times and food day  |
 | (none)           | `POST /api/images`, `PATCH /api/images/{id}`   | Add an image, or change its caption      |
 | (none)           | `GET /api/images/{id}`                         | Read an image file                       |
@@ -91,6 +93,56 @@ A copy of a full day keeps the clock time of each food and water entry. A time t
 ## Meal subtotals
 
 Each day in the answer of `get_log` has `meals`, with the nutrients and the first and last time of each meal. A snack before a meal and a snack after it are two blocks. Entries without a time are in a block without times. A filter does not change the subtotals.
+
+## Goals and day status
+
+`set_goal` and `PUT /api/goals` accept up to 10 goals. The answer has the goals of today in `goals`, and all dated goals in `history`.
+
+```json
+{
+  "goals": [
+    {"metric": "protein_g", "kind": "minimum", "amount": 80},
+    {"metric": "kcal", "kind": "range", "amount": 1800, "amount_max": 2200}
+  ]
+}
+```
+
+A call without goals changes nothing and reads the goals. The MCP tool `set_goal` must have a `write` token, also for this call. A `read` token can use `GET /api/goals`.
+
+`PUT /api/days/2026-01-31` sets the status of that day:
+
+```json
+{"status": "fast"}
+```
+
+The values are `complete`, `incomplete`, `fast` and `null`. `null` removes the status. The answer has the status that applies and the number of food entries. [Data rules](data-rules.md#day-status) gives the conditions.
+
+## Metrics of a period
+
+`get_metrics` and `GET /api/metrics` give the figures of a period. [Data rules](data-rules.md#which-days-count) tells you which days and values count.
+
+```sh
+curl -H "Authorization: Bearer <token>" \
+  "http://127.0.0.1:8484/api/metrics?from=2026-01-01&to=2026-01-28&nutrients=kcal,protein_g&compare=previous"
+```
+
+- The default for `to` is yesterday. The default for `from` gives 7 days that end on `to`.
+- `nutrients` has 1 to 12 names, for example `kcal`, `protein_g`, `iron_mg` or `water_ml`. REST takes a list with commas. Without it, you get the main nutrients, water and the nutrients with goals.
+- For each nutrient, the answer has `days_used`, `mean`, `median`, `sd`, `at_least` and the goal results.
+- It can also have `energy_percent` (protein, carbs, fat and saturated fat) or `per_1000_kcal` (fibre).
+- `days` shows the number of days that count, the days that do not count with the reason, and `check_days`.
+- `compare=previous` compares with the same number of days directly before `from`. `too_few_days` is `true` if one period has fewer than 14 days that count.
+
+`group_by` splits the period by `day`, `week`, `month`, `weekday` or `meal`. Each group has only `mean` and `days_used` for each nutrient. The mean of a meal uses only the days with that meal. You cannot use `compare` with `group_by`.
+
+`group_by=food` gives the foods that give one nutrient. Send exactly one nutrient, not `water_ml`. `limit` sets the number of foods, with a default of 10 and a maximum of 62.
+
+```sh
+curl -H "Authorization: Bearer <token>" \
+  "http://127.0.0.1:8484/api/metrics?nutrients=sodium_mg&group_by=food&limit=5"
+```
+
+A period can have at most 366 days, and a result at most 62 groups. If there are more groups, use `week` or `month`.
 
 ## Add many old entries
 

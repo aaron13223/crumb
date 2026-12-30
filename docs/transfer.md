@@ -70,8 +70,12 @@ node src/transfer/transfer_command.ts export <folder>
 | File         | Contents                                                                         |
 | ------------ | -------------------------------------------------------------------------------- |
 | `food.csv`   | The food entries, with the columns of the history import, `id` and `eaten_at`    |
-| `daily.csv`  | The totals of each day, the water, and the values that are missing               |
+| `daily.csv`  | The totals of each day, the water, the values that are missing and the status    |
 | `crumb.json` | All data, with the deleted items and the restaurant menus. It contains no tokens |
 | `images/`    | The images that are not deleted, as WebP files                                   |
+
+`daily.csv` has the column `status` at the end. It shows the status that applies to the day. A day with a status has a row, also without food or water. A fast day has 0 for each nutrient.
+
+`crumb.json` has `day_status`, with the stored status of each day, also if the status does not apply now. A range goal has `amount_max`.
 
 An export contains your full food history. Keep it in a safe location. An export is not a backup. To restore a server, use a [backup](../deploy/README.md#backup).

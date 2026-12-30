@@ -1,6 +1,6 @@
 ---
 name: food-log
-description: Log food and water in Crumb through its MCP tools. Use this skill if the user tells you what they ate or drank. Use it also to correct or delete an entry, and to give the totals of a day.
+description: Log food and water in Crumb through its MCP tools. Use this skill if the user tells you what they ate or drank. Use it also to correct or delete an entry, to set goals, and to give totals or averages.
 ---
 
 # Food log
@@ -109,6 +109,31 @@ Log plain water with `log_water`. The units are `ml`, `l`, `glass` and `bottle`.
 If the user eats the same meal again, use `copy_entries`. A copy of a full day keeps the clock times.
 
 For the total of one meal, read `meals` in the answer of `get_log`.
+
+## Day status
+
+Set the status with `set_day` only if the user states it. Never guess a fast from a day without entries.
+
+- "I did not eat on Monday": `fast`.
+- "I did not log all my food": `incomplete`.
+- "That is all for yesterday": `complete`.
+
+## Goals
+
+Set goals with `set_goal`, only as the user tells you. An empty call reads them.
+
+## Questions about a period
+
+Use `get_metrics` for questions about a week, a month, a trend, a goal or the sources of a nutrient. Do not calculate averages from `get_log`.
+
+- Today and incomplete days do not count. The default is the last 7 finished days.
+- To compare with the period before, send `compare: "previous"` and at least 14 days.
+- For the largest sources, send one nutrient and `group_by: "food"`.
+- Give the number of days that the figure uses.
+- If `too_few_days` is true, tell the user that there are too few days to compare.
+- If days are `not_certain`, or a mean is `null`, tell the user that values are missing. You can give `at_least` as a minimum.
+- If a day in `check_days` can change the answer, ask the user if its log is complete.
+- Do not call a day good or bad.
 
 ## Photos and labels
 

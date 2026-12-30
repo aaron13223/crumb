@@ -12,24 +12,24 @@ MCP client   -> /mcp --+
 
 ## Folders
 
-| Folder                | Contents                                                       |
-| --------------------- | -------------------------------------------------------------- |
-| `src/schemas/`        | The Zod schemas for REST, MCP and core                         |
-| `src/core/contracts/` | One interface for each service                                 |
-| `src/core/`           | The services: search, portions, log, recipes, goals and others |
-| `src/core/flow/`      | `CrumbApp`, which connects the services                        |
-| `src/api/`            | The REST routes and the OpenAPI document                       |
-| `src/mcp/`            | The MCP tools                                                  |
-| `src/server/`         | Start-up, settings, and the checks of each request             |
-| `src/auth/`           | Tokens                                                         |
-| `src/catalog/`        | The catalog build and the catalog reader                       |
-| `src/sources/`        | One importer for each type of food source                      |
-| `src/images/`         | The image files: change, write, read and remove them           |
-| `src/transfer/`       | Import and export                                              |
-| `data/`               | Rules in YAML: units, synonyms and an example menu             |
-| `migrations/`         | SQL files for each database                                    |
-| `deploy/`             | Compose file, backup and restore                               |
-| `tests/`              | Contract, security, deployment and lint tests                  |
+| Folder                | Contents                                                      |
+| --------------------- | ------------------------------------------------------------- |
+| `src/schemas/`        | The Zod schemas for REST, MCP and core                        |
+| `src/core/contracts/` | One interface for each service                                |
+| `src/core/`           | The services: search, log, recipes, goals, metrics and others |
+| `src/core/flow/`      | `CrumbApp`, which connects the services                       |
+| `src/api/`            | The REST routes and the OpenAPI document                      |
+| `src/mcp/`            | The MCP tools                                                 |
+| `src/server/`         | Start-up, settings, and the checks of each request            |
+| `src/auth/`           | Tokens                                                        |
+| `src/catalog/`        | The catalog build and the catalog reader                      |
+| `src/sources/`        | One importer for each type of food source                     |
+| `src/images/`         | The image files: change, write, read and remove them          |
+| `src/transfer/`       | Import and export                                             |
+| `data/`               | Rules in YAML: units, synonyms and an example menu            |
+| `migrations/`         | SQL files for each database                                   |
+| `deploy/`             | Compose file, backup and restore                              |
+| `tests/`              | Contract, security, deployment and lint tests                 |
 
 A service depends on the interface of a different service, not on its class. Only `src/core/flow/create_crumb.ts`, the server start-up and the commands make the objects.
 
