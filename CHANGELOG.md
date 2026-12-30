@@ -4,6 +4,28 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+You can read averages, trends and goal results for a period, and tell Crumb if a day is complete or was a fast.
+
+Week and month averages change, so numbers can differ from 0.6.1. Today and incomplete days no longer count. A day counts for a nutrient only if it has sufficient known values.
+
+### Added
+
+- `get_metrics` and `GET /api/metrics`: figures of up to 366 days, with goal results, groups, top foods and a comparison with the period before.
+- `set_day` and `PUT /api/days/{food_day}`: the day status `complete`, `incomplete` or `fast`.
+- `GET /api/goals`, and an empty `set_goal` call, give the goals of today and all dated goals.
+- The goal kind `range`, and goals for saturated fat and potassium. These values are often unknown, so many days can be `not_certain`.
+- `get_log` shows the `status` of each day and `days_used` for each average.
+- The export has `day_status` and `amount_max` in `crumb.json`, and the column `status` at the end of `daily.csv`.
+
+### Changed
+
+- The week and month views of `get_log` use the same rules as `get_metrics`. A fast counts as 0.
+- `daily.csv` has a row for each day with a status, also without food or water.
+- `set_goal` accepts up to 10 goals.
+- The output schemas of the MCP tools have no field descriptions.
+- The starter skill uses `get_metrics` for questions about a period. It sets a day status only if the user states it.
+- Crumb changes `main.db` when it starts. It keeps all goals.
+
 ## [0.6.1] - 2026-12-29
 
 An AI agent asks fewer questions that are not necessary, and corrects the spelling of a brand before it searches again.
