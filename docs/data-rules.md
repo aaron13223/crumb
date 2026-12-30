@@ -96,14 +96,17 @@ A food day can have a status. Set it with `set_day` or `PUT /api/days/{food_day}
 - You cannot set a status for a future day.
 - `fast` applies only while the day has no food. If you log food later, Crumb treats the status as not stated.
 - `complete` applies only while the day has food. Thus a deleted entry cannot make a false fast.
+- Crumb keeps a status that does not apply. It applies again when its condition is true again.
 - Water is not food.
+- `get_log` lists a day that has only a status. The view `entries` does this only without a filter and a cursor.
 
 ## Goals
 
 - A goal is for kcal, protein, carbs, fat, saturated fat, fibre, sugar, sodium, potassium or water.
 - A `minimum` or a `maximum` is one limit. A `target` is one amount to be near.
 - A `range` has a minimum in `amount` and a maximum in `amount_max`. The maximum must be larger than the minimum.
-- Each goal has a start date. A new goal does not change the days before that date.
+- Each goal has a start date. Without one, a goal starts today. A new goal does not change the days before that date.
+- A new goal with the same nutrient and start date replaces the old goal.
 - A goal with `amount: null` ends the goal of that nutrient from its start date.
 
 An empty call of `set_goal`, or `GET /api/goals`, gives the goals of today and all dated goals.
@@ -151,4 +154,13 @@ Saturated fat and potassium are often unknown, because many foods do not have th
 
 ## Averages
 
-A week starts on Monday. The week and month views of `get_log` use the rules above for days and values. `get_log` lists only the micronutrients of the entries in the period, but `get_metrics` can give 0 for a named one on a fast day.
+A week starts on Monday. The week and month views of `get_log` use the rules above for days and values. They give a period only if it has food, water or a status.
+
+- `days_with_food` is the number of days with food that count. It does not include a fast day.
+- `water_ml` is the mean of the days that count for water. `days_with_water` is the number of these days.
+- `incomplete` names only the main nutrients: kcal, protein, carbs, fat, fibre, sugar and sodium.
+- `average` has only the micronutrients of the entries of the days that count.
+
+`get_metrics` can give 0 for a named micronutrient on a fast day. If no entry of the log has the name, the mean is `null`, also on a fast day.
+
+The view `day` of `get_log` gives the totals of each day, also for today and for an incomplete day. A fast day has `null` nutrients there and the status `fast`. `get_metrics` and `daily.csv` give 0 for a fast day.

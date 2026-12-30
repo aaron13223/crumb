@@ -4,6 +4,8 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
 You can read averages, trends and goal results for a period, and tell Crumb if a day is complete or was a fast.
 
 **Make a backup before you update.** This version changes `main.db`, and 0.6.1 cannot open it after that. Use the command in [Backup](deploy/README.md#backup).
@@ -22,6 +24,8 @@ Week and month averages change, so numbers can differ from 0.6.1. Today and inco
 ### Changed
 
 - The week and month views of `get_log` use the same rules as `get_metrics`. A fast counts as 0.
+- In these views, `days_with_food` does not include a fast day, and `days_with_water` has only days that count.
+- `get_log` also lists a day that has only a status.
 - `daily.csv` has a row for each day with a status, also without food or water.
 - `set_goal` accepts up to 10 goals.
 - The output schemas of the MCP tools have no field descriptions.
@@ -30,6 +34,7 @@ Week and month averages change, so numbers can differ from 0.6.1. Today and inco
 
 ### Fixed
 
+- The week and month views of `get_log` did not stop for dates near year 0000 or 9999, and Crumb then gave no answers.
 - A copy to a day near 9999-12-31 got an incorrect time. It now gets no time.
 
 ## [0.6.1] - 2026-12-29
@@ -164,7 +169,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/aaron13223/crumb/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/aaron13223/crumb/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/aaron13223/crumb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/aaron13223/crumb/compare/v0.4.0...v0.5.0

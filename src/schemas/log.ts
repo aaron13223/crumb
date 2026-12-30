@@ -362,7 +362,10 @@ export const periodAverageSchema = z.object({
   incomplete: z
     .array(z.object({nutrient: z.string(), days: z.array(foodDaySchema)}))
     .describe('Days with missing values for a nutrient.'),
-  water_ml: z.number().nullable().describe('Average of days with water.'),
+  water_ml: z
+    .number()
+    .nullable()
+    .describe('The mean of the water days that count.'),
   days_with_water: z.int(),
 });
 

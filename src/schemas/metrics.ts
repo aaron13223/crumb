@@ -93,7 +93,7 @@ export const comparisonSchema = z.object({
   change: value.describe('This mean minus the mean before.'),
   too_few_days: z
     .boolean()
-    .describe('One of the two periods has fewer than 14 days that count.'),
+    .describe('One of the two periods has days_used below 14.'),
 });
 
 /** The figures of one nutrient over the period. */

@@ -7,6 +7,7 @@ Self-hosted food log for one user: food search, log, water, recipes, goals and i
 - `src/schemas/`: Zod schemas that REST, MCP and core share. Objects that cross a boundary have snake_case keys.
 - `src/core/contracts/`: one interface for each service. Code depends on the interface, never on the class of a different service.
 - `src/core/`: all logic. It must not import Hono or MCP.
+- `src/core/metrics/`: which days and values count. `get_log` and `get_metrics` use it. `src/core/days/`: the day status.
 - `src/sources/`: one importer for each type of food database. `src/catalog/`: the build and the reader of `catalog.db`.
 - `src/images/`: the image files. Only this folder uses `sharp`.
 - `src/core/text`, `nutrition`, `day`, `db`: shared helpers. Use them. Do not write your own.

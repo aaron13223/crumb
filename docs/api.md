@@ -107,6 +107,8 @@ Each day in the answer of `get_log` has `meals`, with the nutrients and the firs
 }
 ```
 
+Without `start_date`, a goal starts today. To stop a goal, send `amount: null`. [Data rules](data-rules.md#goals) describes the goal kinds.
+
 A call without goals changes nothing and reads the goals. The MCP tool `set_goal` must have a `write` token, also for this call. A `read` token can use `GET /api/goals`.
 
 `PUT /api/days/2026-01-31` sets the status of that day:
@@ -127,13 +129,14 @@ curl -H "Authorization: Bearer <token>" \
 ```
 
 - The default for `to` is yesterday. The default for `from` gives 7 days that end on `to`.
-- `nutrients` has 1 to 12 names, for example `kcal`, `protein_g`, `iron_mg` or `water_ml`. REST takes a list with commas. Without it, you get the main nutrients, water and the nutrients with goals.
+- `nutrients` has 1 to 12 names, for example `kcal`, `protein_g`, `iron_mg` or `water_ml`. REST takes a list with commas, and permits spaces after them. Without `nutrients`, you get the main nutrients, water and the nutrients with goals.
 - For each nutrient, the answer has `days_used`, `mean`, `median`, `sd`, `at_least` and the goal results.
+- A name that no entry of the log has gives `null`, also on a fast day. Examine the spelling.
 - It can also have `energy_percent` (protein, carbs, fat and saturated fat) or `per_1000_kcal` (fibre).
 - `days` shows the number of days that count, the days that do not count with the reason, and `check_days`.
-- `compare=previous` compares with the same number of days directly before `from`. `too_few_days` is `true` if one period has fewer than 14 days that count.
+- `compare=previous` compares with the same number of days directly before `from`. `too_few_days` is `true` if one period has fewer than 14 days in the average of that nutrient.
 
-`group_by` splits the period by `day`, `week`, `month`, `weekday` or `meal`. Each group has only `mean` and `days_used` for each nutrient. The mean of a meal uses only the days with that meal. You cannot use `compare` with `group_by`.
+`group_by` splits the period by `day`, `week`, `month`, `weekday` or `meal`. Each group has only `mean` and `days_used` for each nutrient. The mean of a meal uses only the days with that meal. Water has no meal, so its mean is `null` there. You cannot use `compare` with `group_by`.
 
 `group_by=food` gives the foods that give one nutrient. Send exactly one nutrient, not `water_ml`. `limit` sets the number of foods, with a default of 10 and a maximum of 62.
 
@@ -142,7 +145,7 @@ curl -H "Authorization: Bearer <token>" \
   "http://127.0.0.1:8484/api/metrics?nutrients=sodium_mg&group_by=food&limit=5"
 ```
 
-A period can have at most 366 days, and a result at most 62 groups. If there are more groups, use `week` or `month`.
+A period can have at most 366 days, and a result at most 62 groups. A group without a day that counts is not in the result and not in this limit. If there are more groups, use `week` or `month`.
 
 ## Add many old entries
 
@@ -247,3 +250,13 @@ An MCP error is a tool result with `isError`. The message tells the client how t
 | `use_log_water`    | 422         | Log plain water with the water function     |
 | `unknown_unit`     | 422         | The food does not have this unit            |
 | `catalog_missing`  | 503         | There is no catalog. Build it first         |
+
+Before the request gets to Crumb, the server can also give these errors:
+
+- `unauthorized` (401): the token is missing or incorrect.
+- `forbidden` (403): the route must have a `write` token.
+- `invalid_host`, `invalid_origin` (403): the server does not permit the `Host` or the `Origin`.
+- `not_found` (404): there is no such route.
+- `payload_too_large` (413): the body is too large.
+
+The code `internal_error` (500) shows an unexpected error. Read the server log.
