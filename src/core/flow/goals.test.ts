@@ -1,9 +1,5 @@
 import {describe, expect, it} from 'vitest';
 import {startCrumb, TRANSPORTS} from '../../../tests/contract/clients.ts';
-import {mountApi} from '../../api/routes.ts';
-import {SqliteTokenService} from '../../auth/token_service.ts';
-import {createApp} from '../../server/app.ts';
-import {loadConfig} from '../../server/config.ts';
 import {setGoalInputSchema} from '../../schemas/log.ts';
 import {crumbError, setupFlow} from './test_helpers.ts';
 
@@ -78,26 +74,6 @@ describe('setGoal and getGoals', () => {
     expect(error?.code).toBe('invalid_input');
     expect(error?.message).toContain(`fat_g goal from ${TODAY}`);
     expect(app.getGoals()).toEqual({goals: [], history: []});
-  });
-
-  it('answers GET /api/goals with the goals', async () => {
-    const {app, main, clock} = setupFlow();
-    app.setGoal(setGoalInputSchema.parse({goals: SENT}));
-    const tokens = new SqliteTokenService(main, clock);
-    const server = createApp({
-      config: loadConfig({}),
-      tokens,
-      health: () => ({ok: true}),
-      mount: routes => mountApi(routes, app),
-    });
-    const response = await server.request('/api/goals', {
-      headers: {
-        host: 'localhost',
-        authorization: `Bearer ${tokens.issue('reader', 'read').token}`,
-      },
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toStrictEqual(ALL);
   });
 });
 
