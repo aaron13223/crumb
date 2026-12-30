@@ -86,12 +86,12 @@ A saved meal is a list of foods with amounts, for example a usual breakfast. Whe
 
 A food day can have a status. Set it with `set_day` or `PUT /api/days/{food_day}`. Without a statement of the user, the status is `null`.
 
-| Status       | Meaning              | When you can set it         |
-| ------------ | -------------------- | --------------------------- |
-| `complete`   | All food is in log   | The day has food            |
-| `incomplete` | Some food is missing | Today or a day before       |
-| `fast`       | The user ate no food | The day has no food         |
-| `null`       | Not stated           | Removes the status of a day |
+| Status       | Meaning                | When you can set it         |
+| ------------ | ---------------------- | --------------------------- |
+| `complete`   | All food is in the log | The day has food            |
+| `incomplete` | Some food is missing   | Today or a day before       |
+| `fast`       | The user ate no food   | The day has no food         |
+| `null`       | Not stated             | Removes the status of a day |
 
 - You cannot set a status for a future day.
 - `fast` applies only while the day has no food. If you log food later, Crumb treats the status as not stated.
