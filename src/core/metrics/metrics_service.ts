@@ -16,7 +16,7 @@ import type {DayStatusService} from '../contracts/days.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules, GoalService} from '../contracts/log.ts';
 import type {MetricsService} from '../contracts/metrics.ts';
-import {addDays, dayCount, eachDay} from '../day/calendar.ts';
+import {addDays, dayCount, eachDay, FIRST_DAY} from '../day/calendar.ts';
 import {LOG_SELECT, toLogEntry} from '../log/log_rows.ts';
 import type {LogRow} from '../log/log_rows.ts';
 import {nutrientDays} from './coverage.ts';
@@ -61,9 +61,20 @@ function isGoalMetric(name: MetricName): name is GoalMetric {
   return (GOAL_METRICS as readonly string[]).includes(name);
 }
 
+/** True if `count` days before `day` there is still a food day. */
+function hasDaysBefore(day: string, count: number): boolean {
+  return dayCount(FIRST_DAY, day) > count;
+}
+
 /** The period of the input, with the defaults. */
 function periodOf(input: GetMetricsInput, today: string): Period {
   const to = input.to ?? addDays(today, -1);
+  if (input.from === undefined && !hasDaysBefore(to, DEFAULT_DAYS - 1)) {
+    refuse(
+      `The default period of ${DEFAULT_DAYS} days starts before ` +
+        `${FIRST_DAY}. Send from on or after ${FIRST_DAY}.`,
+    );
+  }
   const from = input.from ?? addDays(to, 1 - DEFAULT_DAYS);
   if (from > to) {
     refuse(
@@ -223,6 +234,12 @@ export class SqliteMetricsService implements MetricsService {
     const today = this.rules.today();
     const period = periodOf(input, today);
     const length = dayCount(period.from, period.to);
+    if (input.compare !== undefined && !hasDaysBefore(period.from, length)) {
+      refuse(
+        `The period before starts before ${FIRST_DAY}. ` +
+          'Send a later from, or leave out compare.',
+      );
+    }
     const before =
       input.compare === undefined
         ? null

@@ -2,7 +2,7 @@
 import {NUTRIENT_KEYS} from '../../schemas/common.ts';
 import type {LogDay, PeriodAverage} from '../../schemas/log.ts';
 import type {MetricName} from '../../schemas/metrics.ts';
-import {addDays, startOfWeek} from '../day/calendar.ts';
+import {eachDay, startOfWeek} from '../day/calendar.ts';
 import {compareText} from '../log/log_rows.ts';
 import {nutrientDays} from '../metrics/coverage.ts';
 import {selectDays} from '../metrics/day_selection.ts';
@@ -99,34 +99,14 @@ function periodAverage(
   };
 }
 
-function startOfMonth(day: string): string {
-  return `${day.slice(0, 7)}-01`;
-}
-
-function startOfNextMonth(day: string): string {
-  const year = Number(day.slice(0, 4));
-  const month = Number(day.slice(5, 7));
-  return new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10);
-}
-
 /** The weeks or months of the range, cut to the range. */
 function periodsFor(range: Period, view: 'week' | 'month'): Period[] {
-  const startOf = view === 'week' ? startOfWeek : startOfMonth;
-  const nextStart = (start: string): string =>
-    view === 'week' ? addDays(start, 7) : startOfNextMonth(start);
-  const periods: Period[] = [];
-  for (
-    let start = startOf(range.from);
-    start <= range.to;
-    start = nextStart(start)
-  ) {
-    const end = addDays(nextStart(start), -1);
-    periods.push({
-      from: start > range.from ? start : range.from,
-      to: end < range.to ? end : range.to,
-    });
+  const periods = new Map<string, Period>();
+  for (const day of eachDay(range.from, range.to)) {
+    const key = view === 'week' ? startOfWeek(day) : day.slice(0, 7);
+    periods.set(key, {from: periods.get(key)?.from ?? day, to: day});
   }
-  return periods;
+  return [...periods.values()];
 }
 
 /**

@@ -103,6 +103,8 @@ export function moveTime(
   const local = toLocalIso(new Date(eatenAt), timezone);
   const localDay = local.slice(0, 10);
   const targetDay = addDays(toDay, dayNumber(localDay) - dayNumber(fromDay));
+  // A year outside 0000 to 9999 has a sign, and no time is known there.
+  if (!/^\d{4}-/.test(targetDay)) return null;
   const candidate = resolveWallTime(
     targetDay,
     Number(local.slice(11, 13)),

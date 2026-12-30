@@ -27,3 +27,17 @@ describe('calendar', () => {
     expect(startOfWeek('2026-12-28')).toBe('2026-12-28');
   });
 });
+
+describe('date limits', {timeout: 2000}, () => {
+  it('lists the last days and ends', () => {
+    expect(eachDay('9999-12-30', '9999-12-31')).toEqual([
+      '9999-12-30',
+      '9999-12-31',
+    ]);
+  });
+
+  it('keeps the start of the first week on a food day', () => {
+    expect(startOfWeek('0000-01-02')).toBe('0000-01-01');
+    expect(startOfWeek('0000-01-04')).toBe('0000-01-03');
+  });
+});
