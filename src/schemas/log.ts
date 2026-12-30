@@ -314,7 +314,11 @@ export const copyEntriesOutputSchema = z.object({
 /** Schema of: set day input. */
 export const setDayInputSchema = z.object({
   food_day: foodDaySchema,
-  status: dayStatusSchema
+  status: z
+    .enum(DAY_STATUSES, {
+      error:
+        'Send status complete, incomplete, fast or null. null clears the status.',
+    })
     .nullable()
     .describe(
       'fast: no food. incomplete: food is missing from the log. null clears.',

@@ -1394,6 +1394,50 @@ describe('request validation', () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it.each([{}, {status: 'done'}])(
+    'names each status for the day body %o',
+    async body => {
+      const {app, token} = makeApp(new FakeCrumb());
+      const res = await call(app, token, '/api/days/2026-12-26', {
+        method: 'PUT',
+        body,
+      });
+      expect(res.status).toBe(400);
+      const {error} = await responseJson<ErrorResponseBody>(res);
+      expect(error.message).toContain('complete, incomplete, fast or null');
+      expect(error.message).toContain('null clears');
+    },
+  );
+
+  it.each([
+    'nutrients=iron',
+    'nutrients=kcal&nutrients=iron_mg',
+    'nutrients=',
+    `nutrients=${Array.from({length: 13}, () => 'kcal').join(',')}`,
+  ])('says what to send for %s', async query => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, `/api/metrics?${query}`);
+    expect(res.status).toBe(400);
+    const {error} = await responseJson<ErrorResponseBody>(res);
+    expect(error.message).toContain('for example kcal,iron_mg');
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('accepts spaces after the commas of the nutrients', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(
+      app,
+      token,
+      '/api/metrics?nutrients=kcal,%20iron_mg,+water_ml',
+    );
+    expect(res.status).toBe(200);
+    expect(fake.calls[0]?.input).toMatchObject({
+      nutrients: ['kcal', 'iron_mg', 'water_ml'],
+    });
+  });
+
   it('returns 400 for a body that is valid JSON but not an object', async () => {
     const fake = new FakeCrumb();
     const {app, token} = makeApp(fake);

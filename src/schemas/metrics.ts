@@ -21,11 +21,15 @@ export const LEFT_OUT_REASONS = [
   'no_food',
 ] as const;
 
+const NAMES_ERROR =
+  'Send nutrient names with their unit, for example kcal,iron_mg.';
+const COUNT_ERROR = 'Send 1 to 12 nutrient names, for example kcal,iron_mg.';
+
 /** `kcal`, `water_ml`, or a nutrient key with its unit, for example iron_mg. */
 export const metricNameSchema = z
-  .string()
-  .max(40)
-  .regex(/^(kcal|[a-z0-9_]+_(g|mg|ug|ml))$/);
+  .string({error: NAMES_ERROR})
+  .max(40, {error: NAMES_ERROR})
+  .regex(/^(kcal|[a-z0-9_]+_(g|mg|ug|ml))$/, {error: NAMES_ERROR});
 
 /** Schema of: get metrics input. */
 export const getMetricsInputSchema = z.object({
@@ -34,9 +38,9 @@ export const getMetricsInputSchema = z.object({
     .describe('Default: 7 days that end on to. At most 366 days.'),
   to: foodDaySchema.optional().describe('Default: yesterday.'),
   nutrients: z
-    .array(metricNameSchema)
-    .min(1)
-    .max(12)
+    .array(metricNameSchema, {error: NAMES_ERROR})
+    .min(1, {error: COUNT_ERROR})
+    .max(12, {error: COUNT_ERROR})
     .optional()
     .describe(
       'For example protein_g or iron_mg. Default: main nutrients, water, goals.',

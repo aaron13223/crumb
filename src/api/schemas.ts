@@ -151,9 +151,12 @@ export function createApiSchemas() {
     .optional();
 
   const metricNames = z
-    .string()
+    .string({
+      error:
+        'Send nutrients one time, as a comma list, for example kcal,iron_mg.',
+    })
     .describe('Comma list of nutrients, for example kcal,protein_g,water_ml.')
-    .transform(value => value.split(','))
+    .transform(value => value.split(',').map(name => name.trim()))
     .pipe(getMetricsInputSchema.shape.nutrients.unwrap())
     .optional();
 
