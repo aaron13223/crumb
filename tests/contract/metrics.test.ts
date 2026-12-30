@@ -533,6 +533,23 @@ describe.each(TRANSPORTS)('Metrics over %s', transport => {
       expect(goal?.met).toBeUndefined();
     });
 
+    it('has no float error at the limits of a target', async () => {
+      // In float numbers, 100 * 1.15 is a little less than 115.
+      await act.goal(goalOf('protein_g', 'target', 100));
+      await act.eat('2026-12-23', dish({kcal: 500, protein_g: 85}));
+      await act.eat('2026-12-24', dish({kcal: 500, protein_g: 115}));
+      await act.eat('2026-12-25', dish({kcal: 500, protein_g: 84.9}));
+      await act.eat(YESTERDAY, dish({kcal: 500, protein_g: 115.1}));
+
+      const result = await act.metrics(
+        span('2026-12-23', YESTERDAY, 'protein_g'),
+      );
+
+      expect(of(result, 'protein_g').goals).toMatchObject([
+        {days: 4, below: 1, within: 2, above: 1, not_certain: 0},
+      ]);
+    });
+
     it.each([
       // The values are 99, 100 and 101.
       ['minimum', {met: 2, not_met: 1}],
