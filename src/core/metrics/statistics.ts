@@ -1,4 +1,4 @@
-/** @fileoverview Mean, median, spread and change. Owner: L3. */
+/** @fileoverview Mean, median, spread and change. */
 import type {ComparePeriods, DayValue, DescribeValues} from './types.ts';
 import {round3} from './values.ts';
 

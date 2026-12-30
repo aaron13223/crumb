@@ -349,7 +349,9 @@ export const periodAverageSchema = z.object({
   from: foodDaySchema,
   to: foodDaySchema,
   days_with_food: z.int(),
-  average: nutrientsSchema.describe('Over the days with food logged only.'),
+  average: nutrientsSchema.describe(
+    'The mean of the days that count. View day: the totals of the day.',
+  ),
   days_used: z
     .record(z.string(), z.int().nonnegative())
     .describe('For each nutrient: the number of days in its average.'),

@@ -1,4 +1,4 @@
-/** @fileoverview Groups of days for `group_by`. Owner: L6. */
+/** @fileoverview Groups of days for `group_by`. */
 import {MEALS} from '../../schemas/common.ts';
 import {startOfWeek, weekdayIndex} from '../day/calendar.ts';
 import type {DayData, DayGroup, DayGroupBy, GroupDays} from './types.ts';

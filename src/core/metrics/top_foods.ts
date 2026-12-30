@@ -1,4 +1,4 @@
-/** @fileoverview The foods that give a nutrient. Owner: L6. */
+/** @fileoverview The foods that give a nutrient. */
 import type {LogEntry} from '../../schemas/log.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {TopFoods} from './types.ts';

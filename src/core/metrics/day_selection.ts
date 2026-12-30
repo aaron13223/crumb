@@ -1,4 +1,4 @@
-/** @fileoverview Which days count. Owner: L2. */
+/** @fileoverview Which days count. */
 import type {LeftOutReason} from '../../schemas/metrics.ts';
 import {eachDay} from '../day/calendar.ts';
 import type {DayData, LeftOutDay, SelectDays} from './types.ts';

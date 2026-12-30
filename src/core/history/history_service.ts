@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import {MEALS} from '../../schemas/common.ts';
 import type {Meal} from '../../schemas/common.ts';
 import type {
+  DayStatus,
   DaySummary,
   GetLogInput,
   GetLogOutput,
@@ -10,7 +11,6 @@ import type {
   LogEntry,
   WaterEntry,
 } from '../../schemas/log.ts';
-import type {DayStatus} from '../../schemas/log.ts';
 import type {DayStatusService} from '../contracts/days.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules, GoalService, HistoryService} from '../contracts/log.ts';

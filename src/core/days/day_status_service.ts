@@ -1,4 +1,4 @@
-/** @fileoverview The status of food days, backed by SQLite. Owner: L1. */
+/** @fileoverview The status of food days, backed by SQLite. */
 import type Database from 'better-sqlite3';
 import type {DayStatus} from '../../schemas/log.ts';
 import type {DayStatusService} from '../contracts/days.ts';

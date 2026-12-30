@@ -1,4 +1,4 @@
-/** @fileoverview The metrics service. Owner: L9. */
+/** @fileoverview The metrics service. */
 import type Database from 'better-sqlite3';
 import {NUTRIENT_KEYS} from '../../schemas/common.ts';
 import {GOAL_METRICS} from '../../schemas/log.ts';

@@ -190,8 +190,8 @@ describe('CrumbApp integration totals', () => {
         {food_key: 'demo:2', amount: 150, unit: 'g'},
       ],
     });
-    const weekStart = '2026-12-28';
-    const weekEnd = '2026-12-29';
+    const weekStart = '2026-12-21';
+    const weekEnd = '2026-12-22';
     app.logFood(
       logFoodInputSchema.parse({
         items: [{food_key: meal.id, amount: 1}],

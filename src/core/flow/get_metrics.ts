@@ -1,4 +1,4 @@
-/** @fileoverview `getMetrics`: the figures of a period. Owner: L9. */
+/** @fileoverview `getMetrics`: the figures of a period. */
 import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
 import type {CrumbDeps} from './flow_types.ts';
 

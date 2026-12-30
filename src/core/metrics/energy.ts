@@ -1,4 +1,4 @@
-/** @fileoverview Figures in relation to energy. Owner: L3. */
+/** @fileoverview Figures in relation to energy. */
 import type {MetricName} from '../../schemas/metrics.ts';
 import type {DayValue, EnergyPercent, PerThousandKcal} from './types.ts';
 import {round3} from './values.ts';

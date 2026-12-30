@@ -1,4 +1,4 @@
-/** @fileoverview Which values count. Owner: L2. */
+/** @fileoverview Which values count. */
 import type {LogEntry} from '../../schemas/log.ts';
 import type {MetricName} from '../../schemas/metrics.ts';
 import type {DayData, DayValue, NutrientDays} from './types.ts';

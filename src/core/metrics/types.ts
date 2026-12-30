@@ -12,16 +12,16 @@
  * 5. `DescribeValues`, `ComparePeriods`, `EnergyPercent`, `PerThousandKcal`
  *    and `JudgeGoals` calculate the figures from `DayValue` lists.
  *
- * Owners of the implementations:
- * - L1: `DayStatusService` (`../days/`) and `setDay` (`../flow/set_day.ts`)
- * - L2: `selectDays` (`day_selection.ts`), `nutrientDays` (`coverage.ts`)
- * - L3: `describeValues`, `comparePeriods` (`statistics.ts`),
+ * The implementations:
+ * - `DayStatusService` (`../days/`) and `setDay` (`../flow/set_day.ts`)
+ * - `selectDays` (`day_selection.ts`), `nutrientDays` (`coverage.ts`)
+ * - `describeValues`, `comparePeriods` (`statistics.ts`),
  *   `energyPercent`, `perThousandKcal` (`energy.ts`)
- * - L4: `judgeGoals` (`goal_results.ts`)
- * - L5: `getGoals` (`../flow/goals.ts`) and the goal service
- * - L6: `groupDays` (`groups.ts`), `topFoods` (`top_foods.ts`)
- * - L9: `MetricsService` (`metrics_service.ts`)
- * - L10: the week and month views (`../history/`), with L2 and L3 functions
+ * - `judgeGoals` (`goal_results.ts`)
+ * - `getGoals` (`../flow/goals.ts`) and the goal service
+ * - `groupDays` (`groups.ts`), `topFoods` (`top_foods.ts`)
+ * - `MetricsService` (`metrics_service.ts`)
+ * - the week and month views of `get_log` (`../history/`), with the same functions
  *
  * All functions here are pure. Only the services read the database. The
  * shared helpers `entryValue` and `round3` are in `values.ts`, and the date
@@ -154,7 +154,7 @@ export interface Statistics {
   readonly at_least: number | null;
 }
 
-/** Owner: L3. */
+/** Calculates the figures of one `DayValue` list. */
 export type DescribeValues = (values: readonly DayValue[]) => Statistics;
 
 /**
@@ -246,7 +246,7 @@ export type TopFoods = (
 
 /**
  * The goals of today and all stored goals. An empty `set_goal` call and
- * `GET /api/goals` give this. Owner: L5.
+ * `GET /api/goals` give this.
  */
 export type ListGoals = (
   deps: Pick<CrumbDeps, 'goals' | 'rules'>,

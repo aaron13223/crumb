@@ -1,4 +1,4 @@
-/** @fileoverview Goal results. Owner: L4. */
+/** @fileoverview Goal results. */
 import type {Goal} from '../../schemas/log.ts';
 import type {GoalResult} from '../../schemas/metrics.ts';
 import {TARGET_TOLERANCE_PERCENT} from './types.ts';

@@ -1,4 +1,4 @@
-/** @fileoverview `setDay`: store a day status. Owner: L1. */
+/** @fileoverview `setDay`: store a day status. */
 import type {SetDayInput, SetDayOutput} from '../../schemas/log.ts';
 import type {CrumbDeps} from './flow_types.ts';
 
