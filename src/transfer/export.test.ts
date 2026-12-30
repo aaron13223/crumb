@@ -430,6 +430,16 @@ function seedMain(): Database.Database {
   return db;
 }
 
+function addStatus(
+  db: Database.Database,
+  foodDay: string,
+  status: string,
+): void {
+  db.prepare(
+    'INSERT INTO day_status (food_day, status, updated_at) VALUES (?, ?, ?)',
+  ).run(foodDay, status, NOW);
+}
+
 function seedRestaurants(): Database.Database {
   const db = memoryRestaurants();
   db.prepare(
@@ -632,6 +642,7 @@ describe('exportAll', () => {
       'sodium_mg',
       'water_ml',
       'missing',
+      'status',
     ]);
     const day27 = daily.rows.find(row => row['food_day'] === '2026-12-27');
     expect(day27).toMatchObject({
@@ -666,6 +677,7 @@ describe('exportAll', () => {
       fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
     ) as Record<string, unknown>;
     expect(Object.keys(crumb).sort()).toEqual([
+      'day_status',
       'entries',
       'goals',
       'image_links',
@@ -813,6 +825,7 @@ describe('exportAll', () => {
     expect(crumb['saved_meals']).toEqual([]);
     expect(crumb['learned_names']).toEqual([]);
     expect(crumb['goals']).toEqual([]);
+    expect(crumb['day_status']).toEqual([]);
     expect(crumb['settings']).toEqual(DEFAULT_USER_SETTINGS);
     expect(crumb['import_ids']).toEqual([]);
   });
@@ -948,6 +961,112 @@ describe('exportAll', () => {
       'daily.csv',
       'food.csv',
     ]);
+  });
+
+  it('writes the status that applies and a row for each fast day', () => {
+    const db = seedMain();
+    // Food on 27 and 29. Water on 27 and 28. Only deleted food on 26.
+    insertEntry(db, {
+      id: 'entry:a000000005',
+      foodDay: '2026-12-26',
+      eatenAt: null,
+      meal: 'lunch',
+      name: 'Removed Lunch',
+      amount: 1,
+      unit: 'serving',
+      grams: null,
+      kcal: 400,
+      protein: 10,
+      carbs: 50,
+      fat: 15,
+      fibre: 5,
+      sugar: 4,
+      sodium: 600,
+      micros: '{}',
+      foodKey: null,
+      source: 'stated',
+      exactWords: null,
+      flags: '[]',
+      importKey: null,
+      deleted: true,
+    });
+    addStatus(db, '2026-12-23', 'complete');
+    addStatus(db, '2026-12-24', 'incomplete');
+    addStatus(db, '2026-12-25', 'fast');
+    addStatus(db, '2026-12-26', 'fast');
+    addStatus(db, '2026-12-27', 'fast');
+    addStatus(db, '2026-12-28', 'fast');
+    addStatus(db, '2026-12-29', 'complete');
+    const dir = makeDir();
+    exportAll({main: db, dir});
+
+    const daily = tableRows(
+      fs.readFileSync(path.join(dir, 'daily.csv'), 'utf8'),
+    );
+    expect(daily.header.at(-1)).toBe('status');
+    // 23 has `complete` without food, so it has no status and no row.
+    expect(daily.rows.map(row => [row['food_day'], row['status']])).toEqual([
+      ['2026-12-24', 'incomplete'],
+      ['2026-12-25', 'fast'],
+      ['2026-12-26', 'fast'],
+      ['2026-12-27', ''],
+      ['2026-12-28', 'fast'],
+      ['2026-12-29', 'complete'],
+    ]);
+    const zeros = {
+      entry_count: '0',
+      kcal: '0',
+      protein_g: '0',
+      carbs_g: '0',
+      fat_g: '0',
+      fibre_g: '0',
+      sugar_g: '0',
+      sodium_mg: '0',
+      missing: '',
+    };
+    expect(daily.rows[0]).toMatchObject({
+      entry_count: '0',
+      kcal: '',
+      sodium_mg: '',
+      water_ml: '',
+      missing: '',
+    });
+    expect(daily.rows[1]).toMatchObject({...zeros, water_ml: ''});
+    expect(daily.rows[2]).toMatchObject({...zeros, water_ml: ''});
+    expect(daily.rows[3]).toMatchObject({entry_count: '2', kcal: '250'});
+    expect(daily.rows[4]).toMatchObject({...zeros, water_ml: '250'});
+  });
+
+  it('writes each stored day status and the maximum of a range goal', () => {
+    const db = seedMain();
+    // Food is logged on 27, so `fast` does not apply. The row stays.
+    addStatus(db, '2026-12-27', 'fast');
+    addStatus(db, '2026-12-23', 'complete');
+    db.prepare(
+      `INSERT INTO goals (metric, kind, amount, amount_max, start_date)
+       VALUES ('fat_g', 'range', 40, 70, '2026-12-05')`,
+    ).run();
+    const dir = makeDir();
+    exportAll({main: db, dir});
+
+    const crumb = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(crumb['day_status']).toEqual([
+      {food_day: '2026-12-23', status: 'complete', updated_at: NOW},
+      {food_day: '2026-12-27', status: 'fast', updated_at: NOW},
+    ]);
+    const goals = crumb['goals'] as Record<string, unknown>[];
+    expect(goals.find(goal => goal['metric'] === 'fat_g')).toEqual({
+      metric: 'fat_g',
+      kind: 'range',
+      amount: 40,
+      amount_max: 70,
+      start_date: '2026-12-05',
+    });
+    expect(goals.find(goal => goal['metric'] === 'kcal')?.['amount_max']).toBe(
+      null,
+    );
   });
 
   it('writes temporary files and renames all three files', () => {
