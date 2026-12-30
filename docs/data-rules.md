@@ -151,4 +151,4 @@ Saturated fat and potassium are often unknown, because many foods do not have th
 
 ## Averages
 
-A week starts on Monday. The week and month views of `get_log` use the rules above for days and values.
+A week starts on Monday. The week and month views of `get_log` use the rules above for days and values. `get_log` lists only the micronutrients of the entries in the period, but `get_metrics` can give 0 for a named one on a fast day.

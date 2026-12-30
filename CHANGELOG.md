@@ -6,6 +6,8 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 You can read averages, trends and goal results for a period, and tell Crumb if a day is complete or was a fast.
 
+**Make a backup before you update.** This version changes `main.db`, and 0.6.1 cannot open it after that. Use the command in [Backup](deploy/README.md#backup).
+
 Week and month averages change, so numbers can differ from 0.6.1. Today and incomplete days no longer count. A day counts for a nutrient only if it has sufficient known values.
 
 ### Added
@@ -25,6 +27,10 @@ Week and month averages change, so numbers can differ from 0.6.1. Today and inco
 - The output schemas of the MCP tools have no field descriptions.
 - The starter skill uses `get_metrics` for questions about a period. It sets a day status only if the user states it.
 - Crumb changes `main.db` when it starts. It keeps all goals.
+
+### Fixed
+
+- A copy to a day near 9999-12-31 got an incorrect time. It now gets no time.
 
 ## [0.6.1] - 2026-12-29
 
