@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type {Meal, Nutrients} from '../schemas/common.ts';
+import type {DayStatus} from '../schemas/log.ts';
 import {readSettings} from '../core/settings/settings_service.ts';
 import {
   scaleNutrients,
@@ -49,6 +50,7 @@ const DAILY_HEADER = [
   'sodium_mg',
   'water_ml',
   'missing',
+  'status',
 ] as const;
 
 const LOG_ORDER = `
@@ -225,7 +227,14 @@ interface GoalRow {
   readonly metric: string;
   readonly kind: string;
   readonly amount: number | null;
+  readonly amount_max: number | null;
   readonly start_date: string;
+}
+
+interface DayStatusRow {
+  readonly food_day: string;
+  readonly status: DayStatus;
+  readonly updated_at: string;
 }
 
 interface RestaurantRow {
@@ -556,6 +565,27 @@ function selectMainRows(main: Database.Database): LogRow[] {
     .all() as LogRow[];
 }
 
+/**
+ * The status that applies to each day, by the rules of `DayStatusService`.
+ * `fast` applies only without food, and `complete` only with food. One query
+ * reads all days, because an export has no limit for the range.
+ */
+function selectStatuses(main: Database.Database): Map<string, DayStatus> {
+  const rows = main
+    .prepare(
+      `WITH food_days AS (
+         SELECT DISTINCT food_day FROM log_entries WHERE deleted_at IS NULL
+       )
+       SELECT food_day, status
+       FROM day_status LEFT JOIN food_days USING (food_day)
+       WHERE status = 'incomplete'
+         OR (status = 'fast' AND food_days.food_day IS NULL)
+         OR (status = 'complete' AND food_days.food_day IS NOT NULL)`,
+    )
+    .all() as Pick<DayStatusRow, 'food_day' | 'status'>[];
+  return new Map(rows.map(row => [row.food_day, row.status]));
+}
+
 function foodCsv(entries: readonly LogRow[]): string {
   const rows: CsvValue[][] = [Array.from(FOOD_HEADER)];
   for (const row of entries) {
@@ -591,6 +621,7 @@ function foodCsv(entries: readonly LogRow[]): string {
 function dailyCsv(
   entries: readonly LogRow[],
   water: readonly WaterRow[],
+  statuses: ReadonlyMap<string, DayStatus>,
 ): string {
   const entriesByDay = new Map<string, LogRow[]>();
   for (const row of entries) {
@@ -604,32 +635,52 @@ function dailyCsv(
     if (row.deleted_at !== null) continue;
     waterByDay.set(row.food_day, (waterByDay.get(row.food_day) ?? 0) + row.ml);
   }
+  // A day with a status gets a row, also without food or water.
   const days = [
-    ...new Set([...entriesByDay.keys(), ...waterByDay.keys()]),
+    ...new Set([
+      ...entriesByDay.keys(),
+      ...waterByDay.keys(),
+      ...statuses.keys(),
+    ]),
   ].sort();
   const rows: CsvValue[][] = [Array.from(DAILY_HEADER)];
   for (const day of days) {
     const dayEntries = entriesByDay.get(day) ?? [];
+    const status = statuses.get(day) ?? null;
     const total = sumNutrients(
       dayEntries.map(row => ({
         name: row.name,
         nutrients: nutrientsFromLogRow(row),
       })),
     );
+    // A fast day has real zeros. A different day without food has no values.
+    const nutrients =
+      status === 'fast'
+        ? withNutrients(total.nutrients, {
+            kcal: 0,
+            protein_g: 0,
+            carbs_g: 0,
+            fat_g: 0,
+            fibre_g: 0,
+            sugar_g: 0,
+            sodium_mg: 0,
+          })
+        : total.nutrients;
     const missing = total.missing.map(item => item.nutrient).join(',');
     const waterMl = waterByDay.get(day) ?? null;
     rows.push([
       day,
       dayEntries.length,
-      total.nutrients.kcal,
-      total.nutrients.protein_g,
-      total.nutrients.carbs_g,
-      total.nutrients.fat_g,
-      total.nutrients.fibre_g,
-      total.nutrients.sugar_g,
-      total.nutrients.sodium_mg,
+      nutrients.kcal,
+      nutrients.protein_g,
+      nutrients.carbs_g,
+      nutrients.fat_g,
+      nutrients.fibre_g,
+      nutrients.sugar_g,
+      nutrients.sodium_mg,
       waterMl,
       missing,
+      status,
     ]);
   }
   return writeCsv(rows);
@@ -733,10 +784,17 @@ function crumbJson(
     .all() as LearnedRow[];
   const goals = main
     .prepare(
-      `SELECT metric, kind, amount, start_date
+      `SELECT metric, kind, amount, amount_max, start_date
        FROM goals ORDER BY metric, start_date`,
     )
     .all() as GoalRow[];
+  // The stored rows, also a status that does not apply now.
+  const dayStatus = main
+    .prepare(
+      `SELECT food_day, status, updated_at
+       FROM day_status ORDER BY food_day`,
+    )
+    .all() as DayStatusRow[];
   const importIdRows = main
     .prepare(
       `SELECT client_id, entry_hash, created_at
@@ -792,6 +850,7 @@ function crumbJson(
       corrected: row.corrected === 1,
     })),
     goals,
+    day_status: dayStatus,
     settings: readSettings(main),
     import_ids: importIdRows.map(row => ({
       client_id: row.client_id,
@@ -880,7 +939,8 @@ function writeExportImages(
  * Writes `food.csv`, `daily.csv` and `crumb.json` to `dir`. When `imagesDir`
  * is set, it also copies the large WebP file of each live image to `images/`.
  * CSV files contain live rows only. The JSON also contains deleted rows, with
- * the mark `deleted`. Tokens and repeat keys are never exported. Each file is
+ * the mark `deleted`. `daily.csv` gives the status that applies to a day, and
+ * `crumb.json` gives the stored status. Tokens and repeat keys are never exported. Each file is
  * written to a temporary name and then renamed. The result gives the image
  * counts.
  */
@@ -890,7 +950,10 @@ export function exportAll(options: ExportOptions): ExportResult {
   const crumb = crumbJson(options.main, entries, water, options.restaurants);
   writeExportFiles(options.dir, [
     {name: 'food.csv', content: foodCsv(entries)},
-    {name: 'daily.csv', content: dailyCsv(entries, water)},
+    {
+      name: 'daily.csv',
+      content: dailyCsv(entries, water, selectStatuses(options.main)),
+    },
     {name: 'crumb.json', content: `${JSON.stringify(crumb, null, 2)}\n`},
   ]);
   const sourceImages = options.imagesDir;
