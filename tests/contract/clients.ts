@@ -159,6 +159,8 @@ async function mcpClient(app: App, token: string): Promise<ContractClient> {
       requestInit: {headers: {Authorization: `Bearer ${token}`}},
     }),
   );
+  // After this, the client examines each answer against its output schema.
+  await client.listTools();
   return {
     async call(tool, args) {
       const result = await client.callTool({name: tool, arguments: args});

@@ -39,6 +39,14 @@ function isNullableBranch(value: Json): boolean {
   );
 }
 
+/** A JSON Schema keyword for allowed values applies also to `null`. */
+function withNullValue(schema: JsonObject): JsonObject {
+  const {const: only, enum: values, ...rest} = schema;
+  if (only !== undefined) return {...rest, enum: [only, null]};
+  if (!Array.isArray(values) || values.includes(null)) return schema;
+  return {...rest, enum: [...values, null]};
+}
+
 function compactNullable(node: Json): Json {
   if (Array.isArray(node)) return node.map(compactNullable);
   if (!isObject(node)) return node;
@@ -56,10 +64,10 @@ function compactNullable(node: Json): Json {
         isObject(other) &&
         typeof other['type'] === 'string'
       ) {
-        const merged: JsonObject = {
+        const merged = withNullValue({
           ...other,
           type: [other['type'], 'null'],
-        };
+        });
         const description = out['description'];
         for (const [key, value] of Object.entries(out)) {
           if (key !== 'anyOf' && key !== 'description' && !(key in merged)) {
