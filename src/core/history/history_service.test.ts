@@ -1249,10 +1249,15 @@ describe('SqliteHistoryService.read entries', () => {
   });
 });
 
+/** A time after all the days of the average tests. */
+const LATER = '2027-01-10T12:00:00+05:30';
+
 describe('SqliteHistoryService averages', () => {
   function seedAverages(): ReturnType<typeof setup> {
     const setupResult = setup();
-    const {db, foodLog} = setupResult;
+    const {db, clock, foodLog} = setupResult;
+    // All the days of this data are in the past.
+    clock.set(LATER);
     foodLog.add([
       food('A', '2026-12-28', {
         nutrients: nutrients({
@@ -1356,8 +1361,9 @@ describe('SqliteHistoryService averages', () => {
     });
   });
 
-  it('uses days with at least one known value and lists days with a missing entry', () => {
-    const {foodLog, history} = setup();
+  it('leaves out a day with an unknown kcal value and lists it', () => {
+    const {clock, foodLog, history} = setup();
+    clock.set(LATER);
     foodLog.add([
       food('known', '2026-12-28', {
         meal: 'lunch',
@@ -1381,7 +1387,8 @@ describe('SqliteHistoryService averages', () => {
     );
     const period = result.averages[0];
     expect(period?.days_with_food).toBe(2);
-    expect(period?.average.kcal).toBe(150);
+    expect(period?.average.kcal).toBe(200);
+    expect(period?.days_used['kcal']).toBe(1);
     expect(period?.incomplete).toContainEqual({
       nutrient: 'kcal',
       days: ['2026-12-28'],
@@ -1469,5 +1476,156 @@ describe('SqliteHistoryService averages', () => {
       water_ml: null,
     });
     expect(result.averages[1]?.average.kcal).toBe(300);
+  });
+});
+
+describe('SqliteHistoryService day status', () => {
+  /** Today is 2026-12-27. */
+  function seedStatuses(): ReturnType<typeof setup> {
+    const setupResult = setup();
+    const {db, clock, foodLog} = setupResult;
+    const days = new SqliteDayStatusService({
+      db,
+      clock,
+      rules: new ClockDayRules(clock, 'Asia/Kolkata'),
+    });
+    foodLog.add([
+      food('A', '2026-12-21', {
+        nutrients: nutrients({kcal: 900, micros: {iron_mg: 8}}),
+      }),
+      food('B', '2026-12-24', {nutrients: nutrients({kcal: 5000})}),
+      food('C', '2026-12-27', {nutrients: nutrients({kcal: 700})}),
+    ]);
+    addWater(db, '2026-12-24', 3000);
+    addWater(db, '2026-12-27', 100);
+    days.set('2026-12-22', 'fast');
+    days.set('2026-12-23', 'incomplete');
+    days.set('2026-12-24', 'incomplete');
+    return setupResult;
+  }
+
+  const WEEK = {from: '2026-12-21', to: '2026-12-27'};
+
+  it('counts a fast day with 0 and leaves out today and incomplete days', () => {
+    const {history} = seedStatuses();
+    const [week] = history.read(
+      getLogInputSchema.parse({...WEEK, view: 'week'}),
+    ).averages;
+    // Days 21 and 22: (900 + 0) / 2 kcal and (8 + 0) / 2 mg of iron.
+    expect(week?.average.kcal).toBe(450);
+    expect(week?.average.micros).toEqual({iron_mg: 4});
+    expect(week?.days_used).toMatchObject({kcal: 2, iron_mg: 2});
+    // A fast day has no food.
+    expect(week?.days_with_food).toBe(1);
+    expect(week?.water_ml).toBeNull();
+    expect(week?.days_with_water).toBe(0);
+    expect(week?.incomplete).not.toContainEqual(
+      expect.objectContaining({nutrient: 'kcal'}),
+    );
+    expect(week?.incomplete).toContainEqual({
+      nutrient: 'protein_g',
+      days: ['2026-12-21'],
+    });
+    expect(week?.incomplete.map(part => part.nutrient)).not.toContain(
+      'iron_mg',
+    );
+  });
+
+  it('takes micronutrient keys only from the days that count', () => {
+    const {foodLog, history} = seedStatuses();
+    foodLog.add([
+      food('Today', '2026-12-27', {
+        nutrients: nutrients({micros: {zinc_mg: 5}}),
+      }),
+      food('D', '2026-12-25', {
+        nutrients: nutrients({kcal: 100}),
+      }),
+      food('E', '2026-12-25', {
+        nutrients: nutrients({kcal: 900, micros: {copper_mg: 1}}),
+      }),
+      food('F', '2026-12-26', {
+        nutrients: nutrients({kcal: 500, micros: {zinc_mg: 5}}),
+      }),
+      food('G', '2026-12-26', {
+        nutrients: nutrients({kcal: 500}),
+      }),
+    ]);
+    const [week] = history.read(
+      getLogInputSchema.parse({...WEEK, view: 'week'}),
+    ).averages;
+    // Copper: day 25 has 90% of the kcal, and the fast day has 0.
+    // Days 21 and 26 have no value, so they do not count.
+    expect(week?.average.micros['copper_mg']).toBe(0.5);
+    expect(week?.days_used['copper_mg']).toBe(2);
+    // Zinc: day 26 has only 50% of the kcal. The fast day is left.
+    expect(week?.average.micros['zinc_mg']).toBe(0);
+    expect(week?.days_used['zinc_mg']).toBe(1);
+  });
+
+  it('gives a period with only a status', () => {
+    const {history} = seedStatuses();
+    const read = (from: string) =>
+      history.read(getLogInputSchema.parse({from, view: 'week'})).averages;
+
+    expect(read('2026-12-22')[0]).toMatchObject({
+      days_with_food: 0,
+      average: {kcal: 0, sodium_mg: 0},
+    });
+    expect(read('2026-12-23')[0]).toMatchObject({
+      days_with_food: 0,
+      average: {kcal: null},
+    });
+  });
+
+  it('keeps the totals of each day in the view day', () => {
+    const {history} = seedStatuses();
+    const result = history.read(
+      getLogInputSchema.parse({...WEEK, view: 'day'}),
+    );
+    expect(
+      result.days.map(day => [
+        day.food_day,
+        day.status,
+        day.total.nutrients.kcal,
+      ]),
+    ).toEqual([
+      ['2026-12-21', null, 900],
+      ['2026-12-22', 'fast', null],
+      ['2026-12-23', 'incomplete', null],
+      ['2026-12-24', 'incomplete', 5000],
+      ['2026-12-27', null, 700],
+    ]);
+    expect(result.averages.map(day => day.average.kcal)).toEqual([
+      900,
+      null,
+      null,
+      5000,
+      700,
+    ]);
+  });
+
+  it('shows days with only a status, but not with a filter or a cursor', () => {
+    const {history} = seedStatuses();
+    const read = (changes: object) =>
+      history.read(getLogInputSchema.parse({...WEEK, ...changes}));
+    const daysOf = (changes: object) =>
+      read(changes).days.map(day => [day.food_day, day.status]);
+
+    expect(daysOf({})).toEqual([
+      ['2026-12-21', null],
+      ['2026-12-22', 'fast'],
+      ['2026-12-23', 'incomplete'],
+      ['2026-12-24', 'incomplete'],
+      ['2026-12-27', null],
+    ]);
+    expect(daysOf({meal: 'lunch'}).map(([day]) => day)).toEqual([
+      '2026-12-21',
+      '2026-12-24',
+      '2026-12-27',
+    ]);
+    const cursor = read({limit: 1}).next_cursor;
+    expect(daysOf({limit: 1, cursor}).map(([day]) => day)).toEqual([
+      '2026-12-24',
+    ]);
   });
 });

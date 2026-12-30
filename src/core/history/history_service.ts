@@ -1,6 +1,6 @@
 /** @fileoverview Day summaries, ranges and averages over the food and water logs. */
 import type Database from 'better-sqlite3';
-import {MEALS, NUTRIENT_KEYS} from '../../schemas/common.ts';
+import {MEALS} from '../../schemas/common.ts';
 import type {Meal} from '../../schemas/common.ts';
 import type {
   DaySummary,
@@ -8,13 +8,16 @@ import type {
   GetLogOutput,
   LogDay,
   LogEntry,
-  PeriodAverage,
   WaterEntry,
 } from '../../schemas/log.ts';
+import type {DayStatus} from '../../schemas/log.ts';
 import type {DayStatusService} from '../contracts/days.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules, GoalService, HistoryService} from '../contracts/log.ts';
-import {sumNutrients, unknownNutrients} from '../nutrition/nutrients.ts';
+import {addDays, dayCount} from '../day/calendar.ts';
+import type {DayData} from '../metrics/types.ts';
+import {round3} from '../metrics/values.ts';
+import {sumNutrients} from '../nutrition/nutrients.ts';
 import {
   LOG_SELECT,
   compareLogRows,
@@ -27,8 +30,8 @@ import {
 import type {LogRow, OrderKey} from '../log/log_rows.ts';
 import {normalizeText} from '../text/normalize.ts';
 import {mealSubtotals} from './meal_subtotals.ts';
+import {dayAverage, periodAverages} from './period_averages.ts';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const UNDERSCORE_TOKEN = 'qzxjunderscoreqzxj';
 
 interface WaterRow {
@@ -49,11 +52,6 @@ interface FoodQuery {
   readonly includeDeleted?: boolean;
 }
 
-interface Period {
-  readonly from: string;
-  readonly to: string;
-}
-
 const WATER_COLUMNS = [
   'id',
   'food_day',
@@ -67,10 +65,6 @@ const WATER_COLUMNS = [
 
 const WATER_SELECT = `rowid AS seq, ${WATER_COLUMNS}`;
 
-function round3(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-
 function compareWaterRows(a: WaterRow, b: WaterRow): number {
   const day = compareText(a.food_day, b.food_day);
   if (day !== 0) return day;
@@ -81,51 +75,13 @@ function compareWaterRows(a: WaterRow, b: WaterRow): number {
   return a.seq - b.seq;
 }
 
-function dayMs(day: string): number {
-  return Date.parse(`${day}T00:00:00.000Z`);
-}
-
-function formatDay(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
-}
-
 function isValidDay(day: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
-  const ms = dayMs(day);
-  return Number.isFinite(ms) && formatDay(ms) === day;
-}
-
-function addDays(day: string, amount: number): string {
-  return formatDay(dayMs(day) + amount * DAY_MS);
-}
-
-function laterDay(a: string, b: string): string {
-  return a > b ? a : b;
-}
-
-function earlierDay(a: string, b: string): string {
-  return a < b ? a : b;
-}
-
-function startOfWeek(day: string): string {
-  const weekday = new Date(dayMs(day)).getUTCDay();
-  return addDays(day, -((weekday + 6) % 7));
-}
-
-function startOfMonth(day: string): string {
-  return `${day.slice(0, 7)}-01`;
-}
-
-function endOfMonth(day: string): string {
-  const year = Number(day.slice(0, 4));
-  const month = Number(day.slice(5, 7));
-  return formatDay(Date.UTC(year, month, 0));
-}
-
-function nextMonth(day: string): string {
-  const year = Number(day.slice(0, 4));
-  const month = Number(day.slice(5, 7));
-  return formatDay(Date.UTC(year, month, 1));
+  // addDays with 0 days gives the real date, so 30 February does not stay.
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(`${day}T00:00:00.000Z`)) &&
+    addDays(day, 0) === day
+  );
 }
 
 function searchForm(text: string): string {
@@ -240,13 +196,19 @@ export class SqliteHistoryService implements HistoryService {
     const entries = this.liveFoodRows(foodDay, foodDay)
       .sort(compareLogRows)
       .map(toLogEntry);
-    return this.summaryOf(foodDay, entries, this.liveWaterTotal(foodDay));
+    return this.summaryOf(
+      foodDay,
+      entries,
+      this.liveWaterTotal(foodDay),
+      this.days.get(foodDay),
+    );
   }
 
   private summaryOf(
     foodDay: string,
     entries: readonly LogEntry[],
     waterMl: number | null,
+    status: DayStatus | null,
   ): DaySummary {
     return {
       food_day: foodDay,
@@ -256,7 +218,7 @@ export class SqliteHistoryService implements HistoryService {
       ),
       water_ml: waterMl,
       goals: this.goals.forDay(foodDay),
-      status: this.days.get(foodDay),
+      status,
     };
   }
 
@@ -264,9 +226,10 @@ export class SqliteHistoryService implements HistoryService {
     foodDay: string,
     entries: readonly LogEntry[],
     waterMl: number | null,
+    status: DayStatus | null,
   ): LogDay {
     return {
-      ...this.summaryOf(foodDay, entries, waterMl),
+      ...this.summaryOf(foodDay, entries, waterMl, status),
       meals: mealSubtotals(entries),
     };
   }
@@ -334,9 +297,12 @@ export class SqliteHistoryService implements HistoryService {
     const touchedDays = [...new Set(page.map(entry => entry.food_day))].sort(
       compareText,
     );
-    const waterOnlyDays =
-      !filtered && cursor === undefined ? this.waterOnlyDays(from, to) : [];
-    const summaryDays = [...new Set([...touchedDays, ...waterOnlyDays])].sort(
+    const statuses = this.days.range(from, to);
+    const daysWithoutFood =
+      !filtered && cursor === undefined
+        ? this.daysWithoutFood(from, to, statuses)
+        : [];
+    const summaryDays = [...new Set([...touchedDays, ...daysWithoutFood])].sort(
       compareText,
     );
     const foodByDay = new Map<string, LogEntry[]>();
@@ -361,13 +327,14 @@ export class SqliteHistoryService implements HistoryService {
         foodDay,
         foodByDay.get(foodDay) ?? [],
         this.waterTotal(liveWaterByDay.get(foodDay)),
+        statuses.get(foodDay) ?? null,
       ),
     );
 
     const waterDays = new Set(touchedDays);
     if (cursor !== undefined) waterDays.delete(cursor.food_day);
     if (!filtered && cursor === undefined) {
-      for (const day of waterOnlyDays) waterDays.add(day);
+      for (const day of daysWithoutFood) waterDays.add(day);
     }
     const water = waterRows
       .filter(
@@ -414,150 +381,40 @@ export class SqliteHistoryService implements HistoryService {
       waterByDay.set(row.food_day, list);
     }
 
-    const averages: PeriodAverage[] = [];
-    const days: LogDay[] = [];
-    for (const period of this.periodsFor(from, to, view)) {
-      const foodDays = [...foodByDay.keys()]
-        .filter(day => day >= period.from && day <= period.to)
-        .sort(compareText);
-      const waterDays = [...waterByDay.keys()]
-        .filter(day => day >= period.from && day <= period.to)
-        .sort(compareText);
-      if (foodDays.length === 0 && waterDays.length === 0) continue;
-      averages.push(
-        this.periodAverage(period, foodDays, waterDays, foodByDay, waterByDay),
-      );
-      if (view === 'day') {
-        const day = period.from;
-        const entries = foodByDay.get(day) ?? [];
-        days.push(
-          this.logDayOf(day, entries, this.waterTotal(waterByDay.get(day))),
-        );
-      }
-    }
+    const statuses = this.days.range(from, to);
+    const dataDays: DayData[] = [
+      ...new Set([
+        ...foodByDay.keys(),
+        ...waterByDay.keys(),
+        ...statuses.keys(),
+      ]),
+    ]
+      .sort(compareText)
+      .map(day => ({
+        food_day: day,
+        status: statuses.get(day) ?? null,
+        entries: foodByDay.get(day) ?? [],
+        water_ml: this.waterTotal(waterByDay.get(day)),
+      }));
+
+    const days =
+      view === 'day'
+        ? dataDays.map(day =>
+            this.logDayOf(day.food_day, day.entries, day.water_ml, day.status),
+          )
+        : [];
     return {
       from,
       to,
       entries: [],
       water: [],
       days,
-      averages,
+      averages:
+        view === 'day'
+          ? days.map(dayAverage)
+          : periodAverages({from, to}, view, this.rules.today(), dataDays),
       next_cursor: null,
     };
-  }
-
-  private periodAverage(
-    period: Period,
-    foodDays: readonly string[],
-    waterDays: readonly string[],
-    foodByDay: ReadonlyMap<string, LogEntry[]>,
-    waterByDay: ReadonlyMap<string, number[]>,
-  ): PeriodAverage {
-    const dayTotals = new Map<
-      string,
-      ReturnType<typeof sumNutrients>['nutrients']
-    >();
-    for (const day of foodDays) {
-      const entries = foodByDay.get(day) ?? [];
-      const sum = sumNutrients(
-        entries.map(entry => ({name: entry.name, nutrients: entry.nutrients})),
-      );
-      dayTotals.set(day, sum.nutrients);
-    }
-
-    const average = unknownNutrients();
-    const daysUsed: PeriodAverage['days_used'] = {};
-    const incomplete: PeriodAverage['incomplete'] = [];
-    for (const nutrient of NUTRIENT_KEYS) {
-      const missingDays: string[] = [];
-      let knownSum = 0;
-      let knownDays = 0;
-      for (const day of foodDays) {
-        const entries = foodByDay.get(day) ?? [];
-        if (entries.some(entry => entry.nutrients[nutrient] === null)) {
-          missingDays.push(day);
-        }
-        const total = dayTotals.get(day)?.[nutrient];
-        if (total !== null && total !== undefined) {
-          knownSum += total;
-          knownDays++;
-        }
-      }
-      average[nutrient] = knownDays === 0 ? null : round3(knownSum / knownDays);
-      daysUsed[nutrient] = knownDays;
-      if (missingDays.length > 0) {
-        incomplete.push({nutrient, days: missingDays});
-      }
-    }
-
-    const micros = new Map<string, {sum: number; days: number}>();
-    for (const day of foodDays) {
-      const values = dayTotals.get(day)?.micros ?? {};
-      for (const [key, value] of Object.entries(values)) {
-        const current = micros.get(key) ?? {sum: 0, days: 0};
-        current.sum += value;
-        current.days++;
-        micros.set(key, current);
-      }
-    }
-    for (const [key, value] of [...micros.entries()].sort((a, b) =>
-      compareText(a[0], b[0]),
-    )) {
-      average.micros[key] = round3(value.sum / value.days);
-      daysUsed[key] = value.days;
-    }
-
-    let waterSum = 0;
-    for (const day of waterDays) {
-      for (const ml of waterByDay.get(day) ?? []) waterSum += ml;
-    }
-    return {
-      from: period.from,
-      to: period.to,
-      days_with_food: foodDays.length,
-      average,
-      days_used: daysUsed,
-      incomplete,
-      water_ml:
-        waterDays.length === 0 ? null : round3(waterSum / waterDays.length),
-      days_with_water: waterDays.length,
-    };
-  }
-
-  private periodsFor(
-    from: string,
-    to: string,
-    view: 'day' | 'week' | 'month',
-  ): Period[] {
-    const periods: Period[] = [];
-    if (view === 'day') {
-      let cursor = from;
-      while (cursor <= to) {
-        periods.push({from: cursor, to: cursor});
-        cursor = addDays(cursor, 1);
-      }
-      return periods;
-    }
-    if (view === 'week') {
-      let cursor = startOfWeek(from);
-      while (cursor <= to) {
-        periods.push({
-          from: laterDay(cursor, from),
-          to: earlierDay(addDays(cursor, 6), to),
-        });
-        cursor = addDays(cursor, 7);
-      }
-      return periods;
-    }
-    let cursor = startOfMonth(from);
-    while (cursor <= to) {
-      periods.push({
-        from: laterDay(cursor, from),
-        to: earlierDay(endOfMonth(cursor), to),
-      });
-      cursor = nextMonth(cursor);
-    }
-    return periods;
   }
 
   private validateRange(from: string, to: string): void {
@@ -573,11 +430,11 @@ export class SqliteHistoryService implements HistoryService {
         `from (${from}) is after to (${to}). Send from on or before to.`,
       );
     }
-    const dayCount = Math.round((dayMs(to) - dayMs(from)) / DAY_MS) + 1;
-    if (dayCount > 366) {
+    const length = dayCount(from, to);
+    if (length > 366) {
       throw new CrumbError(
         'invalid_input',
-        `The range is ${dayCount} days. Send at most 366 days.`,
+        `The range is ${length} days. Send at most 366 days.`,
       );
     }
   }
@@ -648,7 +505,12 @@ export class SqliteHistoryService implements HistoryService {
     return round3(sum);
   }
 
-  private waterOnlyDays(from: string, to: string): string[] {
+  /** The days with water or a status that have no food. */
+  private daysWithoutFood(
+    from: string,
+    to: string,
+    statuses: ReadonlyMap<string, DayStatus>,
+  ): string[] {
     const foodRows = this.db
       .prepare(
         `SELECT DISTINCT food_day FROM log_entries
@@ -662,9 +524,10 @@ export class SqliteHistoryService implements HistoryService {
       )
       .all(from, to) as Array<{food_day: string}>;
     const foodDays = new Set(foodRows.map(row => row.food_day));
-    return waterRows
-      .map(row => row.food_day)
-      .filter(day => !foodDays.has(day))
-      .sort(compareText);
+    const others = new Set([
+      ...waterRows.map(row => row.food_day),
+      ...statuses.keys(),
+    ]);
+    return [...others].filter(day => !foodDays.has(day)).sort(compareText);
   }
 }
