@@ -1,5 +1,7 @@
 /** @fileoverview The finished services that the flow methods join. */
 import type {SourceService} from '../contracts/catalog.ts';
+import type {DayStatusService} from '../contracts/days.ts';
+import type {MetricsService} from '../contracts/metrics.ts';
 import type {ImageService} from '../contracts/images.ts';
 import type {ImportIds} from '../contracts/import_log.ts';
 import type {SettingsService} from '../contracts/settings.ts';
@@ -40,6 +42,9 @@ export interface CrumbDeps {
   readonly repeatKeys: RepeatKeys;
   readonly goals: GoalService;
   readonly history: HistoryService;
+  /** The status of food days. */
+  readonly days: DayStatusService;
+  readonly metrics: MetricsService;
   readonly sources: SourceService;
   readonly settings: SettingsService;
   /** Finds and records imported entry IDs. */

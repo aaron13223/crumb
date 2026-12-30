@@ -24,11 +24,17 @@ import {
   logFoodOutputSchema,
   logWaterInputSchema,
   logWaterOutputSchema,
+  setDayInputSchema,
+  setDayOutputSchema,
   setGoalInputSchema,
   setGoalOutputSchema,
   updateEntryInputSchema,
   updateEntryOutputSchema,
 } from '../schemas/log.ts';
+import {
+  getMetricsInputSchema,
+  getMetricsOutputSchema,
+} from '../schemas/metrics.ts';
 import {
   saveMealInputSchema,
   savedMealSchema,
@@ -209,10 +215,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: 'Get log',
     description:
       'Read the food log for one day or a date range. The default for from is today. The default for to is the from date. ' +
-      'The view entries shows a list of entries. The views day, week and month show averages for the days with food. ' +
+      'The view entries lists entries. day shows daily totals. week and month show averages without today and incomplete days. ' +
       'You can filter entries by meal, food_key or text. Set include_deleted to true to see deleted entries. ' +
-      'The result has entries, water, day summaries and averages. A filter does not change the day summaries. Notes show the missing values. ' +
-      'If there are more entries, the result has next_cursor. Send it as cursor to get the next page. For one item or a list of saved items, use get_item.',
+      'The result has entries, water, day summaries and averages. A filter does not change them. total.missing names missing values. ' +
+      'If there are more entries, send next_cursor as cursor. For saved items, use get_item.',
     inputSchema: strictSchema(getLogInputSchema),
     outputSchema: getLogOutputSchema,
     annotations: {
@@ -222,6 +228,25 @@ export const TOOLS: readonly ToolDefinition[] = [
       openWorldHint: false,
     },
     invoke: (crumb, input) => crumb.getLog(input),
+  }),
+  defineTool({
+    name: 'get_metrics',
+    title: 'Get metrics',
+    description:
+      'Get means, trends, goal results and top foods of a period. The default is the last 7 finished days. ' +
+      'Today and incomplete days do not count. A fast counts as 0. ' +
+      'at_least is a true minimum. ' +
+      'group_by gives means by day, week, month, weekday or meal. food gives the largest sources of one nutrient. ' +
+      'Tell the user if too_few_days is true.',
+    inputSchema: strictSchema(getMetricsInputSchema),
+    outputSchema: getMetricsOutputSchema,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    invoke: (crumb, input) => crumb.getMetrics(input),
   }),
   defineTool({
     name: 'save_food',
@@ -304,10 +329,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'set_goal',
     title: 'Set goal',
     description:
-      'Set daily goals for kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg and water_ml. ' +
-      'Each goal has a metric, a kind (target, minimum or maximum), an amount and a start_date. The default start_date is today. To stop a goal, send amount null. ' +
+      'Set or read the daily goals. An empty call reads them. ' +
+      'Each goal has a metric, a kind (target, minimum, maximum or range), an amount and a start_date. For a range, amount is the minimum and amount_max is the maximum. ' +
+      'The default start_date is today. To stop a goal, send amount null. ' +
       'A goal with the same metric and start_date replaces the earlier goal. A day uses the newest goal that started on or before it. Thus old days do not change. ' +
-      'The result shows the goals of today. To compare a day with its goals, use get_log. A goal does not log food.',
+      'The result shows the goals of today and all dated goals. For goal results, use get_metrics.',
     inputSchema: strictSchema(setGoalInputSchema),
     outputSchema: setGoalOutputSchema,
     annotations: {
@@ -317,6 +343,23 @@ export const TOOLS: readonly ToolDefinition[] = [
       openWorldHint: false,
     },
     invoke: (crumb, input) => crumb.setGoal(input),
+  }),
+  defineTool({
+    name: 'set_day',
+    title: 'Set day',
+    description:
+      'Set or clear the status of a food day. Set it only if the user states it. ' +
+      'complete: all food is in the log. incomplete: averages leave the day out. ' +
+      'fast: no food that day. fast is only for a day without food, complete only for a day with food.',
+    inputSchema: strictSchema(setDayInputSchema),
+    outputSchema: setDayOutputSchema,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    invoke: (crumb, input) => crumb.setDay(input),
   }),
   defineTool({
     name: 'save_settings',

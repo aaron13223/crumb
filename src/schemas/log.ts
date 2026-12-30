@@ -60,21 +60,39 @@ export const GOAL_METRICS = [
   'protein_g',
   'carbs_g',
   'fat_g',
+  'saturated_fat_g',
   'fibre_g',
   'sugar_g',
   'sodium_mg',
+  'potassium_mg',
   'water_ml',
 ] as const;
+
+/** Values of: goal kinds. */
+export const GOAL_KINDS = ['target', 'minimum', 'maximum', 'range'] as const;
+
+/** Values of: day status. A day without a status has `null`. */
+export const DAY_STATUSES = ['complete', 'incomplete', 'fast'] as const;
+
+/** Schema of: day status. */
+export const dayStatusSchema = z.enum(DAY_STATUSES);
 
 /** Schema of: goal. */
 export const goalSchema = z.object({
   metric: z.enum(GOAL_METRICS),
-  kind: z.enum(['target', 'minimum', 'maximum']),
+  kind: z.enum(GOAL_KINDS),
   amount: z
     .number()
     .nonnegative()
     .nullable()
-    .describe('null ends the goal from start_date on.'),
+    .describe(
+      'For a range, the minimum. null ends the goal from start_date on.',
+    ),
+  amount_max: z
+    .number()
+    .nonnegative()
+    .optional()
+    .describe('Only for a range: the maximum.'),
   start_date: foodDaySchema,
 });
 
@@ -82,14 +100,19 @@ export const goalSchema = z.object({
 export const setGoalInputSchema = z.object({
   goals: z
     .array(goalSchema.extend({start_date: foodDaySchema.optional()}))
-    .min(1)
-    .max(8)
-    .describe('Without start_date a goal starts today.'),
+    .max(10)
+    .optional()
+    .describe(
+      'Without start_date a goal starts today. Leave out to read the goals.',
+    ),
 });
 
 /** Schema of: set goal output. */
 export const setGoalOutputSchema = z.object({
   goals: z.array(goalSchema).describe('All goals that are active today.'),
+  history: z
+    .array(goalSchema)
+    .describe('Each stored goal, by metric and start_date.'),
 });
 
 /** Schema of: day summary. */
@@ -99,6 +122,7 @@ export const daySummarySchema = z.object({
   total: nutritionSumSchema,
   water_ml: z.number().nullable().describe('null = no water logged.'),
   goals: z.array(goalSchema).describe('The goals of this day.'),
+  status: dayStatusSchema.nullable().describe('null = not stated.'),
 });
 
 /** One meal subtotal of a food day. */
@@ -287,6 +311,23 @@ export const copyEntriesOutputSchema = z.object({
   day: daySummarySchema,
 });
 
+/** Schema of: set day input. */
+export const setDayInputSchema = z.object({
+  food_day: foodDaySchema,
+  status: dayStatusSchema
+    .nullable()
+    .describe(
+      'fast: no food. incomplete: food is missing from the log. null clears.',
+    ),
+});
+
+/** Schema of: set day output. */
+export const setDayOutputSchema = z.object({
+  food_day: foodDaySchema,
+  status: dayStatusSchema.nullable().describe('The status that applies now.'),
+  entry_count: z.int(),
+});
+
 /** Schema of: get log input. */
 export const getLogInputSchema = z.object({
   from: foodDaySchema.optional().describe('Default: today.'),
@@ -309,9 +350,12 @@ export const periodAverageSchema = z.object({
   to: foodDaySchema,
   days_with_food: z.int(),
   average: nutrientsSchema.describe('Over the days with food logged only.'),
+  days_used: z
+    .record(z.string(), z.int().nonnegative())
+    .describe('For each nutrient: the number of days in its average.'),
   incomplete: z
     .array(z.object({nutrient: z.string(), days: z.array(foodDaySchema)}))
-    .describe('Days with missing values. The average is then a minimum.'),
+    .describe('Days with missing values for a nutrient.'),
   water_ml: z.number().nullable().describe('Average of days with water.'),
   days_with_water: z.int(),
 });
@@ -337,6 +381,14 @@ export type WaterEntry = z.infer<typeof waterEntrySchema>;
 export type GoalMetric = (typeof GOAL_METRICS)[number];
 /** Type of: goal. */
 export type Goal = z.infer<typeof goalSchema>;
+/** Type of: goal kind. */
+export type GoalKind = (typeof GOAL_KINDS)[number];
+/** Type of: day status. */
+export type DayStatus = (typeof DAY_STATUSES)[number];
+/** Type of: set day input. */
+export type SetDayInput = z.infer<typeof setDayInputSchema>;
+/** Type of: set day output. */
+export type SetDayOutput = z.infer<typeof setDayOutputSchema>;
 /** Type of: set goal input. */
 export type SetGoalInput = z.infer<typeof setGoalInputSchema>;
 /** Type of: set goal output. */

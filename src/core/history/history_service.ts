@@ -11,6 +11,7 @@ import type {
   PeriodAverage,
   WaterEntry,
 } from '../../schemas/log.ts';
+import type {DayStatusService} from '../contracts/days.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules, GoalService, HistoryService} from '../contracts/log.ts';
 import {sumNutrients, unknownNutrients} from '../nutrition/nutrients.ts';
@@ -221,15 +222,18 @@ export class SqliteHistoryService implements HistoryService {
   private readonly db: Database.Database;
   private readonly goals: GoalService;
   private readonly rules: DayRules;
+  private readonly days: DayStatusService;
 
   constructor(options: {
     db: Database.Database;
     goals: GoalService;
     rules: DayRules;
+    days: DayStatusService;
   }) {
     this.db = options.db;
     this.goals = options.goals;
     this.rules = options.rules;
+    this.days = options.days;
   }
 
   day(foodDay: string): DaySummary {
@@ -252,6 +256,7 @@ export class SqliteHistoryService implements HistoryService {
       ),
       water_ml: waterMl,
       goals: this.goals.forDay(foodDay),
+      status: this.days.get(foodDay),
     };
   }
 
@@ -461,6 +466,7 @@ export class SqliteHistoryService implements HistoryService {
     }
 
     const average = unknownNutrients();
+    const daysUsed: PeriodAverage['days_used'] = {};
     const incomplete: PeriodAverage['incomplete'] = [];
     for (const nutrient of NUTRIENT_KEYS) {
       const missingDays: string[] = [];
@@ -478,6 +484,7 @@ export class SqliteHistoryService implements HistoryService {
         }
       }
       average[nutrient] = knownDays === 0 ? null : round3(knownSum / knownDays);
+      daysUsed[nutrient] = knownDays;
       if (missingDays.length > 0) {
         incomplete.push({nutrient, days: missingDays});
       }
@@ -497,6 +504,7 @@ export class SqliteHistoryService implements HistoryService {
       compareText(a[0], b[0]),
     )) {
       average.micros[key] = round3(value.sum / value.days);
+      daysUsed[key] = value.days;
     }
 
     let waterSum = 0;
@@ -508,6 +516,7 @@ export class SqliteHistoryService implements HistoryService {
       to: period.to,
       days_with_food: foodDays.length,
       average,
+      days_used: daysUsed,
       incomplete,
       water_ml:
         waterDays.length === 0 ? null : round3(waterSum / waterDays.length),

@@ -9,6 +9,7 @@ import type {
   ImportLogInput,
   ImportLogOutput,
 } from '../../schemas/import_log.ts';
+import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
 import type {NewImage} from './images.ts';
 import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {
@@ -27,6 +28,8 @@ import type {
   LogFoodOutput,
   LogWaterInput,
   LogWaterOutput,
+  SetDayInput,
+  SetDayOutput,
   SetGoalInput,
   SetGoalOutput,
   UpdateEntryInput,
@@ -61,6 +64,9 @@ export interface Crumb {
   saveMeal(input: SaveMealInput): SavedMeal;
   saveMenuItem(input: SaveMenuItemInput): MenuItem;
   setGoal(input: SetGoalInput): SetGoalOutput;
+  getGoals(): SetGoalOutput;
+  setDay(input: SetDayInput): SetDayOutput;
+  getMetrics(input: GetMetricsInput): GetMetricsOutput;
   getSettings(): UserSettings;
   saveSettings(input: SaveSettingsInput): UserSettings;
   deleteItem(input: DeleteItemInput): RemoveOutput;

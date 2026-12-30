@@ -18,11 +18,13 @@ const NAMES = [
   'update_entry',
   'copy_entries',
   'get_log',
+  'get_metrics',
   'save_food',
   'save_recipe',
   'save_meal',
   'save_menu_item',
   'set_goal',
+  'set_day',
   'save_settings',
   'delete_item',
   'restore_item',
@@ -36,7 +38,7 @@ function descriptionOf(name: string): string {
 }
 
 describe('tool table', () => {
-  it('has exactly the 16 required tools with all hints set', () => {
+  it('has exactly the 18 required tools with all hints set', () => {
     expect(TOOLS.map(tool => tool.name)).toEqual(NAMES);
     expect(TOOLS.map(tool => tool.name)).not.toContain('import_log');
     for (const tool of TOOLS) {
@@ -194,6 +196,17 @@ describe('refined schemas through the MCP SDK', () => {
       await client.close();
       await server.close();
     }
+  });
+
+  it('advertises no descriptions in output schemas and keeps them in input', () => {
+    const described = z.object({
+      list: z.array(z.string().describe('Item.')).describe('List.'),
+      nested: z.object({a: z.object({b: z.int()}).describe('A.')}),
+    });
+    const json = advertisedOutputSchema(described)['~standard'].jsonSchema;
+    const options = {target: 'draft-2020-12'} as const;
+    expect(JSON.stringify(json.output(options))).not.toContain('description');
+    expect(JSON.stringify(json.input(options))).toContain('description');
   });
 
   it('keeps the full output validation when advertising a compact summary', async () => {

@@ -16,7 +16,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
 
 describe('migrate', () => {
   it.each([
-    ['main', 5],
+    ['main', 6],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -26,7 +26,7 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(5);
+    expect(newestVersion('main')).toBe(6);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
   });
@@ -54,8 +54,8 @@ describe('migrate', () => {
         now,
         now,
       );
-      expect(migrate(db, 'main')).toBe(3);
-      expect(db.pragma('user_version', {simple: true})).toBe(5);
+      expect(migrate(db, 'main')).toBe(4);
+      expect(db.pragma('user_version', {simple: true})).toBe(6);
       const row = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000001') as Record<string, unknown>;
@@ -102,12 +102,86 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(migrate(db, 'main')).toBe(2);
-      expect(db.pragma('user_version', {simple: true})).toBe(5);
+      expect(migrate(db, 'main')).toBe(3);
+      expect(db.pragma('user_version', {simple: true})).toBe(6);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
       expect(after).toEqual(before);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('migrates version 5 goals to the new table and keeps all rows', () => {
+    const db = new Database(':memory:');
+    try {
+      db.pragma('foreign_keys = ON');
+      const dir = path.join(MIGRATIONS, 'main');
+      const old = fs.readdirSync(dir).sort().slice(0, 5);
+      for (const file of old) {
+        db.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
+      }
+      db.pragma('user_version = 5');
+      const insert = db.prepare(
+        'INSERT INTO goals (metric, start_date, kind, amount) VALUES (?, ?, ?, ?)',
+      );
+      insert.run('kcal', '2026-12-01', 'target', 2000.5);
+      insert.run('kcal', '2026-12-20', 'target', null);
+      insert.run('protein_g', '2026-12-01', 'minimum', 0);
+      insert.run('sodium_mg', '2027-01-05', 'maximum', 2300);
+      insert.run('water_ml', '2026-12-01', 'minimum', null);
+      const select = db.prepare(
+        'SELECT metric, start_date, kind, amount FROM goals ORDER BY metric, start_date',
+      );
+      const before = select.all();
+
+      expect(migrate(db, 'main')).toBe(1);
+      expect(db.pragma('user_version', {simple: true})).toBe(6);
+      expect(select.all()).toEqual(before);
+      expect(
+        db.prepare('SELECT COUNT(amount_max) AS n FROM goals').get(),
+      ).toEqual({n: 0});
+      expect(
+        db
+          .prepare("SELECT name FROM sqlite_master WHERE name = 'goals_new'")
+          .all(),
+      ).toEqual([]);
+      expect(() => insert.run('kcal', '2026-12-01', 'target', 1)).toThrow(
+        /UNIQUE/,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks goal ranges, the new metrics and day statuses', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db, 'main');
+      const goal = db.prepare(
+        'INSERT INTO goals (metric, start_date, kind, amount, amount_max) VALUES (?, ?, ?, ?, ?)',
+      );
+      goal.run('saturated_fat_g', '2026-12-01', 'maximum', 20, null);
+      goal.run('potassium_mg', '2026-12-01', 'range', 3000, 4000);
+      goal.run('potassium_mg', '2026-12-20', 'range', null, null);
+      for (const [kind, amount, max] of [
+        ['range', 100, null],
+        ['range', 100, 100],
+        ['range', null, 100],
+        ['target', 100, 200],
+      ] as const) {
+        expect(() => goal.run('kcal', '2026-12-01', kind, amount, max)).toThrow(
+          /CHECK/,
+        );
+      }
+      const day = db.prepare(
+        'INSERT INTO day_status (food_day, status, updated_at) VALUES (?, ?, ?)',
+      );
+      const now = '2026-12-27T08:00:00.000Z';
+      day.run('2026-12-26', 'fast', now);
+      expect(() => day.run('2026-12-25', 'skipped', now)).toThrow(/CHECK/);
+      expect(() => day.run('yesterday', 'fast', now)).toThrow(/CHECK/);
     } finally {
       db.close();
     }
@@ -193,8 +267,8 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');
-      expect(migrate(db, 'main')).toBe(1);
-      expect(db.pragma('user_version', {simple: true})).toBe(5);
+      expect(migrate(db, 'main')).toBe(2);
+      expect(db.pragma('user_version', {simple: true})).toBe(6);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');

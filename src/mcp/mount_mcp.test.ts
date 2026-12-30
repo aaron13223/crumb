@@ -50,11 +50,13 @@ const TOOL_NAMES = [
   'update_entry',
   'copy_entries',
   'get_log',
+  'get_metrics',
   'save_food',
   'save_recipe',
   'save_meal',
   'save_menu_item',
   'set_goal',
+  'set_day',
   'save_settings',
   'delete_item',
   'restore_item',
@@ -115,6 +117,7 @@ function daySummary(): DaySummary {
     total: {nutrients: nutrients({kcal: 110}), missing: []},
     water_ml: 250,
     goals: [],
+    status: null,
   };
 }
 
@@ -261,6 +264,7 @@ type CrumbOutputs = {
 
 const REST_ONLY_METHODS: readonly CrumbMethod[] = [
   'getSettings',
+  'getGoals',
   'importLog',
   'addImage',
   'getImage',
@@ -327,7 +331,24 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   } satisfies SaveRecipeOutput,
   saveMeal: savedMeal(),
   saveMenuItem: menuItem(),
-  setGoal: {goals: [goal()]} satisfies SetGoalOutput,
+  setGoal: {goals: [goal()], history: [goal()]} satisfies SetGoalOutput,
+  getGoals: {goals: [goal()], history: [goal()]},
+  setDay: {food_day: '2026-12-26', status: 'complete', entry_count: 1},
+  getMetrics: {
+    from: '2026-12-20',
+    to: '2026-12-26',
+    days: {
+      in_period: 7,
+      counted: 0,
+      water_counted: 0,
+      left_out: [],
+      check_days: [],
+    },
+    previous: null,
+    nutrients: [],
+    groups: [],
+    foods: null,
+  },
   getSettings: DEFAULT_USER_SETTINGS,
   saveSettings: DEFAULT_USER_SETTINGS,
   deleteItem: removeOutput(true),
@@ -411,6 +432,18 @@ class FakeCrumb implements Crumb {
 
   setGoal(input: Parameters<Crumb['setGoal']>[0]) {
     return this.run('setGoal', input, DEFAULT_OUTPUTS.setGoal);
+  }
+
+  getGoals() {
+    return this.run('getGoals', {}, DEFAULT_OUTPUTS.getGoals);
+  }
+
+  setDay(input: Parameters<Crumb['setDay']>[0]) {
+    return this.run('setDay', input, DEFAULT_OUTPUTS.setDay);
+  }
+
+  getMetrics(input: Parameters<Crumb['getMetrics']>[0]) {
+    return this.run('getMetrics', input, DEFAULT_OUTPUTS.getMetrics);
   }
 
   getSettings() {
@@ -499,6 +532,11 @@ const TOOL_CALLS: readonly ToolCall[] = [
   },
   {name: 'get_log', method: 'getLog', input: {from: '2026-12-27'}},
   {
+    name: 'get_metrics',
+    method: 'getMetrics',
+    input: {nutrients: ['kcal'], compare: 'previous'},
+  },
+  {
     name: 'save_food',
     method: 'saveFood',
     input: {
@@ -556,6 +594,11 @@ const TOOL_CALLS: readonly ToolCall[] = [
     },
   },
   {
+    name: 'set_day',
+    method: 'setDay',
+    input: {food_day: '2026-12-26', status: 'complete'},
+  },
+  {
     name: 'save_settings',
     method: 'saveSettings',
     input: {day_start: '01:00'},
@@ -609,6 +652,18 @@ const EXPECTED_HINTS: Record<string, Record<string, boolean>> = {
   get_log: {
     readOnlyHint: true,
     destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  get_metrics: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  set_day: {
+    readOnlyHint: false,
+    destructiveHint: true,
     idempotentHint: true,
     openWorldHint: false,
   },
@@ -724,7 +779,7 @@ function toolNamed(list: ToolList, name: string) {
 }
 
 describe('tools/list', () => {
-  it('shows all 16 tools with schemas and hints under 60 KB', async () => {
+  it('shows all 18 tools with schemas and hints under 60 KB', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);
@@ -844,7 +899,7 @@ describe('tools/list', () => {
 });
 
 describe('tool calls', () => {
-  it('calls each of the 16 tools once with structuredContent and JSON text', async () => {
+  it('calls each of the 18 tools once with structuredContent and JSON text', async () => {
     const fake = new FakeCrumb();
     const {app, writeToken} = makeApp(fake);
     const client = await connect(app, writeToken);

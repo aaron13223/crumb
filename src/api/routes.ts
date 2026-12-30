@@ -10,6 +10,7 @@ import * as imageSchemas from '../schemas/images.ts';
 import * as importSchemas from '../schemas/import_log.ts';
 import * as itemSchemas from '../schemas/items.ts';
 import * as logSchemas from '../schemas/log.ts';
+import * as metricsSchemas from '../schemas/metrics.ts';
 import * as recipeSchemas from '../schemas/recipes.ts';
 import * as restaurantSchemas from '../schemas/restaurants.ts';
 import * as settingsSchemas from '../schemas/settings.ts';
@@ -77,6 +78,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     saveMenuItem: named('SaveMenuItemInput', api.body.saveMenuItem),
     setGoal: named('SetGoalInput', api.body.setGoal),
     saveSettings: named('SaveSettingsInput', api.body.saveSettings),
+    setDay: named('SetDayBody', api.body.setDay),
   };
   const output = {
     searchFood: named('SearchFoodOutput', foodSchemas.searchFoodOutputSchema),
@@ -95,6 +97,11 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     settings: named('Settings', settingsSchemas.settingsSchema),
     remove: named('RemoveOutput', itemSchemas.removeOutputSchema),
     sources: named('ListSourcesOutput', sourceSchemas.listSourcesOutputSchema),
+    setDay: named('SetDayOutput', logSchemas.setDayOutputSchema),
+    getMetrics: named(
+      'GetMetricsOutput',
+      metricsSchemas.getMetricsOutputSchema,
+    ),
   };
   const errorSchema = named(
     'ErrorResponse',
@@ -114,6 +121,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     importSchemas,
     itemSchemas,
     logSchemas,
+    metricsSchemas,
     recipeSchemas,
     restaurantSchemas,
     settingsSchemas,
@@ -145,6 +153,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   const itemIdParam = z.object({id: itemSchemas.itemIdSchema});
   const foodIdParam = z.object({id: commonSchemas.foodKeySchema});
   const logIdParam = z.object({id: logSchemas.logIdSchema});
+  const dayParam = z.object({food_day: commonSchemas.foodDaySchema});
 
   const searchRoute = createRoute({
     method: 'get',
@@ -432,6 +441,49 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   });
   app.openapi(setGoalRoute, c =>
     runApi(c, () => crumb.setGoal(c.req.valid('json'))),
+  );
+
+  const getGoalsRoute = createRoute({
+    method: 'get',
+    path: '/api/goals',
+    summary: 'Read the goals',
+    responses: {
+      200: okResponse(output.setGoal, 'The goals of today and all goals.'),
+      ...commonErrors,
+    },
+  });
+  app.openapi(getGoalsRoute, c => runApi(c, () => crumb.getGoals()));
+
+  const setDayRoute = createRoute({
+    method: 'put',
+    path: '/api/days/{food_day}',
+    summary: 'Set the status of a food day',
+    middleware: [writeGuard, jsonBodyGuard],
+    request: {params: dayParam, body: jsonBody(body.setDay)},
+    responses: {
+      200: okResponse(output.setDay, 'The day.'),
+      ...writeErrors,
+    },
+  });
+  app.openapi(setDayRoute, c => {
+    const params = c.req.valid('param');
+    return runApi(c, () =>
+      crumb.setDay({...c.req.valid('json'), food_day: params.food_day}),
+    );
+  });
+
+  const getMetricsRoute = createRoute({
+    method: 'get',
+    path: '/api/metrics',
+    summary: 'Read the metrics of a period',
+    request: {query: api.query.metrics},
+    responses: {
+      200: okResponse(output.getMetrics, 'The metrics.'),
+      ...commonErrors,
+    },
+  });
+  app.openapi(getMetricsRoute, c =>
+    runApi(c, () => crumb.getMetrics(c.req.valid('query'))),
   );
 
   const getSettingsRoute = createRoute({

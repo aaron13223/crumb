@@ -5,6 +5,7 @@ import type {Crumb} from '../contracts/crumb.ts';
 import type {PortionService, Synonyms} from '../contracts/food_lookup.ts';
 import type {Clock, Settings} from '../contracts/platform.ts';
 import {ClockDayRules} from '../day/day_rules.ts';
+import {SqliteDayStatusService} from '../days/day_status_service.ts';
 import {SqliteFoodService} from '../foods/food_service.ts';
 import {SqliteGoalService} from '../goals/goal_service.ts';
 import {SqliteHistoryService} from '../history/history_service.ts';
@@ -13,6 +14,7 @@ import {SqliteImportIds} from '../log/import_ids.ts';
 import {SqliteLogService} from '../log/log_service.ts';
 import {SqliteRepeatKeys} from '../log/repeat_keys.ts';
 import {SqliteSavedMealService} from '../meals/saved_meal_service.ts';
+import {SqliteMetricsService} from '../metrics/metrics_service.ts';
 import {
   RulePortionService,
   loadPortionRules,
@@ -102,7 +104,9 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
   const water = new SqliteWaterService(main, clock, settings);
   const repeatKeys = new SqliteRepeatKeys(main, clock);
   const goals = new SqliteGoalService(main);
-  const history = new SqliteHistoryService({db: main, goals, rules});
+  const days = new SqliteDayStatusService({db: main, clock, rules});
+  const history = new SqliteHistoryService({db: main, goals, rules, days});
+  const metrics = new SqliteMetricsService({db: main, goals, rules, days});
   const importIds = new SqliteImportIds(main, clock);
   const images = new SqliteImageService(main, clock);
   const deps: CrumbDeps = {
@@ -120,6 +124,8 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     repeatKeys,
     goals,
     history,
+    days,
+    metrics,
     sources: new CatalogSourceService(catalog),
     settings: userSettings,
     importIds,

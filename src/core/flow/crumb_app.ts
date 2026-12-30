@@ -25,6 +25,8 @@ import type {
   LogFoodOutput,
   LogWaterInput,
   LogWaterOutput,
+  SetDayInput,
+  SetDayOutput,
   SetGoalInput,
   SetGoalOutput,
   UpdateEntryInput,
@@ -36,6 +38,7 @@ import type {
   SaveRecipeInput,
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
+import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
 import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
 import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
@@ -44,7 +47,8 @@ import type {Crumb} from '../contracts/crumb.ts';
 import type {NewImage} from '../contracts/images.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
-import {setGoal} from './goals.ts';
+import {getMetrics} from './get_metrics.ts';
+import {getGoals, setGoal} from './goals.ts';
 import {fillImages} from './image_links.ts';
 import {importLog} from './import_log.ts';
 import {deleteItem, getItem, restoreItem} from './items.ts';
@@ -55,6 +59,7 @@ import {
   saveMeal as saveMealItem,
   saveRecipe as saveRecipeItem,
 } from './save_items.ts';
+import {setDay} from './set_day.ts';
 import {updateEntry} from './update_entry.ts';
 
 /** The whole application, joining the finished core services. */
@@ -116,6 +121,18 @@ export class CrumbApp implements Crumb {
 
   setGoal(input: SetGoalInput): SetGoalOutput {
     return setGoal(this.deps, input);
+  }
+
+  getGoals(): SetGoalOutput {
+    return getGoals(this.deps);
+  }
+
+  setDay(input: SetDayInput): SetDayOutput {
+    return setDay(this.deps, input);
+  }
+
+  getMetrics(input: GetMetricsInput): GetMetricsOutput {
+    return getMetrics(this.deps, input);
   }
 
   getSettings(): UserSettings {

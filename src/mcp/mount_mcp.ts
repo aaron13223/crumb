@@ -14,7 +14,7 @@ import {VERSION} from '../version.ts';
 
 const SERVER_INSTRUCTIONS =
   'Crumb is a self-hosted food log. Find foods with search_food, log them with log_food, and log plain water only with log_water. ' +
-  'Read days with get_log. Send food_day, eaten_at and meal if you know them. The answer shows the values that Crumb assumed. null means not known. ' +
+  'Read days with get_log, and use get_metrics for a period. Send food_day, eaten_at and meal if you know them. The answer shows the values that Crumb assumed. null means not known. ' +
   'A tool error explains how to correct the call.';
 
 function isTokenInfo(value: unknown): value is TokenInfo {

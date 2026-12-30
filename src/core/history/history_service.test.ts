@@ -7,6 +7,7 @@ import {
   nutrients,
 } from '../../../tests/fixtures/core.ts';
 import {ClockDayRules} from '../day/day_rules.ts';
+import {SqliteDayStatusService} from '../days/day_status_service.ts';
 import {newId} from '../db/ids.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {GoalService, NewLogEntry} from '../contracts/log.ts';
@@ -115,7 +116,12 @@ function setup(): {
     clock,
     goals,
     foodLog: new SqliteLogService(db, clock),
-    history: new SqliteHistoryService({db, goals, rules}),
+    history: new SqliteHistoryService({
+      db,
+      goals,
+      rules,
+      days: new SqliteDayStatusService({db, clock, rules}),
+    }),
   };
 }
 

@@ -16,9 +16,11 @@ import {
   logIdSchema,
   logItemSchema,
   logWaterInputSchema,
+  setDayInputSchema,
   setGoalInputSchema,
   updateEntryInputSchema,
 } from '../schemas/log.ts';
+import {getMetricsInputSchema} from '../schemas/metrics.ts';
 import {
   ingredientInputSchema,
   saveMealInputSchema,
@@ -122,10 +124,11 @@ export function createApiSchemas() {
       sizes: z.array(menuSize).min(1).max(30),
     })
     .strict();
-  const strictGoal = setGoalInputSchema.shape.goals.element.strict();
+  const strictGoal = setGoalInputSchema.shape.goals.unwrap().element.strict();
   const setGoal = setGoalInputSchema
-    .safeExtend({goals: z.array(strictGoal).min(1).max(8)})
+    .safeExtend({goals: z.array(strictGoal).max(10).optional()})
     .strict();
+  const setDay = setDayInputSchema.omit({food_day: true}).strict();
   const mealStart = mealStartSchema.strict();
   const saveSettings = saveSettingsInputSchema
     .safeExtend({
@@ -147,6 +150,13 @@ export function createApiSchemas() {
     .pipe(kinds)
     .optional();
 
+  const metricNames = z
+    .string()
+    .describe('Comma list of nutrients, for example kcal,protein_g,water_ml.')
+    .transform(value => value.split(','))
+    .pipe(getMetricsInputSchema.shape.nutrients.unwrap())
+    .optional();
+
   return {
     body: {
       logFood,
@@ -159,6 +169,7 @@ export function createApiSchemas() {
       saveMeal,
       saveMenuItem,
       setGoal,
+      setDay,
       saveSettings,
     },
     query: {
@@ -200,6 +211,16 @@ export function createApiSchemas() {
           ),
           limit: queryNumber(getItemInputSchema.shape.limit),
           offset: queryNumber(getItemInputSchema.shape.offset),
+        })
+        .strict(),
+      metrics: z
+        .object({
+          from: getMetricsInputSchema.shape.from,
+          to: getMetricsInputSchema.shape.to,
+          nutrients: metricNames,
+          group_by: getMetricsInputSchema.shape.group_by,
+          compare: getMetricsInputSchema.shape.compare,
+          limit: queryNumber(getMetricsInputSchema.shape.limit),
         })
         .strict(),
       log: z

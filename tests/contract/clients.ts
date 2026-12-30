@@ -72,6 +72,14 @@ function routeFor(tool: string, args: Record<string, unknown>): Route {
       return {method: 'POST', path: '/api/log/copy'};
     case 'get_log':
       return {method: 'GET', path: '/api/log'};
+    case 'get_metrics':
+      return {method: 'GET', path: '/api/metrics'};
+    case 'set_day':
+      return {
+        method: 'PUT',
+        path: `/api/days/${encodeURIComponent(String(args['food_day']))}`,
+        inPath: ['food_day'],
+      };
     case 'save_food':
       return saveRoute('/api/foods', args);
     case 'save_recipe':

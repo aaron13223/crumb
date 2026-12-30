@@ -8,8 +8,10 @@ interface JsonObject {
 type Json = null | boolean | number | string | Json[] | JsonObject;
 
 const DROP_ON_OUTPUT = new Set([
+  '$schema',
   'additionalProperties',
   'default',
+  'description',
   'exclusiveMinimum',
   'format',
   'maxItems',
@@ -20,6 +22,7 @@ const DROP_ON_OUTPUT = new Set([
   'minimum',
   'pattern',
   'propertyNames',
+  'required',
 ]);
 
 const SUMMARY_DEPTH = 2;
@@ -79,9 +82,6 @@ function summarize(node: Json, depth: number): Json {
     type === 'array' || (Array.isArray(type) && type.includes('array'));
   if (isArray) {
     const out: JsonObject = {type};
-    if (node['description'] !== undefined) {
-      out['description'] = node['description'];
-    }
     if (node['items'] !== undefined) {
       out['items'] = summarize(node['items'], depth + 1);
     }
@@ -89,13 +89,7 @@ function summarize(node: Json, depth: number): Json {
   }
   const isPlainObject =
     type === 'object' || (Array.isArray(type) && type.includes('object'));
-  if (isPlainObject && depth >= SUMMARY_DEPTH) {
-    const out: JsonObject = {type};
-    if (node['description'] !== undefined) {
-      out['description'] = node['description'];
-    }
-    return out;
-  }
+  if (isPlainObject && depth >= SUMMARY_DEPTH) return {type};
   const out: JsonObject = {};
   for (const [key, value] of Object.entries(node)) {
     if (DROP_ON_OUTPUT.has(key)) {

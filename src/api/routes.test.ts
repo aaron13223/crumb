@@ -127,6 +127,7 @@ const DAY_SUMMARY = {
   total: {nutrients: nutrients({kcal: 100}), missing: []},
   water_ml: null,
   goals: [GOAL],
+  status: null,
 } satisfies NonNullable<ReturnType<Crumb['logFood']>['day']>;
 
 const LOG_DAY = {
@@ -318,7 +319,24 @@ const SAVE_RECIPE_OUTPUT = {
 
 const SET_GOAL_OUTPUT = {
   goals: [GOAL],
+  history: [GOAL],
 } satisfies ReturnType<Crumb['setGoal']>;
+
+const METRICS_OUTPUT = {
+  from: '2026-12-20',
+  to: '2026-12-26',
+  days: {
+    in_period: 7,
+    counted: 0,
+    water_counted: 0,
+    left_out: [],
+    check_days: [],
+  },
+  previous: null,
+  nutrients: [],
+  groups: [],
+  foods: null,
+} satisfies ReturnType<Crumb['getMetrics']>;
 
 const REMOVE_OUTPUT = {
   id: 'own:testfood01',
@@ -431,6 +449,21 @@ class FakeCrumb implements Crumb {
   setGoal(input: InputOf<'setGoal'>): ReturnType<Crumb['setGoal']> {
     this.record('setGoal', input);
     return SET_GOAL_OUTPUT;
+  }
+
+  getGoals(): ReturnType<Crumb['getGoals']> {
+    this.record('getGoals', undefined);
+    return SET_GOAL_OUTPUT;
+  }
+
+  setDay(input: InputOf<'setDay'>): ReturnType<Crumb['setDay']> {
+    this.record('setDay', input);
+    return {food_day: '2026-12-26', status: 'fast', entry_count: 0};
+  }
+
+  getMetrics(input: InputOf<'getMetrics'>): ReturnType<Crumb['getMetrics']> {
+    this.record('getMetrics', input);
+    return METRICS_OUTPUT;
   }
 
   getSettings(): ReturnType<Crumb['getSettings']> {
@@ -958,6 +991,41 @@ const ROUTE_TABLE: readonly RouteCase[] = [
     },
   },
   {
+    name: 'GET /api/goals',
+    requestPath: '/api/goals',
+    openApiPath: '/api/goals',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getGoals',
+    expectedInput: undefined,
+  },
+  {
+    name: 'PUT /api/days/{food_day}',
+    requestPath: '/api/days/2026-12-26',
+    openApiPath: '/api/days/{food_day}',
+    method: 'PUT',
+    write: true,
+    body: {status: 'fast'},
+    crumbMethod: 'setDay',
+    expectedInput: {food_day: '2026-12-26', status: 'fast'},
+  },
+  {
+    name: 'GET /api/metrics',
+    requestPath:
+      '/api/metrics?from=2026-12-20&to=2026-12-26&nutrients=kcal,iron_mg&group_by=week&limit=5',
+    openApiPath: '/api/metrics',
+    method: 'GET',
+    write: false,
+    crumbMethod: 'getMetrics',
+    expectedInput: {
+      from: '2026-12-20',
+      to: '2026-12-26',
+      nutrients: ['kcal', 'iron_mg'],
+      group_by: 'week',
+      limit: 5,
+    },
+  },
+  {
     name: 'GET /api/settings',
     requestPath: '/api/settings',
     openApiPath: '/api/settings',
@@ -1059,6 +1127,9 @@ describe('every route', () => {
       'saveMeal',
       'saveMenuItem',
       'setGoal',
+      'getGoals',
+      'setDay',
+      'getMetrics',
       'getSettings',
       'saveSettings',
       'deleteItem',
@@ -1099,7 +1170,7 @@ describe('write routes and read tokens', () => {
   const writeRoutes = ROUTE_TABLE.filter(route => route.write);
 
   it('covers all write routes', () => {
-    expect(writeRoutes).toHaveLength(20);
+    expect(writeRoutes).toHaveLength(21);
   });
 
   for (const route of writeRoutes) {
