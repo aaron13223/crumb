@@ -4,7 +4,11 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
-**Make a backup before you update.** This version changes `main.db`, and 0.8.0 cannot open it after that.
+## [0.9.0] - 2026-12-31
+
+Recipes can have ingredient groups and more links, and a script can import them. Crumb shows which values are only a minimum.
+
+**Make a backup before you update.** This version changes `main.db`, and 0.8.0 cannot open it after that. You do not have to build a new catalog.
 
 ### Added
 
@@ -199,7 +203,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/aaron13223/crumb/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/aaron13223/crumb/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/aaron13223/crumb/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/aaron13223/crumb/compare/v0.6.0...v0.6.1
