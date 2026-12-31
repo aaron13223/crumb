@@ -6,9 +6,6 @@ import type {LearnedNames, PortionService} from '../contracts/food_lookup.ts';
 import {scaleNutrients} from '../nutrition/nutrients.ts';
 import {unknownUnitError} from './food_entries.ts';
 
-/** The flag of a recipe that has an ingredient without a kcal value. */
-const INCOMPLETE = 'incomplete_nutrition';
-
 /** A food or an entry, scaled to a stated kcal. */
 export interface ScaledFood {
   readonly amount: number;
@@ -66,26 +63,22 @@ export function cannotScaleError(name: string, reason: string): CrumbError {
 
 /** The factor from the present kcal to the stated kcal. */
 export function kcalFactor(
-  source: {
-    readonly name: string;
-    readonly kcal: number | null;
-    readonly flags: readonly string[];
-  },
+  source: {readonly name: string; readonly nutrients: Nutrients},
   kcal: number,
 ): number {
-  if (source.kcal === null) {
+  if (source.nutrients.kcal === null) {
     throw cannotScaleError(source.name, 'its kcal value is not known');
   }
-  if (source.kcal === 0) {
+  if (source.nutrients.kcal === 0) {
     throw cannotScaleError(source.name, 'its kcal value is 0');
   }
-  if (source.flags.includes(INCOMPLETE)) {
+  if (source.nutrients.partial?.includes('kcal')) {
     throw cannotScaleError(
       source.name,
       'one of its ingredients has no kcal value',
     );
   }
-  return kcal / source.kcal;
+  return kcal / source.nutrients.kcal;
 }
 
 /** How many times a portion contains the basis of the food. */
@@ -112,10 +105,7 @@ export function scaleFoodToKcal(options: {
   readonly action: 'log' | 'update';
 }): ScaledFood {
   const {food, kcal, words} = options;
-  const factor = kcalFactor(
-    {name: food.name, kcal: food.nutrients.kcal, flags: food.flags},
-    kcal,
-  );
+  const factor = kcalFactor(food, kcal);
   const unit = options.unit ?? (food.basis === 'per_100g' ? 'g' : 'serving');
   const one = options.portions.resolve({
     food,

@@ -64,8 +64,8 @@ This does not change the log.
 ## Update
 
 1. Make a backup first. See [Backup](#backup).
-   This is necessary if you update from version 0.6.1 or older. Version 0.7.0
-   changed `main.db`, and 0.6.1 cannot open the changed file.
+   This is necessary if you update from version 0.8.0 or older. Version 0.9.0
+   changes `main.db`, and 0.8.0 cannot open the changed file.
 2. Pull the new code and build the image:
    ```sh
    cd /opt/crumb

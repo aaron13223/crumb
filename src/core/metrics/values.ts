@@ -1,23 +1,22 @@
 /** @fileoverview Small value helpers that all metrics functions share. */
-import {NUTRIENT_KEYS} from '../../schemas/common.ts';
-import type {NutrientKey} from '../../schemas/common.ts';
 import type {LogEntry} from '../../schemas/log.ts';
 import type {MetricName} from '../../schemas/metrics.ts';
-
-function isNutrientKey(name: string): name is NutrientKey {
-  return (NUTRIENT_KEYS as readonly string[]).includes(name);
-}
+import {isIncompleteValue, nutrientValue} from '../nutrition/nutrients.ts';
 
 /**
- * The value of one nutrient of one entry, from its own field or from `micros`.
- * `null` means not known. Water is not a value of an entry.
+ * The value of one nutrient of one entry. `null` means not known. Water is not
+ * a value of an entry.
  */
 export function entryValue(
   entry: LogEntry,
   nutrient: MetricName,
 ): number | null {
-  if (isNutrientKey(nutrient)) return entry.nutrients[nutrient];
-  return entry.nutrients.micros[nutrient] ?? null;
+  return nutrientValue(entry.nutrients, nutrient);
+}
+
+/** True if the entry has no value for the nutrient, or only a minimum. */
+export function isIncomplete(entry: LogEntry, nutrient: MetricName): boolean {
+  return isIncompleteValue(entry.nutrients, nutrient);
 }
 
 /** Rounds to 3 decimals, the precision of all figures. */

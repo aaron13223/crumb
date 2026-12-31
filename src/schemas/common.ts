@@ -84,10 +84,18 @@ export const nutrientsSchema = z.object({
   micros: z
     .record(z.string(), z.number().nonnegative())
     .describe('Other nutrients, for example iron_mg. Absent = not known.'),
+  partial: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Names of values that are only a minimum, because a part is not known.',
+    ),
 });
 
 /** Nutrients in a request: a field that is left out is not known. */
-export const nutrientsInputSchema = nutrientsSchema.partial();
+export const nutrientsInputSchema = nutrientsSchema
+  .omit({partial: true})
+  .partial();
 
 /** The weight of one unit of a food. */
 export const servingWeightSchema = z.object({

@@ -10,6 +10,7 @@ An AI agent or an app is the client. The client reads the message of the user, a
 - **Your past foods.** The search also shows matching foods of your log, with a different spelling and without a food key.
 - **Sure or not sure.** Crumb tells the client if a match is sure. If a match is not sure, Crumb writes nothing and gives the candidates.
 - **No false zeros.** A value that is not known stays `null`. A day total shows which values are missing.
+- **Recipes.** A recipe can have ingredient groups, links and images. A script can import recipes, and a second import adds nothing.
 - **Your corrections.** An own food can replace a catalog food with incorrect values.
 - **Stated kcal.** If you know only the kcal of a food, Crumb calculates the amount and all other nutrients.
 - **Household units.** Crumb knows units such as katori, cup, piece and tablespoon.

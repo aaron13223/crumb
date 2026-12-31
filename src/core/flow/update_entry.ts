@@ -22,6 +22,7 @@ import {
   overlayStated,
   requireFood,
   unknownUnitError,
+  withKcalFlag,
   withStatedFlag,
 } from './food_entries.ts';
 import {
@@ -190,14 +191,7 @@ function scaledValues(
       'To send unit with scale_to_kcal, also send food_key. Without food_key, the entry keeps its unit.',
     );
   }
-  const factor = kcalFactor(
-    {
-      name: existing.name,
-      kcal: existing.nutrients.kcal,
-      flags: existing.flags,
-    },
-    kcal,
-  );
+  const factor = kcalFactor(existing, kcal);
   return {
     amount: scaleAmount(existing.amount, factor),
     unit: existing.unit,
@@ -251,7 +245,7 @@ function updateFood(
     nextFlags =
       newFood === null
         ? withStatedFlag(existing.flags, true)
-        : foodFlags(newFood, true);
+        : foodFlags(newFood, true, nextNutrients);
     if (newFood !== null) nextSource = newFood.kind;
   } else if (!calculationChanged) {
     if (input.nutrients !== undefined) {
@@ -303,7 +297,7 @@ function updateFood(
       nextNutrients = overlayStated(calculated.nutrients, input.nutrients);
       if (newFood !== null) {
         nextSource = newFood.kind;
-        nextFlags = foodFlags(newFood, stated);
+        nextFlags = foodFlags(newFood, stated, nextNutrients);
       } else {
         nextFlags = withStatedFlag(existing.flags, stated);
       }
@@ -325,7 +319,7 @@ function updateFood(
       nextNutrients = withNutrients(existing.nutrients, input.nutrients ?? {});
       if (newFood !== null) {
         nextSource = newFood.kind;
-        nextFlags = foodFlags(newFood, true);
+        nextFlags = foodFlags(newFood, true, nextNutrients);
       } else {
         nextFlags = withStatedFlag(existing.flags, true);
       }
@@ -371,7 +365,9 @@ function updateFood(
   if (nextGrams !== undefined) patch.grams = nextGrams;
   if (nextNutrients !== undefined) patch.nutrients = nextNutrients;
   if (nextSource !== undefined) patch.source = nextSource;
-  if (nextFlags !== undefined) patch.flags = nextFlags;
+  if (nextFlags !== undefined) {
+    patch.flags = withKcalFlag(nextFlags, nextNutrients ?? existing.nutrients);
+  }
 
   const updated = deps.log.update(input.id, patch);
   if (input.learn === true && input.food_key !== undefined) {

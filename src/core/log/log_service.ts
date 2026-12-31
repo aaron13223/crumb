@@ -20,8 +20,8 @@ const INSERT_SQL = `
     id, food_day, eaten_at, meal, name, amount, unit, grams,
     kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
     micros_json, food_key, source, exact_words, flags_json, logged_from,
-    log_group, created_at, updated_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    log_group, created_at, updated_at, partial_json
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** Food log entries stored in `main.db`. */
@@ -65,6 +65,7 @@ export class SqliteLogService implements LogService {
           entry.log_group ?? null,
           now,
           now,
+          JSON.stringify(entry.nutrients.partial ?? []),
         );
       return this.get(id);
     };
@@ -122,6 +123,7 @@ export class SqliteLogService implements LogService {
       setField('sugar_g', patch.nutrients.sugar_g);
       setField('sodium_mg', patch.nutrients.sodium_mg);
       setField('micros_json', JSON.stringify(patch.nutrients.micros));
+      setField('partial_json', JSON.stringify(patch.nutrients.partial ?? []));
     }
     if (patch.flags !== undefined) {
       setField('flags_json', JSON.stringify(patch.flags));
@@ -316,6 +318,7 @@ export class SqliteLogService implements LogService {
         logGroup,
         now,
         now,
+        row.partial_json,
       );
     return this.get(id);
   }

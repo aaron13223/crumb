@@ -5,6 +5,7 @@ import type {Meal, Nutrients} from '../schemas/common.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
 import type {Clock} from '../core/contracts/platform.ts';
 import {newId} from '../core/db/ids.ts';
+import {withPartial} from '../core/nutrition/nutrients.ts';
 import {hasPhrase} from '../core/text/match.ts';
 import {normalizeText} from '../core/text/normalize.ts';
 import {readCsv} from './csv.ts';
@@ -275,7 +276,8 @@ function parsePythonStringList(text: string): string[] | null {
   }
 }
 
-function parseFlags(value: string): string[] | null {
+/** Reads a cell with a list of texts. An empty cell is an empty list. */
+function parseListCell(value: string): string[] | null {
   const text = value.trim();
   if (text === '') return [];
   return parseStringList(text);
@@ -370,6 +372,7 @@ interface RowMeasures {
 interface RowMetadata {
   readonly flags: string[] | null;
   readonly micros: Record<string, number> | null;
+  readonly partial: string[] | null;
   readonly foodKey: string | null;
   readonly exactWords: string | null;
 }
@@ -454,7 +457,7 @@ function parseMetadata(
   columns: Map<string, number>,
   reasons: string[],
 ): RowMetadata {
-  const parsedFlags = parseFlags(cell(row, columns, 'flags'));
+  const parsedFlags = parseListCell(cell(row, columns, 'flags'));
   if (parsedFlags === null) {
     reasons.push('flags must be a list of strings');
   }
@@ -462,6 +465,8 @@ function parseMetadata(
   if (micros === null) {
     reasons.push('micros must be a JSON object of non-negative numbers');
   }
+  const partial = parseListCell(cell(row, columns, 'partial'));
+  if (partial === null) reasons.push('partial must be a list of strings');
   const oldSource = cell(row, columns, 'source').trim();
   const flags =
     parsedFlags === null
@@ -481,6 +486,7 @@ function parseMetadata(
   return {
     flags,
     micros,
+    partial,
     foodKey: foodKeyFromRef(cell(row, columns, 'food_ref')),
     exactWords,
   };
@@ -537,6 +543,7 @@ function parseRow(
     identity.meal === null ||
     identity.name === '' ||
     metadata.micros === null ||
+    metadata.partial === null ||
     metadata.flags === null ||
     identity.recordId === ''
   ) {
@@ -555,16 +562,19 @@ function parseRow(
       amount: measures.amount,
       unit: measures.unit,
       grams: measures.grams,
-      nutrients: {
-        kcal: measures.kcal,
-        protein_g: measures.protein,
-        carbs_g: measures.carbs,
-        fat_g: measures.fat,
-        fibre_g: measures.fibre,
-        sugar_g: measures.sugar,
-        sodium_mg: measures.sodium,
-        micros: metadata.micros,
-      },
+      nutrients: withPartial(
+        {
+          kcal: measures.kcal,
+          protein_g: measures.protein,
+          carbs_g: measures.carbs,
+          fat_g: measures.fat,
+          fibre_g: measures.fibre,
+          sugar_g: measures.sugar,
+          sodium_mg: measures.sodium,
+          micros: metadata.micros,
+        },
+        metadata.partial,
+      ),
       foodKey: metadata.foodKey,
       exactWords: metadata.exactWords,
       flags: metadata.flags,
@@ -650,12 +660,12 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
     `INSERT INTO log_entries (
        id, food_day, eaten_at, meal, name, amount, unit, grams,
        kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
-       micros_json, food_key, source, exact_words, flags_json, import_key,
+       micros_json, partial_json, food_key, source, exact_words, flags_json, import_key,
        created_at, updated_at, deleted_at
      ) VALUES (
        ?, ?, ?, ?, ?, ?, ?, ?,
        ?, ?, ?, ?, ?, ?, ?,
-       ?, ?, 'import', ?, ?, ?,
+       ?, ?, ?, 'import', ?, ?, ?,
        ?, ?, NULL
      )`,
   );
@@ -719,6 +729,7 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
           entry.nutrients.sugar_g,
           entry.nutrients.sodium_mg,
           JSON.stringify(entry.nutrients.micros),
+          JSON.stringify(entry.nutrients.partial ?? []),
           entry.foodKey,
           entry.exactWords,
           JSON.stringify(entry.flags),

@@ -51,6 +51,7 @@ function ingredient() {
     grams: 150,
     state: null,
     note: null,
+    group: null,
     nutrients: nutrients({kcal: 100}),
   };
 }
@@ -202,6 +203,8 @@ describe('image fields in outputs', () => {
       tags: [],
       notes: null,
       source_url: null,
+      links: [],
+      import_key: null,
       total: {nutrients: nutrients(), missing: []},
       per_serving: null,
       per_100g: null,

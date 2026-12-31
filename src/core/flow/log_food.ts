@@ -252,6 +252,7 @@ function statedEntries(
   base: Nutrients,
   food: FoodItem | null,
 ): NewLogEntry[] {
+  const nutrients = overlayStated(base, item.nutrients);
   return [
     {
       food_day: when.food_day,
@@ -261,11 +262,11 @@ function statedEntries(
       amount: item.amount ?? null,
       unit: item.unit ?? null,
       grams,
-      nutrients: overlayStated(base, item.nutrients),
+      nutrients,
       food_key: food?.food_key ?? null,
       source: 'stated',
       exact_words: exactWordsOf(item),
-      flags: foodFlags(food, true),
+      flags: foodFlags(food, true, nutrients),
       logged_from: loggedFromOf(food),
     },
   ];
@@ -355,6 +356,7 @@ function recipePlan(
     request = {...request, changes: item.changes};
   }
   const result = deps.recipes.forLog(request);
+  const nutrients = overlayStated(result.nutrition.nutrients, item.nutrients);
   return {
     entries: [
       {
@@ -365,11 +367,11 @@ function recipePlan(
         amount,
         unit,
         grams: result.grams,
-        nutrients: overlayStated(result.nutrition.nutrients, item.nutrients),
+        nutrients,
         food_key: food.food_key,
         source: food.kind,
         exact_words: exactWordsOf(item),
-        flags: foodFlags(food, item.nutrients !== undefined),
+        flags: foodFlags(food, item.nutrients !== undefined, nutrients),
         logged_from: loggedFromOf(food),
       },
     ],
@@ -410,7 +412,7 @@ function mealPlan(
       food_key: line.food_key,
       source: food.kind,
       exact_words: exactWordsOf(item),
-      flags: foodFlags(food, false),
+      flags: foodFlags(food, false, line.nutrients),
       logged_from: loggedFromOf(food),
     })),
     learn: learnIfNamed(item, food.food_key, corrected),
@@ -490,10 +492,7 @@ function scaledMealEntries(
   if (unknown !== undefined) {
     throw cannotScaleError(food.name, `"${unknown.name}" has no kcal value`);
   }
-  const factor = kcalFactor(
-    {name: food.name, kcal: food.nutrients.kcal, flags: food.flags},
-    kcal,
-  );
+  const factor = kcalFactor(food, kcal);
   return mealPlan(deps, when, {...item, amount: factor}, food, false).entries;
 }
 
@@ -528,7 +527,7 @@ function scaledEntries(
       food_key: food.food_key,
       source: food.kind,
       exact_words: exactWordsOf(item),
-      flags: foodFlags(food, true),
+      flags: foodFlags(food, true, scaled.nutrients),
       logged_from: loggedFromOf(food),
     },
   ];

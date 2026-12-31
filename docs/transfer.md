@@ -23,6 +23,7 @@ The first row of the CSV file has the column names. Each other row is one food e
 | `protein`, `carbs`, `fat`, `fibre`, `sugar` | Grams in the full amount                                     |
 | `sodium`                                    | Milligrams in the full amount                                |
 | `micros`                                    | A JSON object with numbers                                   |
+| `partial`                                   | A list of the values that are only a minimum: `["kcal"]`     |
 | `food_ref`                                  | A [food key](api.md#food-keys). Crumb ignores other contents |
 | `words` or `item_words`                     | The words of the user                                        |
 | `flags`                                     | A list of texts, for example `["estimate"]`                  |
@@ -71,7 +72,7 @@ node src/transfer/transfer_command.ts export <folder>
 
 | File         | Contents                                                                         |
 | ------------ | -------------------------------------------------------------------------------- |
-| `food.csv`   | The food entries, with the columns of the history import, `id` and `eaten_at`    |
+| `food.csv`   | The food entries, with the columns of the history import and `id`                |
 | `daily.csv`  | The totals of each day, the water, the values that are missing and the status    |
 | `crumb.json` | All data, with the deleted items and the restaurant menus. It contains no tokens |
 | `images/`    | The images that are not deleted, as WebP files                                   |
@@ -79,5 +80,7 @@ node src/transfer/transfer_command.ts export <folder>
 `daily.csv` has the column `status` at the end. It shows the status that applies to the day. A day with a status has a row, also without food or water. A fast day has 0 for each nutrient.
 
 `crumb.json` has `day_status`, with the stored status of each day, also if the status does not apply now. A range goal has `amount_max`.
+
+In `crumb.json`, a recipe has `links` and `import_key`, an ingredient has `group`, and `partial` names the values that are only a minimum. `daily.csv` shows a day with a partial value in the column for missing values. `food.csv` has them in the column `partial`.
 
 An export contains your full food history. Keep it in a safe location. An export is not a backup. To restore a server, use a [backup](../deploy/README.md#backup).

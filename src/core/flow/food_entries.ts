@@ -5,7 +5,11 @@ import type {LogItem} from '../../schemas/log.ts';
 import type {NewLogEntry} from '../contracts/log.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {FoodLookup} from '../contracts/food_lookup.ts';
-import {withNutrients} from '../nutrition/nutrients.ts';
+import {
+  INCOMPLETE_NUTRITION,
+  isIncompleteValue,
+  withNutrients,
+} from '../nutrition/nutrients.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 
 /** Day, time and meal shared by every entry of one call. */
@@ -44,8 +48,31 @@ export function loggedFromOf(food: FoodItem | null): string | null {
   return food !== null && food.kind === 'meal' ? food.food_key : null;
 }
 
-/** Flags of a food, its estimate marker and the stated marker, without repeats. */
-export function foodFlags(food: FoodItem | null, stated: boolean): string[] {
+/**
+ * Makes `incomplete_nutrition` agree with the kcal of the entry. The entry can
+ * differ from its food, because the user can change ingredients or state kcal.
+ * If the kcal is not known, the flags stay.
+ */
+export function withKcalFlag(
+  flags: readonly string[],
+  nutrients: Nutrients,
+): string[] {
+  if (nutrients.kcal === null) return [...flags];
+  const others = flags.filter(flag => flag !== INCOMPLETE_NUTRITION);
+  return isIncompleteValue(nutrients, 'kcal')
+    ? [...others, INCOMPLETE_NUTRITION]
+    : others;
+}
+
+/**
+ * Flags of an entry: those of its food, its estimate marker and the stated
+ * marker, without repeats. `nutrients` are the final values of the entry.
+ */
+export function foodFlags(
+  food: FoodItem | null,
+  stated: boolean,
+  nutrients: Nutrients,
+): string[] {
   const flags: string[] = [];
   const add = (flag: string): void => {
     if (!flags.includes(flag)) flags.push(flag);
@@ -55,7 +82,7 @@ export function foodFlags(food: FoodItem | null, stated: boolean): string[] {
     if (food.estimate) add('estimate');
   }
   if (stated) add('stated');
-  return flags;
+  return withKcalFlag(flags, nutrients);
 }
 
 /** Adds the stated marker to flags that already exist. */
@@ -149,6 +176,7 @@ export function entryFromFood(options: {
   readonly unit?: string | null;
 }): NewLogEntry {
   const {when, food, portion, item, stated} = options;
+  const nutrients = overlayStated(options.nutrients, item.nutrients);
   return {
     food_day: when.food_day,
     eaten_at: when.eaten_at,
@@ -158,11 +186,11 @@ export function entryFromFood(options: {
       options.amount === undefined ? (item.amount ?? null) : options.amount,
     unit: options.unit === undefined ? (item.unit ?? null) : options.unit,
     grams: portion.grams,
-    nutrients: overlayStated(options.nutrients, item.nutrients),
+    nutrients,
     food_key: food.food_key,
     source: options.source ?? food.kind,
     exact_words: exactWordsOf(item),
-    flags: foodFlags(food, stated),
+    flags: foodFlags(food, stated, nutrients),
     logged_from: loggedFromOf(food),
   };
 }

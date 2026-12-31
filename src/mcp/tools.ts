@@ -274,10 +274,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'save_recipe',
     title: 'Save recipe',
     description:
-      'Create a recipe. To edit one, send id recipe:<id> and the version that you read. Crumb refuses an old version, because a different client changed the recipe. ' +
+      'Create a recipe. To edit one, send id recipe:<id> and the version that you read. Crumb refuses an old version. ' +
       'A new recipe must have a name and one ingredient. An ingredient has a food_key or a name, and amount, unit, grams and state (raw or cooked). Its nutrients replace the values of the food. ' +
       'For an edit, send the full list in the new order. Send the line id to keep a line. ' +
-      'You can also send steps, prep_min, cook_min, servings, cooked_grams, tags, notes and source_url. ' +
+      'You can also send steps, times, servings, cooked_grams, tags, notes, source_url, links and import_key. An ingredient can have a group. ' +
       'copy_from makes a copy, and scale changes its size. refresh_nutrients gets new values. To log the recipe, it must have servings or cooked_grams.',
     inputSchema: strictSchema(saveRecipeInputSchema),
     outputSchema: saveRecipeOutputSchema,

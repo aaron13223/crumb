@@ -3,7 +3,11 @@
  * it is never counted as 0.
  */
 import {NUTRIENT_KEYS} from '../../schemas/common.ts';
-import type {Nutrients, NutrientsInput} from '../../schemas/common.ts';
+import type {
+  NutrientKey,
+  Nutrients,
+  NutrientsInput,
+} from '../../schemas/common.ts';
 import type {FoodItem, Portion} from '../../schemas/foods.ts';
 import type {NutritionSum} from '../../schemas/recipes.ts';
 
@@ -21,7 +25,69 @@ export function unknownNutrients(): Nutrients {
   };
 }
 
-/** Lays the given values over `base`. A field that is absent stays. */
+function isNutrientKey(name: string): name is NutrientKey {
+  return (NUTRIENT_KEYS as readonly string[]).includes(name);
+}
+
+/**
+ * The value of one nutrient, from its own field or from `micros`. `null` means
+ * not known.
+ */
+export function nutrientValue(
+  nutrients: Nutrients,
+  name: string,
+): number | null {
+  return isNutrientKey(name)
+    ? nutrients[name]
+    : (nutrients.micros[name] ?? null);
+}
+
+/** True if the value is not known, or if it is only a minimum. */
+export function isIncompleteValue(nutrients: Nutrients, name: string): boolean {
+  return (
+    nutrientValue(nutrients, name) === null ||
+    (nutrients.partial?.includes(name) ?? false)
+  );
+}
+
+/**
+ * Marks the values that are only a minimum. A value that is not known gets no
+ * mark. Without such a value, the nutrients have no `partial` field.
+ */
+export function withPartial(
+  nutrients: Nutrients,
+  partial: readonly string[],
+): Nutrients {
+  const {partial: _old, ...rest} = nutrients;
+  const keys = [
+    ...NUTRIENT_KEYS,
+    ...Object.keys(nutrients.micros).sort(),
+  ].filter(
+    key => partial.includes(key) && nutrientValue(nutrients, key) !== null,
+  );
+  return keys.length === 0 ? rest : {...rest, partial: keys};
+}
+
+/** Reads a stored list of nutrient names. Other contents are ignored. */
+export function partialFrom(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((name): name is string => typeof name === 'string')
+    : [];
+}
+
+/** Reads the nutrients that a food or an ingredient has in `nutrients_json`. */
+export function nutrientsFromJson(json: string): Nutrients {
+  const {partial, ...values} = JSON.parse(json) as Partial<Nutrients>;
+  return withPartial(
+    withNutrients(unknownNutrients(), values),
+    partialFrom(partial),
+  );
+}
+
+/**
+ * Lays the given values over `base`. A field that is absent stays. A given
+ * value is complete, so it is not partial.
+ */
 export function withNutrients(
   base: Nutrients,
   input: NutrientsInput,
@@ -34,7 +100,14 @@ export function withNutrients(
     const value = input[key];
     if (value !== undefined) result[key] = value;
   }
-  return result;
+  return withPartial(
+    result,
+    (base.partial ?? []).filter(name =>
+      isNutrientKey(name)
+        ? input[name] === undefined
+        : input.micros?.[name] === undefined,
+    ),
+  );
 }
 
 function round(value: number): number {
@@ -54,8 +127,11 @@ export function scaleNutrients(
   for (const [key, value] of Object.entries(nutrients.micros)) {
     result.micros[key] = round(value * factor);
   }
-  return result;
+  return withPartial(result, nutrients.partial ?? []);
 }
+
+/** The flag for a food or an entry whose kcal value is not complete. */
+export const INCOMPLETE_NUTRITION = 'incomplete_nutrition';
 
 /** Something with a name and nutrients, for a sum. */
 export interface NamedNutrients {
@@ -64,9 +140,9 @@ export interface NamedNutrients {
 }
 
 /**
- * Adds up the known values and names the lines with a missing value. Micros
- * are added too, but a missing micro is not reported, because most foods have
- * none.
+ * Adds up the known values and names the lines with a missing or partial
+ * value. The sum of such a nutrient is partial. This applies also to micros,
+ * but `missing` does not name them, because most foods have none.
  */
 export function sumNutrients(lines: readonly NamedNutrients[]): NutritionSum {
   const total = unknownNutrients();
@@ -75,8 +151,8 @@ export function sumNutrients(lines: readonly NamedNutrients[]): NutritionSum {
     const names: string[] = [];
     for (const line of lines) {
       const value = line.nutrients[key];
-      if (value === null) names.push(line.name);
-      else total[key] = round((total[key] ?? 0) + value);
+      if (isIncompleteValue(line.nutrients, key)) names.push(line.name);
+      if (value !== null) total[key] = round((total[key] ?? 0) + value);
     }
     if (names.length > 0) missing.push({nutrient: key, names});
   }
@@ -85,7 +161,10 @@ export function sumNutrients(lines: readonly NamedNutrients[]): NutritionSum {
       total.micros[key] = round((total.micros[key] ?? 0) + value);
     }
   }
-  return {nutrients: total, missing};
+  const partial = [...NUTRIENT_KEYS, ...Object.keys(total.micros)].filter(
+    name => lines.some(line => isIncompleteValue(line.nutrients, name)),
+  );
+  return {nutrients: withPartial(total, partial), missing};
 }
 
 /**

@@ -16,7 +16,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
 
 describe('migrate', () => {
   it.each([
-    ['main', 6],
+    ['main', 7],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -26,7 +26,7 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(6);
+    expect(newestVersion('main')).toBe(7);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
   });
@@ -54,8 +54,8 @@ describe('migrate', () => {
         now,
         now,
       );
-      expect(migrate(db, 'main')).toBe(4);
-      expect(db.pragma('user_version', {simple: true})).toBe(6);
+      expect(migrate(db, 'main')).toBe(5);
+      expect(db.pragma('user_version', {simple: true})).toBe(7);
       const row = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000001') as Record<string, unknown>;
@@ -102,12 +102,12 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(migrate(db, 'main')).toBe(3);
-      expect(db.pragma('user_version', {simple: true})).toBe(6);
+      expect(migrate(db, 'main')).toBe(4);
+      expect(db.pragma('user_version', {simple: true})).toBe(7);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(after).toEqual(before);
+      expect(after).toEqual({...(before as object), partial_json: '[]'});
     } finally {
       db.close();
     }
@@ -136,8 +136,8 @@ describe('migrate', () => {
       );
       const before = select.all();
 
-      expect(migrate(db, 'main')).toBe(1);
-      expect(db.pragma('user_version', {simple: true})).toBe(6);
+      expect(migrate(db, 'main')).toBe(2);
+      expect(db.pragma('user_version', {simple: true})).toBe(7);
       expect(select.all()).toEqual(before);
       expect(
         db.prepare('SELECT COUNT(amount_max) AS n FROM goals').get(),
@@ -237,6 +237,117 @@ describe('migrate', () => {
     }
   });
 
+  it('marks old entries of a recipe with unknown kcal as partial', () => {
+    const db = new Database(':memory:');
+    try {
+      const dir = path.join(MIGRATIONS, 'main');
+      for (const file of fs.readdirSync(dir).sort().slice(0, 6)) {
+        db.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
+      }
+      db.pragma('user_version = 6');
+      const insert = db.prepare(
+        `INSERT INTO log_entries
+           (id, food_day, meal, name, kcal, flags_json, source, created_at, updated_at)
+         VALUES (?, '2026-12-26', 'lunch', 'Old Curry', ?, ?, 'recipe', '', '')`,
+      );
+      insert.run('entry:a', 300, '["incomplete_nutrition"]');
+      insert.run('entry:b', 300, '["incomplete_nutrition","stated"]');
+      insert.run('entry:c', null, '["incomplete_nutrition"]');
+      insert.run('entry:d', 300, '[]');
+      expect(migrate(db, 'main')).toBe(1);
+      expect(
+        db
+          .prepare('SELECT kcal, partial_json FROM log_entries ORDER BY id')
+          .raw()
+          .all(),
+      ).toEqual([
+        [300, '["kcal"]'],
+        [300, '[]'],
+        [null, '[]'],
+        [300, '[]'],
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('marks old lines and entries of a recipe inside a recipe or a meal', () => {
+    const db = new Database(':memory:');
+    try {
+      const dir = path.join(MIGRATIONS, 'main');
+      for (const file of fs.readdirSync(dir).sort().slice(0, 6)) {
+        db.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
+      }
+      db.pragma('user_version = 6');
+      const recipe = db.prepare(
+        `INSERT INTO recipes (id, name, created_at, updated_at)
+         VALUES (?, 'Old Curry', '', '')`,
+      );
+      for (const id of ['inner', 'outer', 'top', 'full']) {
+        recipe.run(`recipe:${id}`);
+      }
+      db.exec(
+        `INSERT INTO saved_meals (id, name, created_at, updated_at)
+         VALUES ('meal:set', 'Old Set', '', '')`,
+      );
+      const line = db.prepare(
+        `INSERT INTO ingredient_lines
+           (id, recipe_id, meal_id, position, food_key, name, nutrients_json)
+         VALUES (?, ?, ?, 0, ?, 'Line', ?)`,
+      );
+      const known = JSON.stringify({
+        ...{kcal: 300, protein_g: 5, carbs_g: 5, fat_g: 5},
+        ...{fibre_g: 5, sugar_g: 5, sodium_mg: 5, micros: {}},
+      });
+      const noKcal = known.replace('300', 'null');
+      line.run('line:a', 'recipe:inner', null, null, noKcal);
+      line.run('line:b', 'recipe:outer', null, 'recipe:inner', known);
+      line.run('line:c', 'recipe:top', null, 'recipe:outer', known);
+      line.run('line:d', null, 'meal:set', 'recipe:inner', known);
+      line.run('line:e', 'recipe:full', null, 'demo:1', known);
+      line.run('line:f', null, 'meal:set', 'recipe:full', known);
+      const entry = db.prepare(
+        `INSERT INTO log_entries
+           (id, food_day, meal, name, kcal, food_key, source, flags_json,
+            created_at, updated_at)
+         VALUES (?, '2026-12-26', 'lunch', 'Old', 300, ?, ?, ?, '', '')`,
+      );
+      entry.run('entry:a', 'recipe:top', 'recipe', '[]');
+      entry.run('entry:b', 'recipe:inner', 'meal', '[]');
+      // The recipe was complete when the user logged it.
+      entry.run('entry:c', 'recipe:inner', 'recipe', '[]');
+      entry.run('entry:d', 'recipe:top', 'recipe', '["stated"]');
+      entry.run('entry:e', 'recipe:full', 'meal', '[]');
+
+      expect(migrate(db, 'main')).toBe(1);
+      const lines = db
+        .prepare('SELECT nutrients_json FROM ingredient_lines ORDER BY id')
+        .pluck()
+        .all() as string[];
+      const marked = {...JSON.parse(known), partial: ['kcal']};
+      expect(lines.map(text => JSON.parse(text))).toEqual([
+        JSON.parse(noKcal),
+        marked,
+        marked,
+        marked,
+        JSON.parse(known),
+        JSON.parse(known),
+      ]);
+      expect(
+        db
+          .prepare('SELECT partial_json FROM log_entries ORDER BY id')
+          .pluck()
+          .all(),
+      ).toEqual(['["kcal"]', '["kcal"]', '[]', '[]', '[]']);
+      // Many recipes have no import key.
+      expect(
+        db.prepare('SELECT count(import_key) FROM recipes').pluck().get(),
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it('migrates a version 4 database and keeps an old entry unchanged', () => {
     const db = new Database(':memory:');
     try {
@@ -267,12 +378,12 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');
-      expect(migrate(db, 'main')).toBe(2);
-      expect(db.pragma('user_version', {simple: true})).toBe(6);
+      expect(migrate(db, 'main')).toBe(3);
+      expect(db.pragma('user_version', {simple: true})).toBe(7);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');
-      expect(after).toEqual(before);
+      expect(after).toEqual({...(before as object), partial_json: '[]'});
     } finally {
       db.close();
     }

@@ -103,7 +103,7 @@ The user can state the kcal of a known food, for example "the sandwich was 852 k
 - Do not send `amount`, `grams`, `nutrients` or `changes` in the same item.
 - For a saved meal, Crumb scales each food by the same factor.
 - Crumb does not learn the calculated amount as the usual amount.
-- If the kcal of the food is 0 or not known, Crumb gives the error `invalid_input` and writes nothing. This applies also to a recipe with an ingredient without kcal. Send `nutrients` with the values that you know.
+- If the kcal of the food is 0, partial or not known, Crumb gives the error `invalid_input` and writes nothing. This applies also to a recipe with an ingredient without kcal. Send `nutrients` with the values that you know.
 
 `nutrients: {"kcal": 852}` is different. It changes only the kcal, and the other values stay as they are for the amount.
 
@@ -153,6 +153,7 @@ curl -H "Authorization: Bearer <token>" \
 
 - The default for `to` is yesterday. The default for `from` gives 7 days that end on `to`.
 - `nutrients` has 1 to 12 names, for example `kcal`, `protein_g`, `iron_mg` or `water_ml`. REST takes a list with commas, and permits spaces after them. Without `nutrients`, you get the main nutrients, water and the nutrients with goals.
+- `entries_without_value` also counts the entries with a [partial](data-rules.md#unknown-values) value.
 - For each nutrient, the answer has `days_used`, `mean`, `median`, `sd`, `at_least` and the goal results.
 - A name that no entry of the log has gives `null`, also on a fast day. Examine the spelling.
 - It can also have `energy_percent` (protein, carbs, fat and saturated fat) or `per_1000_kcal` (fibre).
@@ -202,6 +203,33 @@ A period can have at most 366 days, and a result at most 62 groups. A group with
 - Crumb learns names from this call only with `learn: true`.
 
 The server does not answer other requests while it does the import. In a test, 500 entries with 50 searches took approximately 1.5 seconds.
+
+## Import recipes
+
+Send each recipe to `POST /api/recipes` with your own ID in `import_key`:
+
+```json
+{
+  "import_key": "old-notes-1",
+  "name": "Vegetable wrap",
+  "servings": 2,
+  "source_url": "https://example.com/wrap",
+  "links": [{"url": "https://example.com/video", "title": "Video"}],
+  "ingredients": [
+    {"name": "Beans", "group": "Filling", "nutrients": {"kcal": 300}},
+    {"name": "Yogurt", "group": "Dip"}
+  ]
+}
+```
+
+- If a recipe has this key, Crumb writes nothing. The answer has that recipe and `already_there: true`.
+- This applies also if the user changed or deleted the recipe. Crumb does not compare the contents.
+- To change an imported recipe, send its `id` and `version` without `import_key`.
+- A copy of a recipe has no import key.
+- An ingredient without a kcal value makes the kcal of the recipe [partial](data-rules.md#unknown-values).
+- `GET /api/items?list=recipe` gives the recipes with their groups, links and partial values. A `read` token is sufficient.
+
+The MCP tool `save_recipe` has the same fields.
 
 ## Images
 

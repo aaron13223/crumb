@@ -23,6 +23,7 @@ import {
 import {getMetricsInputSchema} from '../schemas/metrics.ts';
 import {
   ingredientInputSchema,
+  recipeLinkInputSchema,
   saveMealInputSchema,
   saveRecipeInputSchema,
   scaleSchema,
@@ -105,6 +106,11 @@ export function createApiSchemas() {
     .safeExtend({
       ingredients: z.array(ingredient).min(1).max(100).optional(),
       scale: scale.optional(),
+      links: z
+        .array(recipeLinkInputSchema.strict())
+        .max(20)
+        .optional()
+        .describe('More links. In an edit, send the full list.'),
     })
     .strict();
   const saveMeal = saveMealInputSchema

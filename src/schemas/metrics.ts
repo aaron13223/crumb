@@ -125,11 +125,15 @@ export const metricGroupSchema = z.object({
   values: z.record(z.string(), z.object({mean: value, days_used: days})),
 });
 
+const incompleteEntries = days.describe(
+  'Entries without a value, or with only a minimum.',
+);
+
 /** The foods that give one nutrient. */
 export const foodBreakdownSchema = z.object({
   nutrient: metricNameSchema,
   known_total: value.describe('Sum of the known values in the period.'),
-  entries_without_value: days,
+  entries_without_value: incompleteEntries,
   food_count: days.describe('All foods, also those above the limit.'),
   foods: z.array(
     z.object({
@@ -138,7 +142,7 @@ export const foodBreakdownSchema = z.object({
       amount: value.describe('Sum of the known values of this food.'),
       share: value.describe('Percent of known_total.'),
       entries: days,
-      entries_without_value: days,
+      entries_without_value: incompleteEntries,
     }),
   ),
 });

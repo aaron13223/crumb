@@ -3,7 +3,7 @@
  * saved meals. A stored line keeps its own nutrient copy.
  */
 import {NUTRIENT_KEYS, isCatalogKey} from '../../schemas/common.ts';
-import type {Nutrients, NutrientsInput} from '../../schemas/common.ts';
+import type {Nutrients} from '../../schemas/common.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import type {LogChanges} from '../../schemas/log.ts';
 import type {
@@ -21,6 +21,7 @@ import type {
 import {newId} from '../db/ids.ts';
 import {
   nutrientsForPortion,
+  nutrientsFromJson,
   scaleNutrients,
   unknownNutrients,
   withNutrients,
@@ -51,12 +52,8 @@ export interface IngredientRow {
   readonly grams: number | null;
   readonly state: string | null;
   readonly note: string | null;
+  readonly group_name: string | null;
   readonly nutrients_json: string;
-}
-
-function parseNutrients(json: string): Nutrients {
-  const value = JSON.parse(json) as Partial<Nutrients>;
-  return withNutrients(unknownNutrients(), value as NutrientsInput);
 }
 
 /** Builds an ingredient from one stored row. */
@@ -70,7 +67,8 @@ export function ingredientFromRow(row: IngredientRow): Ingredient {
     grams: row.grams,
     state: row.state === 'raw' || row.state === 'cooked' ? row.state : null,
     note: row.note,
-    nutrients: parseNutrients(row.nutrients_json),
+    group: row.group_name,
+    nutrients: nutrientsFromJson(row.nutrients_json),
   };
 }
 
@@ -315,6 +313,7 @@ export class IngredientLines {
         grams,
         state: input.state ?? null,
         note: input.note ?? null,
+        group: input.group ?? null,
         nutrients: withNutrients(base, input.nutrients ?? {}),
       };
     }
@@ -334,6 +333,7 @@ export class IngredientLines {
       grams: input.grams ?? null,
       state: input.state ?? null,
       note: input.note ?? null,
+      group: input.group ?? null,
       nutrients: withNutrients(unknownNutrients(), input.nutrients ?? {}),
     };
   }
@@ -386,6 +386,7 @@ export class IngredientLines {
       grams,
       state: input.state === undefined ? old.state : input.state,
       note: input.note === undefined ? old.note : input.note,
+      group: input.group === undefined ? old.group : input.group,
       nutrients: withNutrients(base, input.nutrients ?? {}),
     };
   }
@@ -448,6 +449,7 @@ export class IngredientLines {
       grams,
       state: input.state === undefined ? old.state : input.state,
       note: input.note === undefined ? old.note : input.note,
+      group: input.group === undefined ? old.group : input.group,
       nutrients,
     };
   }

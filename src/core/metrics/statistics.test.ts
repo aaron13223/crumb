@@ -8,12 +8,17 @@ function day(known: number, more: Partial<DayValue> = {}): DayValue {
     known,
     entries: 2,
     missing: 0,
+    has_value: true,
     counts: true,
     ...more,
   };
 }
 
-const unknownDay = day(0, {missing: 2, counts: false});
+const unknownDay = day(0, {
+  missing: 2,
+  has_value: false,
+  counts: false,
+});
 const fastDay = day(0, {entries: 0});
 
 function statistics(mean: number | null, used: number): Statistics {

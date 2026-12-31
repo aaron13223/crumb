@@ -105,6 +105,15 @@ If you send `words` and `food_key` together, Crumb learns the name. The next sea
 
 If the user eats this food frequently, save it with `save_food`. If a catalog food has incorrect values, save an own food with `copy_from` and `replaces`.
 
+## Recipes
+
+Save a recipe with `save_recipe`. Send a name, the ingredients and, if you know them, the servings.
+
+- If the recipe has parts, send the `group` of each ingredient, for example "Filling" or "Dip".
+- Send the main source in `source_url` and other links in `links`.
+- For an import, send a stable ID in `import_key`. If the answer has `already_there: true`, Crumb wrote nothing.
+- If you do not know the kcal of an ingredient, do not send 0. The kcal of the recipe is then `partial`.
+
 ## Water
 
 Log plain water with `log_water`. The units are `ml`, `l`, `glass` and `bottle`. Log other drinks with `log_food`.
@@ -158,3 +167,4 @@ Use `get_metrics` for questions about a week, a month, a trend, a goal or the so
 - Do not compare the kcal of one meal with the goal of the day.
 - Name each assumption, for example "I assumed 150 g of rice".
 - `null` means that a value is not known. Do not show it as 0.
+- If `partial` names a value, the true value can be higher. Say "at least".

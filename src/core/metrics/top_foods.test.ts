@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {nutrients} from '../../../tests/fixtures/core.ts';
 import type {NutrientsInput} from '../../schemas/common.ts';
 import type {LogEntry} from '../../schemas/log.ts';
+import {withPartial} from '../nutrition/nutrients.ts';
 import {topFoods} from './top_foods.ts';
 import type {DayData} from './types.ts';
 
@@ -32,6 +33,18 @@ function day(...entries: LogEntry[]): DayData {
 const fast: DayData = {...day(), status: 'fast'};
 
 describe('topFoods', () => {
+  it('adds a partial value, and counts the entry as incomplete', () => {
+    const pie = {
+      ...entry('Pie', {}),
+      nutrients: withPartial(nutrients({kcal: 300}), ['kcal']),
+    };
+    expect(topFoods('kcal', [day(pie)], 10)).toMatchObject({
+      known_total: 300,
+      entries_without_value: 1,
+      foods: [{amount: 300, entries_without_value: 1}],
+    });
+  });
+
   it('joins by key or by name and gives the share of the known total', () => {
     const result = topFoods(
       'protein_g',

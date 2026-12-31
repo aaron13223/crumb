@@ -122,6 +122,7 @@ function hasActiveGoal(
     known: 0,
     entries: 0,
     missing: 0,
+    has_value: true,
     counts: true,
   }));
   return judgeGoals(metric, probes, goals).length > 0;

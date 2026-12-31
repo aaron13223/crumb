@@ -10,6 +10,20 @@ import {
   unitSchema,
 } from './common.ts';
 
+const groupSchema = z.string().trim().min(1).max(100).nullable();
+
+/** One more link of a recipe, for example a video. */
+export const recipeLinkSchema = z.object({
+  url: z.string(),
+  title: z.string().nullable(),
+});
+
+/** A link in a request. Without a title, the title is `null`. */
+export const recipeLinkInputSchema = recipeLinkSchema.extend({
+  url: z.url(),
+  title: z.string().trim().min(1).max(200).nullable().default(null),
+});
+
 /**
  * A food with an amount, inside a recipe or a saved meal. In an edit, send the
  * whole list in the new order. A line with only `id` keeps the old line.
@@ -23,6 +37,9 @@ export const ingredientInputSchema = z.object({
   grams: z.number().positive().nullable().optional(),
   state: z.enum(['raw', 'cooked']).nullable().optional(),
   note: z.string().max(500).nullable().optional(),
+  group: groupSchema
+    .optional()
+    .describe('Part of the recipe, for example "Filling". null = no group.'),
   nutrients: nutrientsInputSchema
     .optional()
     .describe('Values for this amount. They win over the values of the food.'),
@@ -38,6 +55,7 @@ export const ingredientSchema = z.object({
   grams: z.number().nullable(),
   state: z.enum(['raw', 'cooked']).nullable(),
   note: z.string().nullable(),
+  group: z.string().nullable(),
   nutrients: nutrientsSchema.describe('A stored copy, for this amount.'),
 });
 
@@ -67,6 +85,8 @@ export const recipeSchema = z.object({
   tags: z.array(z.string()),
   notes: z.string().nullable(),
   source_url: z.string().nullable(),
+  links: z.array(recipeLinkSchema),
+  import_key: z.string().nullable(),
   total: nutritionSumSchema,
   per_serving: nutrientsSchema.nullable(),
   per_100g: nutrientsSchema.nullable(),
@@ -118,7 +138,21 @@ export const saveRecipeInputSchema = z.object({
   cooked_grams: z.number().positive().nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(50)).max(50).optional(),
   notes: z.string().max(5000).nullable().optional(),
-  source_url: z.url().nullable().optional(),
+  source_url: z.url().nullable().optional().describe('The main source.'),
+  links: z
+    .array(recipeLinkInputSchema)
+    .max(20)
+    .optional()
+    .describe('More links. In an edit, send the full list.'),
+  import_key: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Your own ID, for an import. If a recipe has it, Crumb writes nothing and gives that recipe.',
+    ),
   image_ids: imageIdsSchema.optional(),
 });
 
@@ -140,7 +174,12 @@ export const notRefreshedSchema = z.object({
 /** Schema of: save recipe output. */
 export const saveRecipeOutputSchema = z.object({
   recipe: recipeSchema,
-  changes: z.array(nutrientChangeSchema).describe('Filled by a refresh.'),
+  already_there: z
+    .boolean()
+    .describe('True = a recipe has this import_key. Crumb wrote nothing.'),
+  changes: z
+    .array(nutrientChangeSchema)
+    .describe('The values that a refresh changed.'),
   not_refreshed: z
     .array(notRefreshedSchema)
     .describe('Lines that keep their old values, because the food is gone.'),
@@ -184,6 +223,8 @@ export type IngredientInput = z.infer<typeof ingredientInputSchema>;
 export type Ingredient = z.infer<typeof ingredientSchema>;
 /** Type of: nutrition sum. */
 export type NutritionSum = z.infer<typeof nutritionSumSchema>;
+/** Type of: recipe link. */
+export type RecipeLink = z.infer<typeof recipeLinkSchema>;
 /** Type of: recipe. */
 export type Recipe = z.infer<typeof recipeSchema>;
 /** Type of: scale. */

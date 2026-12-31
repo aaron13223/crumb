@@ -4,6 +4,24 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+**Make a backup before you update.** This version changes `main.db`, and 0.8.0 cannot open it after that.
+
+### Added
+
+- Ingredients can have a `group`, for example "Filling" or "Dip".
+- Recipes can have more than one link in `links`. `source_url` stays the main source.
+- `import_key` in `save_recipe` and `POST /api/recipes`. A second import of the same recipe adds nothing, and the answer has `already_there: true`.
+- `partial` in `nutrients` names the values that are only a minimum. Recipes, servings, log entries and totals can have it.
+- `crumb.json` in the export has the groups, the links, the import keys and the partial values. `food.csv` has the column `partial`, and the history import reads it.
+
+### Changed
+
+- An entry of a recipe with an ingredient without kcal does not make the day look complete. `total.missing` names it, and averages and goals treat its kcal as a minimum. Thus some averages can change.
+- The flag `incomplete_nutrition` of an entry agrees with its kcal, also after `changes` or a stated kcal. Saved meals can also have this flag.
+- `entries_without_value` in `get_metrics` also counts entries with a partial value.
+- Crumb also marks old data when it starts: the kcal of entries, and the recipes inside recipes and saved meals. It does not mark an entry with a stated value. The values stay the same.
+- An old mark can be incorrect if you changed the ingredients when you logged the recipe, or if you stated the value of an ingredient. To remove the mark, state the kcal again.
+
 ## [0.8.0] - 2026-12-31
 
 You can log a food with only its kcal, and find the foods that you logged before, also with a different spelling.

@@ -25,7 +25,14 @@ function day(
   foodDay = '2026-03-02',
   counts = missing === 0,
 ): DayValue {
-  return {food_day: foodDay, known, entries: 3, missing, counts};
+  return {
+    food_day: foodDay,
+    known,
+    entries: 3,
+    missing,
+    has_value: missing < 3,
+    counts,
+  };
 }
 
 /** The one counter that is 1 for this day. */

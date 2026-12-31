@@ -116,8 +116,16 @@ export interface DayValue {
   readonly known: number;
   /** The number of entries. 0 on a fast day. For water, always 0. */
   readonly entries: number;
-  /** The number of entries without a value. For water, always 0. */
+  /**
+   * The number of entries without a value, or with only a minimum. For water,
+   * always 0.
+   */
   readonly missing: number;
+  /**
+   * True if `known` is an amount, also 0 or only a minimum. False if no entry
+   * has a value. A fast day and a water day are always true.
+   */
+  readonly has_value: boolean;
   /**
    * True if the day is complete enough for the mean of this nutrient. The
    * rules of "Which values count" decide it. A fast day and a water day are

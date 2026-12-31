@@ -1,12 +1,7 @@
 /** @fileoverview Own foods: create, edit, copy, remove, restore and lookup. */
 import type Database from 'better-sqlite3';
 import {isCatalogKey} from '../../schemas/common.ts';
-import type {
-  FoodKind,
-  Nutrients,
-  NutrientsInput,
-  ServingWeight,
-} from '../../schemas/common.ts';
+import type {FoodKind, Nutrients, ServingWeight} from '../../schemas/common.ts';
 import type {FoodItem, OwnFood, SaveFoodInput} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {
@@ -18,7 +13,11 @@ import type {FoodService, ListQuery, Page} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
 import {SqliteUsage} from '../history/usage.ts';
-import {unknownNutrients, withNutrients} from '../nutrition/nutrients.ts';
+import {
+  nutrientsFromJson,
+  unknownNutrients,
+  withNutrients,
+} from '../nutrition/nutrients.ts';
 import {listTextMatches, matchItems} from '../text/match.ts';
 
 interface OwnFoodRow {
@@ -93,11 +92,6 @@ function parseServingWeights(json: string): ServingWeight[] {
   return result;
 }
 
-function parseNutrients(json: string): Nutrients {
-  const value = JSON.parse(json) as Partial<Nutrients>;
-  return withNutrients(unknownNutrients(), value as NutrientsInput);
-}
-
 function normalizeFlags(flags: readonly string[]): string[] {
   for (const flag of flags) {
     if (flag === 'deleted' || flag === 'blocked') {
@@ -128,7 +122,7 @@ function rowToOwnFood(row: OwnFoodRow): OwnFood {
     brand: row.brand,
     basis: row.basis === 'per_serving' ? 'per_serving' : 'per_100g',
     serving_grams: row.serving_grams,
-    nutrients: parseNutrients(row.nutrients_json),
+    nutrients: nutrientsFromJson(row.nutrients_json),
     serving_weights: parseServingWeights(row.serving_weights_json),
     estimate: row.estimate !== 0,
     flags: uniqueStrings(parseStrings(row.flags_json)),

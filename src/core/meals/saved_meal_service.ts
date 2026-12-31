@@ -18,7 +18,11 @@ import type {ListQuery, Page, SavedMealService} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
 import {SqliteUsage} from '../history/usage.ts';
-import {sumNutrients} from '../nutrition/nutrients.ts';
+import {
+  INCOMPLETE_NUTRITION,
+  isIncompleteValue,
+  sumNutrients,
+} from '../nutrition/nutrients.ts';
 import {listTextMatches, matchItems} from '../text/match.ts';
 import {
   IngredientLines,
@@ -370,6 +374,11 @@ export class SqliteSavedMealService implements SavedMealService {
   }
 
   private toFoodItem(meal: SavedMeal): FoodItem {
+    const flags: string[] = [];
+    if (meal.deleted) flags.push('deleted');
+    if (isIncompleteValue(meal.total.nutrients, 'kcal')) {
+      flags.push(INCOMPLETE_NUTRITION);
+    }
     return {
       food_key: meal.id,
       kind: 'meal',
@@ -381,7 +390,7 @@ export class SqliteSavedMealService implements SavedMealService {
       nutrients: meal.total.nutrients,
       serving_weights: [],
       estimate: false,
-      flags: meal.deleted ? ['deleted'] : [],
+      flags,
       source_note: meal.notes,
     };
   }
@@ -420,8 +429,8 @@ export class SqliteSavedMealService implements SavedMealService {
     const insert = this.db.prepare(
       `INSERT INTO ingredient_lines
         (id, recipe_id, meal_id, position, food_key, name, amount, unit, grams,
-         state, note, nutrients_json)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         state, note, group_name, nutrients_json)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     items.forEach((item, position) => {
       insert.run(
@@ -435,6 +444,7 @@ export class SqliteSavedMealService implements SavedMealService {
         item.grams,
         item.state,
         item.note,
+        item.group,
         JSON.stringify(item.nutrients),
       );
     });
@@ -443,7 +453,7 @@ export class SqliteSavedMealService implements SavedMealService {
   private getMealItems(mealId: string): Ingredient[] {
     const rows = this.db
       .prepare(
-        `SELECT id, food_key, name, amount, unit, grams, state, note,
+        `SELECT id, food_key, name, amount, unit, grams, state, note, group_name,
                 nutrients_json
          FROM ingredient_lines
          WHERE meal_id = ?

@@ -6,10 +6,12 @@ import type {Meal, Nutrients} from '../schemas/common.ts';
 import type {DayStatus} from '../schemas/log.ts';
 import {readSettings} from '../core/settings/settings_service.ts';
 import {
+  partialFrom,
   scaleNutrients,
   sumNutrients,
   unknownNutrients,
   withNutrients,
+  withPartial,
 } from '../core/nutrition/nutrients.ts';
 import {writeCsv} from './csv.ts';
 import type {CsvValue} from './csv.ts';
@@ -36,6 +38,7 @@ const FOOD_HEADER = [
   'words',
   'id',
   'eaten_at',
+  'partial',
 ] as const;
 
 const DAILY_HEADER = [
@@ -98,6 +101,7 @@ interface LogRow {
   readonly sugar_g: number | null;
   readonly sodium_mg: number | null;
   readonly micros_json: string;
+  readonly partial_json: string;
   readonly food_key: string | null;
   readonly source: string;
   readonly exact_words: string | null;
@@ -164,6 +168,7 @@ interface LineRow {
   readonly grams: number | null;
   readonly state: string | null;
   readonly note: string | null;
+  readonly group_name: string | null;
   readonly nutrients_json: string;
 }
 
@@ -180,6 +185,8 @@ interface RecipeRow {
   readonly tags_json: string;
   readonly notes: string | null;
   readonly source_url: string | null;
+  readonly links_json: string;
+  readonly import_key: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -314,7 +321,7 @@ function decodeNumberRecord(value: unknown): Record<string, number> {
 function decodeStoredNutrients(text: string): Nutrients {
   const value = parseJson(text);
   if (!isObject(value)) return unknownNutrients();
-  return withNutrients(unknownNutrients(), {
+  const nutrients = withNutrients(unknownNutrients(), {
     kcal: numberOrNull(value['kcal']),
     protein_g: numberOrNull(value['protein_g']),
     carbs_g: numberOrNull(value['carbs_g']),
@@ -324,10 +331,11 @@ function decodeStoredNutrients(text: string): Nutrients {
     sodium_mg: numberOrNull(value['sodium_mg']),
     micros: decodeNumberRecord(value['micros']),
   });
+  return withPartial(nutrients, partialFrom(value['partial']));
 }
 
 function nutrientsFromLogRow(row: LogRow): Nutrients {
-  return {
+  const nutrients: Nutrients = {
     kcal: row.kcal,
     protein_g: row.protein_g,
     carbs_g: row.carbs_g,
@@ -337,6 +345,7 @@ function nutrientsFromLogRow(row: LogRow): Nutrients {
     sodium_mg: row.sodium_mg,
     micros: decodeNumberRecord(parseJson(row.micros_json)),
   };
+  return withPartial(nutrients, partialFrom(parseJson(row.partial_json)));
 }
 
 function decodeServingWeights(text: string): {unit: string; grams: number}[] {
@@ -377,6 +386,7 @@ interface ExportLine {
   readonly grams: number | null;
   readonly state: string | null;
   readonly note: string | null;
+  readonly group: string | null;
   readonly nutrients: Nutrients;
 }
 
@@ -391,6 +401,7 @@ function lineFromRow(row: LineRow): ExportLine {
     grams: row.grams,
     state: row.state,
     note: row.note,
+    group: row.group_name,
     nutrients: decodeStoredNutrients(row.nutrients_json),
   };
 }
@@ -430,6 +441,8 @@ function recipeJson(
     tags: decodeStringArray(row.tags_json),
     notes: row.notes,
     source_url: row.source_url,
+    links: parseJson(row.links_json),
+    import_key: row.import_key,
     total,
     per_serving: perServing,
     per_100g: per100g,
@@ -558,8 +571,8 @@ function selectMainRows(main: Database.Database): LogRow[] {
     .prepare(
       `SELECT id, food_day, eaten_at, meal, name, amount, unit, grams,
          kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
-         micros_json, food_key, source, exact_words, flags_json, logged_from,
-         log_group, import_key, created_at, updated_at, deleted_at
+         micros_json, partial_json, food_key, source, exact_words, flags_json,
+         logged_from, log_group, import_key, created_at, updated_at, deleted_at
        FROM log_entries ${LOG_ORDER}`,
     )
     .all() as LogRow[];
@@ -613,6 +626,7 @@ function foodCsv(entries: readonly LogRow[]): string {
       row.exact_words,
       row.id,
       row.eaten_at,
+      JSON.stringify(nutrients.partial ?? []),
     ]);
   }
   return writeCsv(rows);
@@ -757,7 +771,8 @@ function crumbJson(
   const recipeRows = main
     .prepare(
       `SELECT id, version, name, aliases_json, steps_json, prep_min, cook_min,
-         servings, cooked_grams, tags_json, notes, source_url, created_at,
+         servings, cooked_grams, tags_json, notes, source_url, links_json,
+         import_key, created_at,
          updated_at, deleted_at
        FROM recipes ORDER BY rowid`,
     )
@@ -765,7 +780,7 @@ function crumbJson(
   const lineRows = main
     .prepare(
       `SELECT id, recipe_id, meal_id, position, food_key, name, amount, unit,
-         grams, state, note, nutrients_json
+         grams, state, note, group_name, nutrients_json
        FROM ingredient_lines ORDER BY position, rowid`,
     )
     .all() as LineRow[];

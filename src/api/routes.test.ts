@@ -155,6 +155,7 @@ const INGREDIENT = {
   grams: 100,
   state: null,
   note: null,
+  group: null,
   nutrients: nutrients({kcal: 100}),
 } satisfies ReturnType<Crumb['saveRecipe']>['recipe']['ingredients'][number];
 
@@ -173,6 +174,8 @@ const RECIPE = {
   tags: [],
   notes: null,
   source_url: null,
+  links: [],
+  import_key: null,
   total: {nutrients: nutrients({kcal: 100}), missing: []},
   per_serving: nutrients({kcal: 50}),
   per_100g: null,
@@ -314,6 +317,7 @@ const GET_LOG_OUTPUT = {
 
 const SAVE_RECIPE_OUTPUT = {
   recipe: RECIPE,
+  already_there: false,
   changes: [],
   not_refreshed: [],
 } satisfies ReturnType<Crumb['saveRecipe']>;
@@ -1531,6 +1535,16 @@ describe('request validation', () => {
       body: {
         name: 'Recipe',
         ingredients: [{food_key: 'own:testfood01', oops: 1}],
+      },
+      field: 'oops',
+    },
+    {
+      name: 'unknown recipe link field',
+      path: '/api/recipes',
+      method: 'POST',
+      body: {
+        name: 'Recipe',
+        links: [{url: 'https://example.com/v', oops: 1}],
       },
       field: 'oops',
     },

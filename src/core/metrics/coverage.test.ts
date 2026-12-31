@@ -3,7 +3,9 @@ import {nutrients} from '../../../tests/fixtures/core.ts';
 import type {NutrientsInput} from '../../schemas/common.ts';
 import type {LogEntry} from '../../schemas/log.ts';
 import type {MetricName} from '../../schemas/metrics.ts';
+import {withPartial} from '../nutrition/nutrients.ts';
 import {nutrientDays} from './coverage.ts';
+import {describeValues} from './statistics.ts';
 import type {DayData} from './types.ts';
 
 function day(values: NutrientsInput[], water: number | null = null): DayData {
@@ -37,6 +39,7 @@ describe('nutrientDays', () => {
       known: 0.3,
       entries: 3,
       missing: 1,
+      has_value: true,
       counts: true,
     });
   });
@@ -102,6 +105,34 @@ describe('nutrientDays', () => {
     ).toMatchObject({known: 2, missing: 1, counts: true});
   });
 
+  it('takes a partial value as missing, with a known minimum', () => {
+    const partial = (values: NutrientsInput, names: string[]): LogEntry =>
+      ({nutrients: withPartial(nutrients(values), names)}) as LogEntry;
+    const read = (nutrient: MetricName, entries: LogEntry[]) =>
+      nutrientDays(
+        {food_days: [{...day([]), entries}], water_days: []},
+        nutrient,
+      );
+    const small = {kcal: 10, protein_g: 1, micros: {potassium_mg: 5}};
+    const full = partial({...small, kcal: 90}, []);
+    const names = ['protein_g', 'potassium_mg'];
+    expect(read('protein_g', [full, partial(small, names)])[0]).toMatchObject({
+      known: 2,
+      missing: 1,
+      counts: true,
+    });
+    const large = partial({...small, kcal: 100}, names);
+    for (const name of ['protein_g', 'potassium_mg'] as const) {
+      expect(read(name, [full, large])[0]?.counts).toBe(false);
+    }
+    // A partial kcal value makes the 90% rule impossible.
+    const noKcal = partial({...small, protein_g: null}, ['kcal']);
+    expect(read('protein_g', [full, noKcal])[0]?.counts).toBe(false);
+    // 0 can also be a minimum.
+    const zero = read('kcal', [partial({kcal: 0}, ['kcal'])]);
+    expect(describeValues(zero)).toMatchObject({mean: null, at_least: 0});
+  });
+
   it('gives real zeros for a fast day', () => {
     const fast: DayData = {...day([]), status: 'fast'};
     expect(
@@ -112,6 +143,7 @@ describe('nutrientDays', () => {
         known: 0,
         entries: 0,
         missing: 0,
+        has_value: true,
         counts: true,
       },
     ]);
@@ -129,6 +161,7 @@ describe('nutrientDays', () => {
         known: 750,
         entries: 0,
         missing: 0,
+        has_value: true,
         counts: true,
       },
     ]);

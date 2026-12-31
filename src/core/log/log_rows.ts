@@ -2,6 +2,7 @@
 import {MEALS} from '../../schemas/common.ts';
 import type {Meal, Nutrients} from '../../schemas/common.ts';
 import type {LogEntry} from '../../schemas/log.ts';
+import {partialFrom, withPartial} from '../nutrition/nutrients.ts';
 
 /** One row, as `LOG_SELECT` reads it. */
 export interface LogRow {
@@ -22,6 +23,7 @@ export interface LogRow {
   readonly sugar_g: number | null;
   readonly sodium_mg: number | null;
   readonly micros_json: string;
+  readonly partial_json: string;
   readonly food_key: string | null;
   readonly source: string;
   readonly exact_words: string | null;
@@ -59,6 +61,7 @@ const LOG_COLUMNS = [
   'sugar_g',
   'sodium_mg',
   'micros_json',
+  'partial_json',
   'food_key',
   'source',
   'exact_words',
@@ -138,7 +141,7 @@ function parseMicros(text: string): Record<string, number> {
 
 /** Nutrients of a row. */
 export function rowNutrients(row: LogRow): Nutrients {
-  return {
+  const nutrients: Nutrients = {
     kcal: row.kcal,
     protein_g: row.protein_g,
     carbs_g: row.carbs_g,
@@ -148,6 +151,7 @@ export function rowNutrients(row: LogRow): Nutrients {
     sodium_mg: row.sodium_mg,
     micros: parseMicros(row.micros_json),
   };
+  return withPartial(nutrients, partialFrom(JSON.parse(row.partial_json)));
 }
 
 /** The public form of a row. */

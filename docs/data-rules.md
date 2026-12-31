@@ -5,6 +5,9 @@
 - `null` means "not known". It does not mean 0.
 - A total adds only the known values. The result shows which entries have missing values. Such a total is a minimum.
 - If no entry has a value, the total is `null`.
+- `partial` in `nutrients` names the values that are only a minimum, because a part is not known. If the list is absent, no value is partial. The list can also name other nutrients, for example `potassium_mg`. `missing` does not name these.
+
+For example, a recipe has an ingredient without a kcal value. Then the kcal of the recipe, of one serving and of 100 g is partial. The log entry of this recipe is also partial, and `total.missing` of the day names it. Averages and goals treat a partial value as a missing value with a known minimum. If the user states the value, it is not partial.
 
 ## Log entries
 
@@ -56,6 +59,9 @@ The search, the learned names and a recipe refresh then use the own food. If you
 ## Recipes
 
 - A recipe must have a name and one ingredient. Steps, times, servings and the cooked weight are optional.
+- An ingredient can have a `group`, for example "Filling" or "Dip". The order of the list does not change.
+- `source_url` is the main source. `links` has more links, each with a `url` and a `title` or `null`.
+- `import_key` is the ID of the recipe in a different system. Crumb adds a recipe with the same key only one time.
 - Each ingredient keeps a copy of its nutrients. `refresh_nutrients` gets the new values and shows the differences. `not_refreshed` shows each ingredient whose food is missing or deleted. It keeps its old values.
 - Each recipe has a version number. An edit of an old version is an error. Thus one client cannot remove the changes of a different client.
 - To log a recipe, use servings or cooked grams. If the recipe has none of these values, Crumb gives an error and does not guess.
@@ -128,7 +134,7 @@ For water, a day counts if it is before today, is not `incomplete` and has water
 
 A day that counts can have entries with unknown values. Then it is in the average of a nutrient only if its values are sufficient:
 
-- **kcal:** each entry has a kcal value.
+- **kcal:** each entry has a kcal value that is not partial.
 - **Other nutrients:** each entry has a value. As an alternative, all entries have kcal, and 90% of the kcal is from entries with a value.
 - **Sodium:** if a value is missing, 90% of the entries must also have a value. Salt and pickles have few kcal.
 - If all entries of a day have 0 kcal, Crumb uses the share of entries with a value.

@@ -2,7 +2,7 @@
 import type {LogEntry} from '../../schemas/log.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {TopFoods} from './types.ts';
-import {entryValue, round3} from './values.ts';
+import {entryValue, isIncomplete, round3} from './values.ts';
 
 interface Food {
   readonly food_key: string | null;
@@ -80,10 +80,11 @@ export const topFoods: TopFoods = (nutrient, foodDays, limit) => {
     entries += 1;
     food.entries += 1;
     const value = entryValue(entry, nutrient);
-    if (value === null) {
+    if (isIncomplete(entry, nutrient)) {
       food.missing += 1;
       withoutValue += 1;
-    } else {
+    }
+    if (value !== null) {
       food.sum = (food.sum ?? 0) + value;
       total = (total ?? 0) + value;
     }

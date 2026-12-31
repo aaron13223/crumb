@@ -8,6 +8,7 @@ function day(date: number, known: number, counts = true): DayValue {
     known,
     entries: 1,
     missing: counts ? 0 : 1,
+    has_value: true,
     counts,
   };
 }

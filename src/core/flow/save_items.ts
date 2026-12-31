@@ -30,6 +30,9 @@ export function saveRecipe(
   return deps.atomic(() => {
     const output = deps.recipes.save(input);
     const target = output.recipe;
+    if (output.already_there) {
+      return {...output, recipe: fillImageItem(deps, target)};
+    }
     if (input.copy_from !== undefined) {
       copyOrSetImageIds(deps, input.copy_from, target.id, input.image_ids);
     } else {

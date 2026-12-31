@@ -9,7 +9,7 @@ import {selectDays} from '../metrics/day_selection.ts';
 import {describeValues} from '../metrics/statistics.ts';
 import type {DayData, DaySelection, Period} from '../metrics/types.ts';
 import {round3} from '../metrics/values.ts';
-import {unknownNutrients} from '../nutrition/nutrients.ts';
+import {unknownNutrients, withPartial} from '../nutrition/nutrients.ts';
 
 /**
  * The figures of one day for the view `day`. They are the totals of the day,
@@ -33,7 +33,7 @@ export function dayAverage(day: LogDay): PeriodAverage {
     from: day.food_day,
     to: day.food_day,
     days_with_food: day.entry_count > 0 ? 1 : 0,
-    average,
+    average: withPartial(average, day.total.nutrients.partial ?? []),
     days_used: daysUsed,
     incomplete: day.total.missing.map(part => ({
       nutrient: part.nutrient,

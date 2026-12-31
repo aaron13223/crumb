@@ -1,5 +1,5 @@
 /** @fileoverview Mean, median, spread and change. */
-import type {ComparePeriods, DayValue, DescribeValues} from './types.ts';
+import type {ComparePeriods, DescribeValues} from './types.ts';
 import {round3} from './values.ts';
 
 /** With fewer days that count, a period is too short for a comparison. */
@@ -24,14 +24,6 @@ function deviation(numbers: readonly number[]): number {
   return Math.sqrt(squares / (numbers.length - 1));
 }
 
-/**
- * True if a value is a known amount, also 0. A fast day and a water day have no
- * entries, and their amount is known.
- */
-function isKnown(value: DayValue): boolean {
-  return value.entries === 0 || value.entries > value.missing;
-}
-
 /** See `DescribeValues`. */
 export const describeValues: DescribeValues = values => {
   const used = values.filter(v => v.counts).map(v => v.known);
@@ -41,7 +33,7 @@ export const describeValues: DescribeValues = values => {
     mean: count === 0 ? null : round3(sum(used) / count),
     median: count === 0 ? null : round3(middle(used.toSorted((a, b) => a - b))),
     sd: count < 2 ? null : round3(deviation(used)),
-    at_least: values.some(isKnown)
+    at_least: values.some(value => value.has_value)
       ? round3(sum(values.map(v => v.known)) / values.length)
       : null,
   };

@@ -92,8 +92,10 @@ If the client sends no amount and unit, Crumb uses the amount from the request. 
 | ---------------------- | ------------------------------------------------------------- |
 | `dry_values`           | The values are for the raw, dry food, not for the cooked dish |
 | `kcal_macros_disagree` | The kcal value does not agree with protein, carbs and fat     |
-| `incomplete_nutrition` | The recipe has an ingredient without a kcal value             |
+| `incomplete_nutrition` | A part of the recipe or saved meal has no known kcal value    |
 
 A [food file](food-sources.md#food-file) can also have its own flags.
+
+A log entry has `incomplete_nutrition` only if its own kcal is not complete.
 
 An estimated value is not a food flag. The log entry gets the flag `estimate`.

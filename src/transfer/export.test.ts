@@ -10,7 +10,10 @@ import {
   memoryRestaurants,
 } from '../../tests/fixtures/core.ts';
 import {DEFAULT_USER_SETTINGS} from '../core/contracts/settings.ts';
+import {setupFlow} from '../core/flow/test_helpers.ts';
 import {sumNutrients} from '../core/nutrition/nutrients.ts';
+import {logFoodInputSchema} from '../schemas/log.ts';
+import {saveRecipeInputSchema} from '../schemas/recipes.ts';
 import type {Nutrients} from '../schemas/common.ts';
 import {readCsv} from './csv.ts';
 import {exportAll} from './export.ts';
@@ -585,6 +588,7 @@ describe('exportAll', () => {
       'words',
       'id',
       'eaten_at',
+      'partial',
     ]);
     expect(food.rows.map(row => row['name'])).toEqual([
       'Dal Tadka',
@@ -1090,6 +1094,57 @@ describe('exportAll', () => {
     expect(fs.readdirSync(dir).filter(name => name.includes('.tmp'))).toEqual(
       [],
     );
+  });
+
+  it('exports groups, links, the import key and partial values', () => {
+    const {app, main} = setupFlow();
+    const {recipe} = app.saveRecipe(
+      saveRecipeInputSchema.parse({
+        name: 'Test Pie',
+        servings: 1,
+        import_key: 'note-1',
+        links: [{url: 'https://example.com/video'}],
+        ingredients: [
+          {name: 'Beans', group: 'Filling', nutrients: {kcal: 300}},
+          {name: 'Yogurt'},
+        ],
+      }),
+    );
+    app.logFood(
+      logFoodInputSchema.parse({
+        items: [{food_key: recipe.id}],
+        food_day: '2026-12-26',
+        meal: 'lunch',
+      }),
+    );
+    const dir = makeDir();
+    exportAll({main, dir});
+    const read = (name: string) =>
+      fs.readFileSync(path.join(dir, name), 'utf8');
+    const kcal = {kcal: 300, partial: ['kcal']};
+    expect(JSON.parse(read('crumb.json'))).toMatchObject({
+      recipes: [
+        {
+          import_key: 'note-1',
+          links: [{url: 'https://example.com/video', title: null}],
+          per_serving: kcal,
+        },
+      ],
+    });
+    expect(read('crumb.json')).toContain('"group": "Filling"');
+    const [header = [], row = []] = readCsv(read('daily.csv'));
+    expect(row[header.indexOf('missing')]).toContain('kcal');
+
+    const empty = memoryMain();
+    const report = importHistory({
+      db: empty,
+      csv: read('food.csv'),
+      clock: new FixedClock(),
+    });
+    expect(report.added).toBe(1);
+    expect(
+      empty.prepare('SELECT partial_json FROM log_entries').pluck().get(),
+    ).toBe('["kcal"]');
   });
 
   it('round-trips food.csv into an empty database with the same day totals', () => {

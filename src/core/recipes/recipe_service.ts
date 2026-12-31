@@ -10,8 +10,10 @@ import type {
   Recipe,
   SaveRecipeInput,
   SaveRecipeOutput,
+  RecipeLink,
   Scale,
 } from '../../schemas/recipes.ts';
+import {recipeSchema} from '../../schemas/recipes.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {
   FindQuery,
@@ -30,6 +32,8 @@ import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
 import {SqliteUsage} from '../history/usage.ts';
 import {
+  INCOMPLETE_NUTRITION,
+  isIncompleteValue,
   scaleNutrients,
   sumNutrients,
   unknownNutrients,
@@ -56,6 +60,8 @@ interface RecipeRow {
   readonly tags_json: string;
   readonly notes: string | null;
   readonly source_url: string | null;
+  readonly links_json: string;
+  readonly import_key: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -63,8 +69,8 @@ interface RecipeRow {
 
 const SELECT_RECIPE = `
   SELECT id, version, name, aliases_json, steps_json, prep_min, cook_min,
-         servings, cooked_grams, tags_json, notes, source_url, created_at,
-         updated_at, deleted_at
+         servings, cooked_grams, tags_json, notes, source_url, links_json,
+         import_key, created_at, updated_at, deleted_at
   FROM recipes
 `;
 
@@ -73,6 +79,10 @@ function parseStrings(json: string): string[] {
   return Array.isArray(value)
     ? value.filter((item): item is string => typeof item === 'string')
     : [];
+}
+
+function parseLinks(json: string): RecipeLink[] {
+  return recipeSchema.shape.links.parse(JSON.parse(json));
 }
 
 function totalMinutes(
@@ -338,6 +348,25 @@ export class SqliteRecipeService implements RecipeService {
         'To use refresh_nutrients, send the id of the recipe.',
       );
     }
+    if (input.import_key !== undefined) {
+      if (input.id !== undefined || input.copy_from !== undefined) {
+        throw new CrumbError(
+          'invalid_input',
+          'import_key works only for a new recipe. Remove import_key, or remove id and copy_from.',
+        );
+      }
+      const known = this.db
+        .prepare('SELECT id FROM recipes WHERE import_key = ?')
+        .get(input.import_key) as {readonly id: string} | undefined;
+      if (known !== undefined) {
+        return {
+          recipe: this.loadOrThrow(known.id),
+          already_there: true,
+          changes: [],
+          not_refreshed: [],
+        };
+      }
+    }
     this.validateNumbers(input);
     if (input.id !== undefined) return this.saveEdit(input, input.id);
     if (input.copy_from !== undefined) {
@@ -377,11 +406,18 @@ export class SqliteRecipeService implements RecipeService {
       tags: input.tags === undefined ? [] : [...input.tags],
       notes: input.notes ?? null,
       sourceUrl: input.source_url ?? null,
+      links: input.links ?? [],
+      importKey: input.import_key ?? null,
       createdAt: now,
       updatedAt: now,
     });
     this.replaceLines(id, lines);
-    return {recipe: this.loadOrThrow(id), changes: [], not_refreshed: []};
+    return {
+      recipe: this.loadOrThrow(id),
+      already_there: false,
+      changes: [],
+      not_refreshed: [],
+    };
   }
 
   private saveEdit(input: SaveRecipeInput, id: string): SaveRecipeOutput {
@@ -471,7 +507,8 @@ export class SqliteRecipeService implements RecipeService {
         `UPDATE recipes
          SET version = ?, name = ?, aliases_json = ?, steps_json = ?,
              prep_min = ?, cook_min = ?, servings = ?, cooked_grams = ?,
-             tags_json = ?, notes = ?, source_url = ?, updated_at = ?
+             tags_json = ?, notes = ?, source_url = ?, links_json = ?,
+             updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -486,13 +523,19 @@ export class SqliteRecipeService implements RecipeService {
         JSON.stringify(tags),
         notes,
         sourceUrl,
+        JSON.stringify(input.links ?? existing.links),
         this.now(),
         id,
       );
     if (ingredientsChanged || input.refresh_nutrients === true) {
       this.replaceLines(id, lines);
     }
-    return {recipe: this.loadOrThrow(id), changes, not_refreshed: notRefreshed};
+    return {
+      recipe: this.loadOrThrow(id),
+      already_there: false,
+      changes,
+      not_refreshed: notRefreshed,
+    };
   }
 
   private saveCopy(input: SaveRecipeInput, sourceId: string): SaveRecipeOutput {
@@ -551,11 +594,18 @@ export class SqliteRecipeService implements RecipeService {
       notes: input.notes === undefined ? source.notes : input.notes,
       sourceUrl:
         input.source_url === undefined ? source.source_url : input.source_url,
+      links: input.links ?? source.links,
+      importKey: null,
       createdAt: now,
       updatedAt: now,
     });
     this.replaceLines(id, lines);
-    return {recipe: this.loadOrThrow(id), changes: [], not_refreshed: []};
+    return {
+      recipe: this.loadOrThrow(id),
+      already_there: false,
+      changes: [],
+      not_refreshed: [],
+    };
   }
 
   private proposedTargets(
@@ -721,6 +771,8 @@ export class SqliteRecipeService implements RecipeService {
       tags: parseStrings(row.tags_json),
       notes: row.notes,
       source_url: row.source_url,
+      links: parseLinks(row.links_json),
+      import_key: row.import_key,
       total,
       per_serving:
         servings === null
@@ -758,8 +810,8 @@ export class SqliteRecipeService implements RecipeService {
     }
     const flags: string[] = [];
     if (recipe.deleted) flags.push('deleted');
-    if (recipe.ingredients.some(line => line.nutrients.kcal === null)) {
-      flags.push('incomplete_nutrition');
+    if (isIncompleteValue(recipe.total.nutrients, 'kcal')) {
+      flags.push(INCOMPLETE_NUTRITION);
     }
     return {
       food_key: recipe.id,
@@ -793,6 +845,8 @@ export class SqliteRecipeService implements RecipeService {
     tags: string[];
     notes: string | null;
     sourceUrl: string | null;
+    links: readonly RecipeLink[];
+    importKey: string | null;
     createdAt: string;
     updatedAt: string;
   }): void {
@@ -800,9 +854,9 @@ export class SqliteRecipeService implements RecipeService {
       .prepare(
         `INSERT INTO recipes
           (id, version, name, aliases_json, steps_json, prep_min, cook_min,
-           servings, cooked_grams, tags_json, notes, source_url, created_at,
-           updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+           servings, cooked_grams, tags_json, notes, source_url, links_json,
+           import_key, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
       .run(
         recipe.id,
@@ -817,6 +871,8 @@ export class SqliteRecipeService implements RecipeService {
         JSON.stringify(recipe.tags),
         recipe.notes,
         recipe.sourceUrl,
+        JSON.stringify(recipe.links),
+        recipe.importKey,
         recipe.createdAt,
         recipe.updatedAt,
       );
@@ -829,8 +885,8 @@ export class SqliteRecipeService implements RecipeService {
     const insert = this.db.prepare(
       `INSERT INTO ingredient_lines
         (id, recipe_id, meal_id, position, food_key, name, amount, unit, grams,
-         state, note, nutrients_json)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         state, note, group_name, nutrients_json)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     lines.forEach((line, position) => {
       insert.run(
@@ -844,6 +900,7 @@ export class SqliteRecipeService implements RecipeService {
         line.grams,
         line.state,
         line.note,
+        line.group,
         JSON.stringify(line.nutrients),
       );
     });
@@ -852,7 +909,7 @@ export class SqliteRecipeService implements RecipeService {
   private getRecipeLines(recipeId: string): Ingredient[] {
     const rows = this.db
       .prepare(
-        `SELECT id, food_key, name, amount, unit, grams, state, note,
+        `SELECT id, food_key, name, amount, unit, grams, state, note, group_name,
                 nutrients_json
          FROM ingredient_lines
          WHERE recipe_id = ?
@@ -870,7 +927,7 @@ export class SqliteRecipeService implements RecipeService {
     const marks = recipeIds.map(() => '?').join(',');
     const rows = this.db
       .prepare(
-        `SELECT recipe_id, id, food_key, name, amount, unit, grams, state, note,
+        `SELECT recipe_id, id, food_key, name, amount, unit, grams, state, note, group_name,
                 nutrients_json
          FROM ingredient_lines
          WHERE recipe_id IN (${marks})

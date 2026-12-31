@@ -140,6 +140,7 @@ function ingredient(): Ingredient {
     grams: 150,
     state: null,
     note: null,
+    group: null,
     nutrients: nutrients({kcal: 110}),
   };
 }
@@ -160,6 +161,8 @@ function recipe(): Recipe {
     tags: [],
     notes: null,
     source_url: null,
+    links: [],
+    import_key: null,
     total: {nutrients: nutrients({kcal: 220}), missing: []},
     per_serving: nutrients({kcal: 110}),
     per_100g: nutrients({kcal: 73.333}),
@@ -327,6 +330,7 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   saveFood: ownFood(),
   saveRecipe: {
     recipe: recipe(),
+    already_there: false,
     changes: [],
     not_refreshed: [],
   } satisfies SaveRecipeOutput,
