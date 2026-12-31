@@ -25,7 +25,7 @@ If no food name explains the full request, Crumb searches with the other words. 
 
 Crumb repairs spelling in three cases. The cases are no word match, unexplained words in the best word match, or a rare request word in the catalog. Crumb repairs one word at a time and keeps the correct words. A good word match stays before a repaired match. A repaired match is never sure.
 
-Crumb does not repair a word that is very different from the catalog word. For example, this can occur with a brand name. The client must then correct the spelling and search again.
+Crumb does not repair a word that is very different from the catalog word. For example, this can occur with a brand name. The client must then correct the spelling and search again. [Past foods](#past-foods) accepts more differences, but only for foods in the log.
 
 Crumb also searches a joined or split form of the request. It does this only when no food name explains the full request. It uses words that the catalog has. A food that explains the full request comes before a food with extra words.
 
@@ -56,6 +56,19 @@ If a match is not sure, `not_sure_because` gives the reasons. The client must th
 ## Learned names
 
 When the client sends `words` and `food_key` together, Crumb keeps the words and the food. It does not learn `exact_words` then, because that can be a full message. The next search for the same words gives this food first. Conditions 1 to 4 do not apply to it. Thus the match is sure if the kcal value and the portion are known and the food has no flag.
+
+## Past foods
+
+`past_foods` in the answer has at most five foods of the log that match the request. It also finds entries without a food key, for example from an imported history.
+
+- Each request word must be in the name, the brand or one of the other names of the food.
+- If no food has all the words, Crumb accepts a similar spelling. Then `match` is `typo`. Double letters and letters with a similar sound are equal, for example "g" and "k". A long word can also have one incorrect letter.
+- Entries with the same food key are one food. Entries without a food key are one food if they have the same name.
+- An exact name comes first, and then the food with the most uses. The values are those of the newest entry.
+- `past_foods` does not change `sure` or `candidates`.
+- With `kinds`, the list has only foods with a food key of these kinds.
+
+If `food_key` is not `null`, use it in `log_food`. If it is `null`, log the food again with `copy_entries` and `entry_id`. To change the amount of the copy, use `update_entry` with `amount` or `scale_to_kcal`.
 
 ## Portions
 

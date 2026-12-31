@@ -48,6 +48,8 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | `restore_item`   | `POST /api/items/{id}/restore`                 | Bring back a deleted item                |
 | `list_sources`   | `GET /api/sources`                             | Read the food sources and their licenses |
 
+The answer of `search_food` also has `past_foods`, the matching foods of the log. See [Past foods](search.md#past-foods).
+
 `GET /health` shows if the server runs and if it has a catalog. It is the only route without a token.
 
 ## Instructions for an AI agent
@@ -85,6 +87,27 @@ The call can have `food_day`, `eaten_at` and `meal`. Each item can also have its
 - An item with only `meal` takes the day and the time from the call.
 
 Thus one call can log the dinner of yesterday and the breakfast of today. `days` in the answer has the total of each day that changed. `item_assumed` shows what Crumb assumed for each item.
+
+### Log a stated kcal
+
+The user can state the kcal of a known food, for example "the sandwich was 852 kcal". Send `scale_to_kcal` with a `food_key` or `words`:
+
+```json
+{
+  "items": [{"food_key": "own:abc123", "unit": "piece", "scale_to_kcal": 852}]
+}
+```
+
+- Crumb calculates the amount and scales all nutrients. The kcal of the entry is then exactly the stated value.
+- `unit` is the unit of the calculated amount. Without `unit`, the amount is in grams or servings, as the values of the food are.
+- Do not send `amount`, `grams`, `nutrients` or `changes` in the same item.
+- For a saved meal, Crumb scales each food by the same factor.
+- Crumb does not learn the calculated amount as the usual amount.
+- If the kcal of the food is 0 or not known, Crumb gives the error `invalid_input` and writes nothing. This applies also to a recipe with an ingredient without kcal. Send `nutrients` with the values that you know.
+
+`nutrients: {"kcal": 852}` is different. It changes only the kcal, and the other values stay as they are for the amount.
+
+`update_entry` also accepts `scale_to_kcal`. It scales the amount and all nutrients of the entry, also if the entry has no `food_key`. If the entry has a stated kcal and old values for the other nutrients, send `food_key` too. Crumb then calculates all values again from the food.
 
 ## Copy a day
 
@@ -173,7 +196,7 @@ A period can have at most 366 days, and a result at most 62 groups. A group with
 
 - `client_id` is your own ID of the entry. If you send the same entry again, the status is `already_there`, also if the entry is deleted. If the contents are different, the entry has an error.
 - `food_day` or `eaten_at` is necessary. If a food has no `eaten_at`, `meal` is also necessary, and the time stays `null`.
-- The food fields are the same as in `log_food`. At most 50 entries can have `words` without a `food_key`, because each search takes time.
+- The food fields are the same as in `log_food`, also `scale_to_kcal`. At most 50 entries can have `words` without a `food_key`, because each search takes time.
 - Crumb writes all entries or none. The answer shows all problems together, with at most three candidates for each entry that is not sure.
 - `dry_run: true` gives the same report and writes nothing.
 - Crumb learns names from this call only with `learn: true`.

@@ -1,10 +1,6 @@
 /** @fileoverview `logFood`: resolve every item, then write all or none. */
 import type {Meal, Nutrients} from '../../schemas/common.ts';
-import type {
-  FoodCandidate,
-  FoodItem,
-  SearchFoodOutput,
-} from '../../schemas/foods.ts';
+import type {FoodCandidate, FoodItem} from '../../schemas/foods.ts';
 import type {
   Assumed,
   DaySummary,
@@ -21,12 +17,19 @@ import type {
 } from '../contracts/log.ts';
 import type {RecipeLogRequest} from '../contracts/items.ts';
 import {CrumbError} from '../contracts/errors.ts';
+import type {SearchResult} from '../contracts/food_lookup.ts';
 import {nutrientsForPortion, unknownNutrients} from '../nutrition/nutrients.ts';
 import {newId} from '../db/ids.ts';
 import {normalizeText} from '../text/normalize.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {fillImages, mergeImageIds} from './image_links.ts';
 import type {EntryWhen} from './food_entries.ts';
+import {
+  cannotScaleError,
+  kcalFactor,
+  scaleFoodToKcal,
+  usualAmount,
+} from './scale_to_kcal.ts';
 import {
   duplicateNote,
   entryFromFood,
@@ -59,7 +62,7 @@ type SearchRecord =
       readonly kind: 'unsure';
       readonly index: number;
       readonly words: string;
-      readonly result: SearchFoodOutput;
+      readonly result: SearchResult;
     };
 
 /** One item after Crumb resolves it. */
@@ -454,6 +457,143 @@ function withSearchServings(item: LogItem, servings: number | null): LogItem {
   return {...item, amount: servings};
 }
 
+function refusePlainWater(deps: CrumbDeps, words: string): void {
+  if (!deps.water.isPlainWater(words)) return;
+  throw new CrumbError(
+    'use_log_water',
+    'Plain water is logged with the log_water tool, not log_food. Send the amount and unit to log_water.',
+    {tool: 'log_water'},
+  );
+}
+
+/** Learns the name, but not the amount: a stated kcal is for one time. */
+function learnWithoutAmount(
+  deps: CrumbDeps,
+  item: LogItem,
+  foodKey: string,
+  corrected: boolean,
+): LearnRequest | null {
+  const learn = learnIfNamed(item, foodKey, corrected);
+  if (learn === null) return null;
+  return {...learn, ...usualAmount(deps.learned, learn.words, foodKey)};
+}
+
+function scaledMealEntries(
+  deps: CrumbDeps,
+  when: EntryWhen,
+  item: LogItem,
+  food: FoodItem,
+  kcal: number,
+): NewLogEntry[] {
+  const lines = deps.meals.forLog(food.food_key, undefined, 1);
+  const unknown = lines.find(line => line.nutrients.kcal === null);
+  if (unknown !== undefined) {
+    throw cannotScaleError(food.name, `"${unknown.name}" has no kcal value`);
+  }
+  const factor = kcalFactor(
+    {name: food.name, kcal: food.nutrients.kcal, flags: food.flags},
+    kcal,
+  );
+  return mealPlan(deps, when, {...item, amount: factor}, food, false).entries;
+}
+
+function scaledEntries(
+  deps: CrumbDeps,
+  when: EntryWhen,
+  item: LogItem,
+  food: FoodItem,
+  kcal: number,
+): NewLogEntry[] {
+  if (food.kind === 'meal') {
+    return scaledMealEntries(deps, when, item, food, kcal);
+  }
+  const scaled = scaleFoodToKcal({
+    portions: deps.portions,
+    food,
+    kcal,
+    unit: item.unit,
+    words: item.words,
+    action: 'log',
+  });
+  return [
+    {
+      food_day: when.food_day,
+      eaten_at: when.eaten_at,
+      meal: when.meal,
+      name: item.name ?? food.name,
+      amount: scaled.amount,
+      unit: scaled.unit,
+      grams: scaled.grams,
+      nutrients: scaled.nutrients,
+      food_key: food.food_key,
+      source: food.kind,
+      exact_words: exactWordsOf(item),
+      flags: foodFlags(food, true),
+      logged_from: loggedFromOf(food),
+    },
+  ];
+}
+
+/** Plans an item with `scale_to_kcal`. */
+function scaledPlan(
+  deps: CrumbDeps,
+  when: EntryWhen,
+  item: LogItem,
+  index: number,
+  kcal: number,
+): ItemPlan {
+  if (
+    item.amount !== undefined ||
+    item.grams !== undefined ||
+    item.nutrients !== undefined ||
+    item.changes !== undefined
+  ) {
+    throw new CrumbError(
+      'invalid_input',
+      'With scale_to_kcal, Crumb calculates the amount and the nutrients. Remove amount, grams, nutrients and changes.',
+    );
+  }
+  if (item.food_key !== undefined) {
+    const food = requireFood(deps.lookup, item.food_key);
+    return {
+      entries: scaledEntries(deps, when, item, food, kcal),
+      learn: learnWithoutAmount(
+        deps,
+        item,
+        food.food_key,
+        item.words !== undefined,
+      ),
+      search: null,
+    };
+  }
+  if (item.words === undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'scale_to_kcal must have a food_key or words. For a different food, send name and nutrients.',
+    );
+  }
+  const words = item.words;
+  refusePlainWater(deps, words);
+  const result = deps.search.search({
+    query: words,
+    ...(item.unit === undefined ? {} : {unit: item.unit}),
+    limit: 5,
+  });
+  const candidate = result.candidates[0];
+  if (!result.sure || candidate === undefined) {
+    return {
+      entries: [],
+      learn: null,
+      search: {kind: 'unsure', index, words, result},
+    };
+  }
+  return {
+    entries: scaledEntries(deps, when, item, candidate.food, kcal),
+    learn: learnWithoutAmount(deps, item, candidate.food.food_key, false),
+    search: {kind: 'sure', index, words, candidate},
+  };
+}
+
 function wordsPlan(
   deps: CrumbDeps,
   when: EntryWhen,
@@ -461,13 +601,7 @@ function wordsPlan(
   index: number,
 ): ItemPlan {
   const words = item.words ?? '';
-  if (deps.water.isPlainWater(words)) {
-    throw new CrumbError(
-      'use_log_water',
-      'Plain water is logged with the log_water tool, not log_food. Send the amount and unit to log_water.',
-      {tool: 'log_water'},
-    );
-  }
+  refusePlainWater(deps, words);
   const result = deps.search.search({
     query: words,
     ...(item.amount === undefined ? {} : {amount: item.amount}),
@@ -628,6 +762,9 @@ export function planItem(
   item: LogItem,
   index: number,
 ): ItemPlan {
+  if (item.scale_to_kcal !== undefined) {
+    return scaledPlan(deps, when, item, index, item.scale_to_kcal);
+  }
   if (item.food_key !== undefined) {
     return keyItemPlan(deps, when, item, item.food_key);
   }

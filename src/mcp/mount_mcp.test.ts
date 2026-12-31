@@ -233,6 +233,7 @@ function searchOutput(): SearchFoodOutput {
         warnings: [],
       },
     ],
+    past_foods: [],
   };
 }
 

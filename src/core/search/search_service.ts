@@ -5,7 +5,6 @@ import type {
   FoodItem,
   Portion,
   SearchFoodInput,
-  SearchFoodOutput,
 } from '../../schemas/foods.ts';
 import type {
   FindQuery,
@@ -13,6 +12,7 @@ import type {
   LearnedNames,
   PortionService,
   Replacements,
+  SearchResult,
   SearchService,
   Synonyms,
 } from '../contracts/food_lookup.ts';
@@ -189,7 +189,7 @@ export class FoodSearchService implements SearchService {
     this.replacements = options.replacements;
   }
 
-  search(input: SearchFoodInput): SearchFoodOutput {
+  search(input: SearchFoodInput): SearchResult {
     const normalized = normalizeText(input.query);
     const limit = Number.isFinite(input.limit) ? Math.max(1, input.limit) : 5;
     const pool = Math.max(limit, MIN_POOL);

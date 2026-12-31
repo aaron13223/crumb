@@ -52,6 +52,8 @@ If you send the same call again after an error of the network, use the same `rep
 - `sure` is only about the name. It does not show that the food or the weight is correct.
 - Select a food without a brand if the user did not name a brand.
 - Compare the kcal for 100 g with your knowledge of the food. For example, cooked rice has approximately 130 kcal, and dry rice has approximately 350 kcal.
+- Read `past_foods` too. It has foods that the user logged before, also if the user or you spelled the brand incorrectly.
+- If a past food is the correct one, log its `food_key`. If its `food_key` is `null`, use `copy_entries` with its `entry_id`. Then correct the amount with `update_entry`, if it is different.
 - If no candidate is correct, search again with a different name. Do a maximum of three searches for each food.
 - If the catalog does not have the food, do not select a different food. See [No correct food](#no-correct-food).
 - Ask the user only if you cannot know which food it was.
@@ -62,6 +64,14 @@ If you send the same call again after an error of the network, use the same `rep
 - If `portion.known` is false, Crumb does not know the weight of this unit. Estimate the weight, and send `grams`.
 - If the user gave no amount, Crumb uses a usual portion. Read `portion.assumed`.
 - If the user gave a weight, send that weight.
+
+### The user states the kcal
+
+If the user states only the kcal of a food that Crumb knows, send `food_key` and `scale_to_kcal`. Do not send `amount`, `grams` or `nutrients`. Crumb calculates the amount and all nutrients.
+
+- Send `unit` to get the amount in that unit, for example `piece`.
+- If Crumb cannot scale the food, send `name` and `nutrients` with the values that you know.
+- To correct an entry, use `update_entry` with `scale_to_kcal`.
 
 ### Teach Crumb a name
 

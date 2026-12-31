@@ -2,6 +2,7 @@
 import type {FoodKind} from '../../schemas/common.ts';
 import type {
   FoodItem,
+  PastFood,
   Portion,
   SearchFoodInput,
   SearchFoodOutput,
@@ -124,7 +125,15 @@ export interface Replacements {
   keysOfMany?(foodKeys: readonly string[]): Map<string, readonly string[]>;
 }
 
+/** The candidates of a search, without the foods of the log. */
+export type SearchResult = Omit<SearchFoodOutput, 'past_foods'>;
+
 /** Finds foods over all providers and decides if the first one is sure. */
 export interface SearchService {
-  search(input: SearchFoodInput): SearchFoodOutput;
+  search(input: SearchFoodInput): SearchResult;
+}
+
+/** Finds foods that the user logged before, also without a food key. */
+export interface PastFoods {
+  find(input: SearchFoodInput): PastFood[];
 }

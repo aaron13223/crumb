@@ -6,7 +6,7 @@ import type {
   ImportLogOutput,
   ImportResult,
 } from '../../schemas/import_log.ts';
-import type {SearchFoodOutput} from '../../schemas/foods.ts';
+import type {SearchResult} from '../contracts/food_lookup.ts';
 import type {LogItem} from '../../schemas/log.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {ErrorCode} from '../contracts/errors.ts';
@@ -128,7 +128,7 @@ function addedResult(
 function unsureResult(
   index: number,
   clientId: string,
-  result: SearchFoodOutput,
+  result: SearchResult,
 ): ImportResult {
   return {
     index,

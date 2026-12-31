@@ -10,6 +10,7 @@
 
 - An entry keeps a copy of the name, the amount and the nutrients. A change of the catalog, a menu or a recipe does not change it.
 - A stated value always wins. For example, the user can read the kcal value on a package.
+- A stated value in `nutrients` changes only that value. `scale_to_kcal` scales the amount and all nutrients to the stated kcal.
 - A deleted entry stays in the database. You can restore it with the same ID.
 
 ## Food day, time and meal

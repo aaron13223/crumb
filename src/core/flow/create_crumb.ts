@@ -25,6 +25,7 @@ import {SqliteRestaurantService} from '../restaurants/restaurant_service.ts';
 import {CatalogProvider} from '../search/catalog_provider.ts';
 import {SqliteEatenBefore} from '../search/eaten_before.ts';
 import {SqliteLearnedNames} from '../search/learned_names.ts';
+import {SqlitePastFoods} from '../search/past_foods.ts';
 import {SqliteReplacements} from '../search/replacements.ts';
 import {FoodSearchService} from '../search/search_service.ts';
 import {CatalogSourceService} from '../sources/source_service.ts';
@@ -112,6 +113,13 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
   const deps: CrumbDeps = {
     rules,
     search,
+    pastFoods: new SqlitePastFoods({
+      db: main,
+      foods: lookup,
+      portions,
+      synonyms,
+      replacements,
+    }),
     foods,
     recipes,
     meals,

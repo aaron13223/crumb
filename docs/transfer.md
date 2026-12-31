@@ -34,6 +34,8 @@ The first row of the CSV file has the column names. Each other row is one food e
 - If you import the same file again, Crumb does not add the entries again. It uses `record_id` to find them. This applies also to the `food.csv` of an export.
 - With `--fill-times`, Crumb writes the time of a known entry if the entry has no time. It changes no other value. The report shows the number as `times_filled`.
 
+An entry without a food key is not a candidate of the food search. But `search_food` shows it in `past_foods`, and you can log it again. See [Past foods](search.md#past-foods).
+
 To add old entries through the API, see [Add many old entries](api.md#add-many-old-entries).
 
 ## Learned names

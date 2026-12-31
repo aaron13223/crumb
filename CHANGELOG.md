@@ -4,6 +4,12 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- `scale_to_kcal` in `log_food`, `update_entry` and the import. Crumb scales the amount and all nutrients of a food to a stated kcal.
+- `past_foods` in the answer of `search_food`. It has matching foods of the log, also entries without a food key and with a different spelling of a brand.
+- The starter skill uses both functions.
+
 ## [0.7.0] - 2026-12-30
 
 You can read averages, trends and goal results for a period, and tell Crumb if a day is complete or was a fast.

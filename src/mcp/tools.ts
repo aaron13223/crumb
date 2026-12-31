@@ -98,11 +98,12 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'search_food',
     title: 'Search food',
     description:
-      'Find foods before you log them. The search includes the catalog, own foods, recipes, saved meals and menus. Use kinds to limit them. ' +
-      'Send the food words, and the amount and unit in their own fields. Each candidate shows the nutrients of that portion. ' +
+      'Find foods in the catalog, own foods, recipes, saved meals and menus. ' +
+      'Send the food words, and the amount and unit in their own fields. ' +
       'If sure is true, log the first food_key with log_food. If not, choose the candidate that the user ate. ' +
       'If none is correct, correct the spelling or the name, and search again, at most three times. Do not log a different food. ' +
       'If varieties have almost equal kcal, log the plainest one and name it. Ask the user only if you cannot know the food. ' +
+      'past_foods has matching foods of the log. If food_key is null there, use copy_entries with entry_id. ' +
       'Log plain water with log_water. A search does not write data.',
     inputSchema: strictSchema(searchFoodInputSchema),
     outputSchema: searchFoodOutputSchema,
@@ -137,11 +138,12 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'log_food',
     title: 'Log food',
     description:
-      'Log 1 to 15 food items in one call. Each item is words, a food_key, or a name with stated nutrients. Stated values win. ' +
+      'Log 1 to 15 food items. Each item is words, a food_key, or a name with stated nutrients. Stated values win. ' +
+      'If the user states only the kcal of a known food, send scale_to_kcal, not amount. ' +
       'If one item is not sure, Crumb writes nothing. Then choose a food_key, and send all items again. Send words, amount and unit with food_key, and Crumb learns the name. ' +
       'For a recipe or saved meal, changes can remove, set or add lines for this log only. get_item shows the line ids. ' +
-      'Send food_day, eaten_at and meal if you know them. The answer shows the assumed values. If you do not send a time for a different day, send meal. ' +
-      'null means not known. Log plain water with log_water. Send repeat_key when you try again.',
+      'Send food_day, eaten_at and meal if you know them. For a different day without a time, send meal. ' +
+      'null means not known. Log water with log_water. Send repeat_key to try again.',
     inputSchema: strictSchema(logFoodInputSchema),
     outputSchema: logFoodOutputSchema,
     annotations: {
@@ -179,6 +181,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       'Only the fields that you send change. null removes a value, for example eaten_at. It does not mean zero. ' +
       'To move an entry, send food_day, eaten_at or meal. A new time alone does not move the food day. ' +
       'A new amount changes the food nutrients in proportion. For water, send amount with unit. nutrients replaces only the values that you send. ' +
+      'scale_to_kcal scales the amount and all nutrients. ' +
       'To replace the food, send food_key. Set learn to true to keep the name for those words. ' +
       'The result has the entry, notes and each changed day. To remove an entry, use delete_item. To find its id, use get_log.',
     inputSchema: strictSchema(updateEntryInputSchema),

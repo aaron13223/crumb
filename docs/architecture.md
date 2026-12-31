@@ -18,6 +18,7 @@ MCP client   -> /mcp --+
 | `src/core/contracts/` | One interface for each service                                |
 | `src/core/`           | The services: search, log, recipes, goals, metrics and others |
 | `src/core/flow/`      | `CrumbApp`, which connects the services                       |
+| `src/core/search/`    | The food search, the sure rule and the past foods             |
 | `src/core/metrics/`   | The rules for days, values, goal results and figures          |
 | `src/core/days/`      | The status of each food day                                   |
 | `src/api/`            | The REST routes and the OpenAPI document                      |

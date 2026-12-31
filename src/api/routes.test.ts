@@ -241,6 +241,7 @@ const SEARCH_OUTPUT = {
       warnings: [],
     },
   ],
+  past_foods: [],
 } satisfies ReturnType<Crumb['searchFood']>;
 
 const GET_ITEM_OUTPUT = {

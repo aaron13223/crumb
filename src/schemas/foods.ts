@@ -72,12 +72,35 @@ export const searchFoodInputSchema = z.object({
   limit: z.int().min(1).max(25).default(5),
 });
 
+/** A food of the log. Its values are those of the newest entry. */
+export const pastFoodSchema = z.object({
+  name: z.string(),
+  food_key: foodKeySchema
+    .nullable()
+    .describe(
+      'For log_food. null = no saved food. Then use copy_entries with entry_id.',
+    ),
+  entry_id: z.string().describe('The newest entry of this food.'),
+  match: z.enum(['words', 'typo']),
+  times_logged: z.int(),
+  last_logged: z
+    .string()
+    .describe('Time last eaten, or the food day if there is no time.'),
+  amount: z.number().nullable(),
+  unit: z.string().nullable(),
+  grams: z.number().nullable(),
+  nutrients: nutrientsSchema.describe('For the amount of this entry.'),
+});
+
 /** Schema of: search food output. */
 export const searchFoodOutputSchema = z.object({
   query: z.string(),
   sure: z.boolean().describe('True only when `candidates[0]` is safe to log.'),
   not_sure_because: z.array(z.string()),
   candidates: z.array(foodCandidateSchema),
+  past_foods: z
+    .array(pastFoodSchema)
+    .describe('Foods of the log that match, also with a different spelling.'),
 });
 
 /** Create an own food, or edit it when `id` is given. */
@@ -140,6 +163,8 @@ export type Portion = z.infer<typeof portionSchema>;
 export type FoodCandidate = z.infer<typeof foodCandidateSchema>;
 /** Type of: search food input. */
 export type SearchFoodInput = z.infer<typeof searchFoodInputSchema>;
+/** Type of: past food. */
+export type PastFood = z.infer<typeof pastFoodSchema>;
 /** Type of: search food output. */
 export type SearchFoodOutput = z.infer<typeof searchFoodOutputSchema>;
 /** Type of: save food input. */

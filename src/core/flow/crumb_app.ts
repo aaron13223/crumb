@@ -71,7 +71,10 @@ export class CrumbApp implements Crumb {
   }
 
   searchFood(input: SearchFoodInput): SearchFoodOutput {
-    return this.deps.search.search(input);
+    return {
+      ...this.deps.search.search(input),
+      past_foods: this.deps.pastFoods.find(input),
+    };
   }
 
   getItem(input: GetItemInput): GetItemOutput {

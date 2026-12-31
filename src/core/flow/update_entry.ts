@@ -3,6 +3,7 @@ import type {Nutrients} from '../../schemas/common.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import type {
   DaySummary,
+  LogEntry,
   UpdateEntryInput,
   UpdateEntryOutput,
 } from '../../schemas/log.ts';
@@ -23,6 +24,14 @@ import {
   unknownUnitError,
   withStatedFlag,
 } from './food_entries.ts';
+import {
+  cannotScaleError,
+  kcalFactor,
+  scaleAmount,
+  scaleFoodToKcal,
+  scaleNutrientsToKcal,
+  usualAmount,
+} from './scale_to_kcal.ts';
 
 interface Calculated {
   readonly grams: number | null;
@@ -106,6 +115,7 @@ function updateWater(
     input.name !== undefined ||
     input.grams !== undefined ||
     input.nutrients !== undefined ||
+    input.scale_to_kcal !== undefined ||
     input.learn !== undefined
   ) {
     throw new CrumbError(
@@ -132,6 +142,67 @@ function updateWater(
     water: updated,
     notes: [],
     days: daySummaries(deps, existing.food_day, updated.food_day),
+  };
+}
+
+/** The amount and the nutrients of an entry for a stated kcal. */
+function scaledValues(
+  deps: CrumbDeps,
+  input: UpdateEntryInput,
+  existing: LogEntry,
+  newFood: FoodItem | null,
+  kcal: number,
+): {
+  amount: number | null;
+  unit: string | null;
+  grams: number | null;
+  nutrients: Nutrients;
+} {
+  if (
+    input.amount !== undefined ||
+    input.grams !== undefined ||
+    input.nutrients !== undefined
+  ) {
+    throw new CrumbError(
+      'invalid_input',
+      'With scale_to_kcal, Crumb calculates the amount and the nutrients. Remove amount, grams and nutrients.',
+    );
+  }
+  if (newFood !== null) {
+    if (newFood.kind === 'meal') {
+      throw cannotScaleError(
+        newFood.name,
+        'an entry cannot become a saved meal with a stated kcal',
+      );
+    }
+    return scaleFoodToKcal({
+      portions: deps.portions,
+      food: newFood,
+      kcal,
+      unit: input.unit,
+      words: existing.exact_words ?? undefined,
+      action: 'update',
+    });
+  }
+  if (input.unit !== undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'To send unit with scale_to_kcal, also send food_key. Without food_key, the entry keeps its unit.',
+    );
+  }
+  const factor = kcalFactor(
+    {
+      name: existing.name,
+      kcal: existing.nutrients.kcal,
+      flags: existing.flags,
+    },
+    kcal,
+  );
+  return {
+    amount: scaleAmount(existing.amount, factor),
+    unit: existing.unit,
+    grams: scaleAmount(existing.grams, factor),
+    nutrients: scaleNutrientsToKcal(existing.nutrients, factor, kcal),
   };
 }
 
@@ -162,8 +233,27 @@ function updateFood(
   let nextNutrients: Nutrients | undefined;
   let nextFlags: string[] | undefined;
   let nextSource: string | undefined;
+  let nextAmount: number | null | undefined = input.amount;
+  let nextUnit: string | null | undefined = input.unit;
 
-  if (!calculationChanged) {
+  if (input.scale_to_kcal !== undefined) {
+    const scaled = scaledValues(
+      deps,
+      input,
+      existing,
+      newFood,
+      input.scale_to_kcal,
+    );
+    nextAmount = scaled.amount;
+    nextUnit = scaled.unit;
+    nextGrams = scaled.grams;
+    nextNutrients = scaled.nutrients;
+    nextFlags =
+      newFood === null
+        ? withStatedFlag(existing.flags, true)
+        : foodFlags(newFood, true);
+    if (newFood !== null) nextSource = newFood.kind;
+  } else if (!calculationChanged) {
     if (input.nutrients !== undefined) {
       nextNutrients = withNutrients(existing.nutrients, input.nutrients);
       nextFlags = withStatedFlag(existing.flags, true);
@@ -274,8 +364,8 @@ function updateFood(
   } else if (newFood !== null) {
     patch.name = newFood.name;
   }
-  if (input.amount !== undefined) patch.amount = input.amount;
-  if (input.unit !== undefined) patch.unit = input.unit;
+  if (nextAmount !== undefined) patch.amount = nextAmount;
+  if (nextUnit !== undefined) patch.unit = nextUnit;
   if (input.exact_words !== undefined) patch.exact_words = input.exact_words;
   if (input.food_key !== undefined) patch.food_key = input.food_key;
   if (nextGrams !== undefined) patch.grams = nextGrams;
@@ -288,8 +378,9 @@ function updateFood(
     deps.learned.learn({
       words: exactWords ?? '',
       food_key: input.food_key,
-      amount: updated.amount,
-      unit: updated.unit,
+      ...(input.scale_to_kcal === undefined
+        ? {amount: updated.amount, unit: updated.unit}
+        : usualAmount(deps.learned, exactWords ?? '', input.food_key)),
       corrected: true,
     });
   }

@@ -8,6 +8,7 @@ import type {SettingsService} from '../contracts/settings.ts';
 import type {
   FoodLookup,
   LearnedNames,
+  PastFoods,
   PortionService,
   SearchService,
 } from '../contracts/food_lookup.ts';
@@ -30,6 +31,8 @@ import type {
 export interface CrumbDeps {
   readonly rules: DayRules;
   readonly search: SearchService;
+  /** Finds foods in the log itself. */
+  readonly pastFoods: PastFoods;
   readonly foods: FoodService;
   readonly recipes: RecipeService;
   readonly meals: SavedMealService;

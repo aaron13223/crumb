@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {describe, expect, it} from 'vitest';
 import {importLogInputSchema} from '../../schemas/import_log.ts';
+import {getLogInputSchema} from '../../schemas/log.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {crumbError, setupFlow} from './test_helpers.ts';
 
@@ -535,6 +536,23 @@ describe('importLog time, water and nutrient values', () => {
 });
 
 describe('importLog writes and learning', () => {
+  it('scales a food to a stated kcal', () => {
+    const {app} = setupFlow();
+    const entry = {
+      client_id: 'scaled-1',
+      food_key: 'demo:35',
+      unit: 'piece',
+      scale_to_kcal: 372,
+      food_day: PAST_DAY,
+      meal: 'lunch',
+    };
+    expect(app.importLog(input([entry])).added).toBe(1);
+    expect(app.importLog(input([entry])).already_there).toBe(1);
+    const log = app.getLog(getLogInputSchema.parse({from: PAST_DAY}));
+    expect(log.entries).toHaveLength(1);
+    expect(log.entries[0]).toMatchObject({amount: 2, nutrients: {kcal: 372}});
+  });
+
   it('writes a saved meal as several rows with one log group', () => {
     const {app, main} = setupFlow();
     const meal = app.saveMeal({

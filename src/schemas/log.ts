@@ -164,6 +164,8 @@ const whenShape = {
   meal: mealSchema.optional(),
 };
 
+const scaleToKcalSchema = z.number().positive().max(100_000);
+
 /** The fields of a log item, before the check for the food. */
 export const logItemShape = {
   words: nameSchema.optional().describe('Food words to search for.'),
@@ -176,7 +178,14 @@ export const logItemShape = {
   grams: z.number().positive().optional(),
   nutrients: nutrientsInputSchema
     .optional()
-    .describe('Stated values for the whole amount. They always win.'),
+    .describe(
+      'Stated values for the whole amount. They always win. The other values do not change.',
+    ),
+  scale_to_kcal: scaleToKcalSchema
+    .optional()
+    .describe(
+      'The kcal that the user stated. With food_key or words: Crumb calculates the amount and scales all nutrients. Do not send amount, grams or nutrients. unit is optional.',
+    ),
   changes: logChangesSchema
     .optional()
     .describe('Only for a recipe or saved meal: changes for this log.'),
@@ -267,6 +276,11 @@ export const updateEntryInputSchema = z.object({
   nutrients: nutrientsInputSchema
     .optional()
     .describe('Replaces only the values that are given.'),
+  scale_to_kcal: scaleToKcalSchema
+    .optional()
+    .describe(
+      'The kcal that the user stated. Scales the amount and all nutrients. Do not send amount, grams or nutrients. Send unit only with food_key.',
+    ),
   exact_words: z.string().max(1000).nullable().optional(),
   learn: z
     .boolean()
