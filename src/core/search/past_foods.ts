@@ -10,7 +10,7 @@ import type {
   Synonyms,
 } from '../contracts/food_lookup.ts';
 import {compareLatestLogs} from '../history/usage.ts';
-import {LOG_SELECT, rowNutrients} from '../log/log_rows.ts';
+import {KNOWN_EATEN_AT, LOG_SELECT, rowNutrients} from '../log/log_rows.ts';
 import type {LogRow} from '../log/log_rows.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 import {groupMatchesWords, singularWords} from './word_match.ts';
@@ -175,7 +175,7 @@ export class SqlitePastFoods implements PastFoods {
   private groups(): Iterable<PastGroup> {
     const rows = this.db
       .prepare(
-        `SELECT id, name, food_key, food_day, eaten_at, log_group
+        `SELECT id, name, food_key, food_day, ${KNOWN_EATEN_AT}, log_group
          FROM log_entries
          WHERE deleted_at IS NULL
          ORDER BY rowid`,
@@ -256,7 +256,8 @@ export class SqlitePastFoods implements PastFoods {
       entry_id: newest.id,
       match: match.typo ? 'typo' : 'words',
       times_logged: group.uses.size,
-      last_logged: newest.eaten_at ?? newest.food_day,
+      last_logged:
+        (newest.time_assumed === 0 ? newest.eaten_at : null) ?? newest.food_day,
       amount: newest.amount,
       unit: newest.unit,
       grams: newest.grams,

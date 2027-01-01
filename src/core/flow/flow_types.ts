@@ -1,4 +1,5 @@
 /** @fileoverview The finished services that the flow methods join. */
+import type {SettingsOutput} from '../../schemas/settings.ts';
 import type {SourceService} from '../contracts/catalog.ts';
 import type {DayStatusService} from '../contracts/days.ts';
 import type {MetricsService} from '../contracts/metrics.ts';
@@ -50,6 +51,11 @@ export interface CrumbDeps {
   readonly metrics: MetricsService;
   readonly sources: SourceService;
   readonly settings: SettingsService;
+  /** The settings of the server that a settings answer shows. */
+  readonly serverSettings: Pick<
+    SettingsOutput,
+    'time_zone' | 'glass_ml' | 'bottle_ml'
+  >;
   /** Finds and records imported entry IDs. */
   readonly importIds: ImportIds;
   /** Image rows and links. */

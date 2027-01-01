@@ -62,6 +62,7 @@ const FOOD = foodItem();
 const OWN_FOOD = {
   ...FOOD,
   id: 'own:testfood01',
+  version: 1,
   replaces: null,
   source_url: null,
   images: [],
@@ -98,6 +99,10 @@ const LOG_ENTRY = {
   exact_words: 'test food',
   flags: [],
   images: [],
+  logged_from: null,
+  log_group: null,
+  time_assumed: false,
+  version: 1,
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
@@ -109,6 +114,8 @@ const WATER_ENTRY = {
   eaten_at: '2026-12-27T13:05:00+05:30',
   ml: 250,
   exact_words: null,
+  time_assumed: false,
+  version: 1,
   deleted: false,
   created_at: NOW,
   updated_at: NOW,
@@ -128,6 +135,7 @@ const DAY_SUMMARY = {
   water_ml: null,
   goals: [GOAL],
   status: null,
+  status_version: 0,
 } satisfies NonNullable<ReturnType<Crumb['logFood']>['day']>;
 
 const LOG_DAY = {
@@ -144,6 +152,9 @@ const USER_SETTINGS = {
     {time: '00:00', meal: 'snack'},
   ],
   day_start: '00:00',
+  time_zone: 'Asia/Kolkata',
+  glass_ml: 250,
+  bottle_ml: 750,
 } satisfies ReturnType<Crumb['getSettings']>;
 
 const INGREDIENT = {
@@ -348,6 +359,7 @@ const REMOVE_OUTPUT = {
   deleted: true,
   changed: true,
   name: 'Test Food',
+  version: 2,
   day: null,
 } satisfies ReturnType<Crumb['deleteItem']>;
 
@@ -463,7 +475,12 @@ class FakeCrumb implements Crumb {
 
   setDay(input: InputOf<'setDay'>): ReturnType<Crumb['setDay']> {
     this.record('setDay', input);
-    return {food_day: '2026-12-26', status: 'fast', entry_count: 0};
+    return {
+      food_day: '2026-12-26',
+      status: 'fast',
+      version: 1,
+      entry_count: 0,
+    };
   }
 
   getMetrics(input: InputOf<'getMetrics'>): ReturnType<Crumb['getMetrics']> {
@@ -501,6 +518,11 @@ class FakeCrumb implements Crumb {
   addImage(input: InputOf<'addImage'>): ReturnType<Crumb['addImage']> {
     this.record('addImage', input);
     return IMAGE;
+  }
+
+  repeatImage(input: InputOf<'repeatImage'>): ReturnType<Crumb['repeatImage']> {
+    this.record('repeatImage', input);
+    return null;
   }
 
   getImage(id: string): ReturnType<Crumb['getImage']> {
@@ -1141,6 +1163,7 @@ describe('every route', () => {
       'restoreItem',
       'listSources',
       'addImage',
+      'repeatImage',
       'getImage',
       'updateImage',
       'expiredImages',
@@ -1149,6 +1172,7 @@ describe('every route', () => {
     ];
     const noRoute: readonly (keyof Crumb)[] = [
       'addImage',
+      'repeatImage',
       'expiredImages',
       'purgeImages',
       'imageIds',
@@ -1941,7 +1965,7 @@ describe('OpenAPI document', () => {
       'SavedMeal',
       'MenuItem',
       'Goal',
-      'Settings',
+      'SettingsOutput',
       'SaveSettingsInput',
       'Nutrients',
       'ErrorResponse',
@@ -1980,7 +2004,7 @@ describe('OpenAPI document', () => {
     const settings = doc.paths['/api/settings']?.['get'];
     expect(
       settings?.responses?.['200']?.content?.['application/json']?.schema?.$ref,
-    ).toBe('#/components/schemas/Settings');
+    ).toBe('#/components/schemas/SettingsOutput');
 
     const sources = doc.paths['/api/sources']?.['get'];
     expect(
@@ -2081,5 +2105,129 @@ describe('a recipe shown scaled', () => {
         securitySchemes: {bearer: {type: 'http', scheme: 'bearer'}},
       },
     });
+  });
+});
+
+describe('repeat keys and versions in REST', () => {
+  it.each(['', 'x'.repeat(201)])(
+    'refuses a header that is empty or too long',
+    async key => {
+      const {app, token} = makeApp(new FakeCrumb());
+      const res = await call(app, token, '/api/items/own%3Atestfood01', {
+        method: 'DELETE',
+        headers: {'Idempotency-Key': key},
+      });
+      expect(res.status).toBe(400);
+      expect(
+        (await responseJson<{error: {code: string}}>(res)).error.code,
+      ).toBe('invalid_input');
+    },
+  );
+
+  const HEADERS = {'Idempotency-Key': 'key-1'};
+  const LINES = [{food_key: 'demo:1', amount: 150, unit: 'g'}];
+
+  it.each([
+    ['POST', '/api/foods', {name: 'Test Food'}, {}],
+    [
+      'PATCH',
+      '/api/foods/own%3Atestfood01',
+      {version: 1},
+      {id: 'own:testfood01', version: 1},
+    ],
+    ['POST', '/api/recipes', {name: 'Test', ingredients: LINES}, {}],
+    [
+      'PATCH',
+      '/api/recipes/recipe%3Atestrecipe01',
+      {version: 1},
+      {id: 'recipe:testrecipe01'},
+    ],
+    ['POST', '/api/meals', {name: 'Test', items: LINES}, {}],
+    [
+      'PATCH',
+      '/api/meals/meal%3Atestmeal01',
+      {version: 1},
+      {id: 'meal:testmeal01'},
+    ],
+    [
+      'PUT',
+      '/api/days/2026-12-26',
+      {status: 'fast', version: 0},
+      {food_day: '2026-12-26', version: 0},
+    ],
+    [
+      'DELETE',
+      '/api/items/own%3Atestfood01?version=3',
+      undefined,
+      {id: 'own:testfood01', version: 3},
+    ],
+    [
+      'POST',
+      '/api/items/own%3Atestfood01/restore?version=3',
+      undefined,
+      {id: 'own:testfood01', version: 3},
+    ],
+    [
+      'DELETE',
+      '/api/images/image%3Atestimage01',
+      undefined,
+      {id: 'image:testimage01'},
+    ],
+    [
+      'POST',
+      '/api/images/image%3Atestimage01/restore?version=1',
+      undefined,
+      {id: 'image:testimage01', version: 1},
+    ],
+  ])('passes the header of %s %s', async (method, path, body, expected) => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const res = await call(app, token, path, {
+      method: method as 'POST',
+      body,
+      headers: HEADERS,
+    });
+    expect(res.status).toBe(200);
+    expect(fake.calls[0]?.input).toMatchObject({
+      ...expected,
+      repeat_key: 'key-1',
+    });
+  });
+
+  it.each(['version=x', 'version=-1', 'version=1.5', 'other=1'])(
+    'refuses the query %s of a delete',
+    async query => {
+      const fake = new FakeCrumb();
+      const {app, token} = makeApp(fake);
+      const res = await call(
+        app,
+        token,
+        `/api/items/own%3Atestfood01?${query}`,
+        {method: 'DELETE'},
+      );
+      expect(res.status).toBe(400);
+      expect(fake.calls).toEqual([]);
+    },
+  );
+
+  it('refuses the header and repeat_key for a menu item', async () => {
+    const fake = new FakeCrumb();
+    const {app, token} = makeApp(fake);
+    const body = {
+      restaurant: {name: 'Test Restaurant'},
+      name: 'Test Item',
+      sizes: [{label: 'Regular', nutrients: {kcal: 300}}],
+    };
+    for (const init of [
+      {method: 'PUT' as const, body, headers: HEADERS},
+      {method: 'PUT' as const, body: {...body, repeat_key: 'key-1'}},
+    ]) {
+      const res = await call(app, token, '/api/menu-items', init);
+      expect(res.status).toBe(400);
+      expect((await responseJson<ErrorResponseBody>(res)).error.code).toBe(
+        'invalid_input',
+      );
+    }
+    expect(fake.calls).toEqual([]);
   });
 });

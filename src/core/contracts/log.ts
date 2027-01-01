@@ -26,7 +26,23 @@ export interface ResolvedDay {
 
 /** Day, time and meal after the fallback rules. */
 export interface ResolvedWhen extends ResolvedDay {
+  readonly eaten_at: string;
+  /** Present and true if `eaten_at` is the usual time of the meal. */
+  readonly time_assumed?: boolean;
   readonly meal: Meal;
+}
+
+/** The time of a new or changed entry. */
+export interface EntryTime {
+  readonly eaten_at: string;
+  /** True = `eaten_at` is a usual time. */
+  readonly time_assumed: boolean;
+}
+
+/** The time that a source entry has. */
+export interface StoredTime {
+  readonly eaten_at: string | null;
+  readonly time_assumed: boolean;
 }
 
 /** The rules of "Food day, time and meal" in the plan. */
@@ -37,16 +53,23 @@ export interface DayRules {
   /** Throws `meal_required` when there is no time and no meal. */
   resolve(input: WhenInput): ResolvedWhen;
   /**
-   * Moves an entry to another food day and keeps its local clock time. It
-   * returns null when the new time is later than now.
+   * The usual time of a meal on a food day. `null` = water. For today, it is
+   * never later than now.
    */
-  moveTime(eatenAt: string, fromDay: string, toDay: string): string | null;
+  usualTime(foodDay: string, meal: Meal | null): string;
+  /**
+   * Moves an entry to another food day and keeps its local clock time. A time
+   * that is later than now becomes now, but not on a day after today.
+   */
+  moveTime(eatenAt: string, fromDay: string, toDay: string): string;
 }
 
 /** A finished entry, ready to be written. */
 export interface NewLogEntry {
   readonly food_day: string;
   readonly eaten_at: string | null;
+  /** True = `eaten_at` is the usual time of the meal. Default: false. */
+  readonly time_assumed?: boolean;
   readonly meal: Meal;
   readonly name: string;
   readonly amount: number | null;
@@ -73,9 +96,8 @@ export interface CopyLogRequest {
   readonly from_meal?: Meal;
   readonly to_day: string;
   readonly to_meal?: Meal;
-  readonly eaten_at: string | null;
-  /** For a full day copy: gives the new time for each old time. */
-  readonly move_time?: (eatenAt: string) => string | null;
+  /** Gives the time of each copy. */
+  readonly time_of: (source: StoredTime, toMeal: Meal) => EntryTime;
 }
 
 /** The food log. */
@@ -84,29 +106,60 @@ export interface LogService {
   add(entries: readonly NewLogEntry[]): LogEntry[];
   /** Also returns a deleted entry. Throws `not_found`. */
   get(id: string): LogEntry;
-  /** Throws `deleted` for a deleted entry. Does not scale. The caller does. */
-  update(id: string, patch: LogEntryPatch): LogEntry;
+  /**
+   * Throws `deleted` for a deleted entry, then `version_conflict` if `version`
+   * is not the present one. Does not scale. The caller does. Keeps the old
+   * state and adds 1 to the version, also if the patch is empty.
+   */
+  update(id: string, patch: LogEntryPatch, version?: number): LogEntry;
+  /**
+   * Writes the content of an old version as a new change, and returns the image
+   * IDs of that version. Does not change the image links. Throws `not_found`,
+   * then `deleted`, then `version_conflict`. Then throws `invalid_input` for the
+   * present version and `not_found` for a version that does not exist.
+   */
+  goBack(id: string, toVersion: number, version?: number): readonly string[];
   /** Copies stored values under new IDs. Skips deleted entries. */
   copy(request: CopyLogRequest): LogEntry[];
-  remove(id: string): boolean;
-  restore(id: string): boolean;
+  /**
+   * Returns false when it was already deleted, also with an old `version`.
+   * Throws `version_conflict`.
+   */
+  remove(id: string, version?: number): boolean;
+  /** Returns false when it was not deleted. The same rules as `remove`. */
+  restore(id: string, version?: number): boolean;
   /** Not deleted, by meal and then time. */
   day(foodDay: string): LogEntry[];
   /** Live entries of the same day and meal with the same name and amount. */
   findEqual(entry: NewLogEntry): LogEntry[];
 }
 
-/** Remembers answers for 24 hours, so that a repeated call is done once. */
+/** The calls that can have a repeat key. */
+export type RepeatCall =
+  | 'log_food'
+  | 'log_water'
+  | 'update_entry'
+  | 'copy_entries'
+  | 'save_food'
+  | 'save_recipe'
+  | 'save_meal'
+  | 'set_day'
+  | 'delete_item'
+  | 'restore_item'
+  | 'add_image';
+
+/** Remembers answers without a time limit, so a repeated call is done once. */
 export interface RepeatKeys {
   /**
    * Runs `action` in a transaction and stores its JSON answer. With the same
-   * key and the same request it returns the stored answer. With the same key
-   * and a different request it throws `repeat_conflict`. With no key it only
-   * runs `action`.
+   * key, call and request it returns the stored answer. With the same key and
+   * a different call or request it throws `repeat_conflict`. With no key it
+   * only runs `action`.
    * An answer for which `isFinal` is false wrote nothing and is not stored, so
    * the client can send a corrected request with the same key.
    */
   run<T>(
+    call: RepeatCall,
     key: string | undefined,
     request: unknown,
     action: () => T,
@@ -118,6 +171,8 @@ export interface RepeatKeys {
 export interface NewWaterEntry {
   readonly food_day: string;
   readonly eaten_at: string | null;
+  /** True = `eaten_at` is a usual time. Default: false. */
+  readonly time_assumed?: boolean;
   readonly ml: number;
   readonly exact_words: string | null;
 }
@@ -130,17 +185,26 @@ export interface WaterService {
   isPlainWater(words: string): boolean;
   add(entry: NewWaterEntry): WaterEntry;
   get(id: string): WaterEntry;
-  update(id: string, patch: Partial<NewWaterEntry>): WaterEntry;
+  /** The same rules as `LogService.update`. */
+  update(
+    id: string,
+    patch: Partial<NewWaterEntry>,
+    version?: number,
+  ): WaterEntry;
+  /** The same rules as `LogService.goBack`. Water has no images. */
+  goBack(id: string, toVersion: number, version?: number): readonly string[];
   /** Copies the water of a day. */
   copyDay(
     fromDay: string,
     toDay: string,
-    moveTime?: (eatenAt: string) => string | null,
+    timeOf: (source: StoredTime) => EntryTime,
   ): WaterEntry[];
   /** Copies one entry. */
-  copy(id: string, toDay: string, eatenAt: string | null): WaterEntry;
-  remove(id: string): boolean;
-  restore(id: string): boolean;
+  copy(id: string, toDay: string, time: EntryTime): WaterEntry;
+  /** The same rules as `LogService.remove`. */
+  remove(id: string, version?: number): boolean;
+  /** The same rules as `LogService.restore`. */
+  restore(id: string, version?: number): boolean;
   day(foodDay: string): WaterEntry[];
   /** null when no water is logged. */
   total(foodDay: string): number | null;

@@ -23,6 +23,15 @@ export const settingsSchema = z.object({
   ),
 });
 
+/** The answer of a settings call. Only `settingsSchema` is stored. */
+export const settingsOutputSchema = settingsSchema.extend({
+  time_zone: z
+    .string()
+    .describe('Read only. The server configuration sets it.'),
+  glass_ml: z.number().positive().describe('Read only. The size of a glass.'),
+  bottle_ml: z.number().positive().describe('Read only. The size of a bottle.'),
+});
+
 /** Fields to change. A field that is left out stays the same. */
 export const saveSettingsInputSchema = z.object({
   meal_times: z
@@ -43,5 +52,7 @@ export type ClockTime = z.infer<typeof clockTimeSchema>;
 export type MealStart = z.infer<typeof mealStartSchema>;
 /** Type of: user settings. */
 export type UserSettings = z.infer<typeof settingsSchema>;
+/** Type of: settings output. */
+export type SettingsOutput = z.infer<typeof settingsOutputSchema>;
 /** Type of: save settings input. */
 export type SaveSettingsInput = z.infer<typeof saveSettingsInputSchema>;

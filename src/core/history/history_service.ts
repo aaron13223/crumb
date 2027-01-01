@@ -41,6 +41,8 @@ interface WaterRow {
   readonly eaten_at: string | null;
   readonly ml: number;
   readonly exact_words: string | null;
+  readonly time_assumed: number;
+  readonly version: number;
   readonly deleted_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -58,6 +60,8 @@ const WATER_COLUMNS = [
   'eaten_at',
   'ml',
   'exact_words',
+  'time_assumed',
+  'version',
   'deleted_at',
   'created_at',
   'updated_at',
@@ -167,6 +171,8 @@ function toWaterEntry(row: WaterRow): WaterEntry {
     eaten_at: row.eaten_at,
     ml: row.ml,
     exact_words: row.exact_words,
+    time_assumed: row.time_assumed !== 0,
+    version: row.version,
     deleted: row.deleted_at !== null,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -201,6 +207,7 @@ export class SqliteHistoryService implements HistoryService {
       entries,
       this.liveWaterTotal(foodDay),
       this.days.get(foodDay),
+      this.days.versions(foodDay, foodDay).get(foodDay) ?? 0,
     );
   }
 
@@ -209,6 +216,7 @@ export class SqliteHistoryService implements HistoryService {
     entries: readonly LogEntry[],
     waterMl: number | null,
     status: DayStatus | null,
+    statusVersion: number,
   ): DaySummary {
     return {
       food_day: foodDay,
@@ -219,6 +227,7 @@ export class SqliteHistoryService implements HistoryService {
       water_ml: waterMl,
       goals: this.goals.forDay(foodDay),
       status,
+      status_version: statusVersion,
     };
   }
 
@@ -227,9 +236,10 @@ export class SqliteHistoryService implements HistoryService {
     entries: readonly LogEntry[],
     waterMl: number | null,
     status: DayStatus | null,
+    statusVersion: number,
   ): LogDay {
     return {
-      ...this.summaryOf(foodDay, entries, waterMl, status),
+      ...this.summaryOf(foodDay, entries, waterMl, status, statusVersion),
       meals: mealSubtotals(entries),
     };
   }
@@ -298,9 +308,10 @@ export class SqliteHistoryService implements HistoryService {
       compareText,
     );
     const statuses = this.days.range(from, to);
+    const statusVersions = this.days.versions(from, to);
     const daysWithoutFood =
       !filtered && cursor === undefined
-        ? this.daysWithoutFood(from, to, statuses)
+        ? this.daysWithoutFood(from, to, statusVersions)
         : [];
     const summaryDays = [...new Set([...touchedDays, ...daysWithoutFood])].sort(
       compareText,
@@ -328,6 +339,7 @@ export class SqliteHistoryService implements HistoryService {
         foodByDay.get(foodDay) ?? [],
         this.waterTotal(liveWaterByDay.get(foodDay)),
         statuses.get(foodDay) ?? null,
+        statusVersions.get(foodDay) ?? 0,
       ),
     );
 
@@ -382,11 +394,14 @@ export class SqliteHistoryService implements HistoryService {
     }
 
     const statuses = this.days.range(from, to);
+    const statusVersions = this.days.versions(from, to);
     const dataDays: DayData[] = [
       ...new Set([
         ...foodByDay.keys(),
         ...waterByDay.keys(),
         ...statuses.keys(),
+        // A client must see the version of a cleared status.
+        ...(view === 'day' ? statusVersions.keys() : []),
       ]),
     ]
       .sort(compareText)
@@ -400,7 +415,13 @@ export class SqliteHistoryService implements HistoryService {
     const days =
       view === 'day'
         ? dataDays.map(day =>
-            this.logDayOf(day.food_day, day.entries, day.water_ml, day.status),
+            this.logDayOf(
+              day.food_day,
+              day.entries,
+              day.water_ml,
+              day.status,
+              statusVersions.get(day.food_day) ?? 0,
+            ),
           )
         : [];
     return {
@@ -505,11 +526,11 @@ export class SqliteHistoryService implements HistoryService {
     return round3(sum);
   }
 
-  /** The days with water or a status that have no food. */
+  /** The days with water or a stored status that have no food. */
   private daysWithoutFood(
     from: string,
     to: string,
-    statuses: ReadonlyMap<string, DayStatus>,
+    statusVersions: ReadonlyMap<string, number>,
   ): string[] {
     const foodRows = this.db
       .prepare(
@@ -526,7 +547,7 @@ export class SqliteHistoryService implements HistoryService {
     const foodDays = new Set(foodRows.map(row => row.food_day));
     const others = new Set([
       ...waterRows.map(row => row.food_day),
-      ...statuses.keys(),
+      ...statusVersions.keys(),
     ]);
     return [...others].filter(day => !foodDays.has(day)).sort(compareText);
   }

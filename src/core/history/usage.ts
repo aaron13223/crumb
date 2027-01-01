@@ -1,6 +1,7 @@
 /** @fileoverview Use counts and latest log times for own foods, recipes and saved meals. */
 import type Database from 'better-sqlite3';
 import type {ListQuery, Page} from '../contracts/items.ts';
+import {KNOWN_EATEN_AT} from '../log/log_rows.ts';
 
 /** The use count and latest log of one item. */
 export interface UsageCount {
@@ -261,7 +262,7 @@ export class SqliteUsage {
     const marks = unique.map(() => '?').join(',');
     const rows = this.db
       .prepare(
-        `SELECT ${column} AS item_key, food_day, eaten_at, log_group
+        `SELECT ${column} AS item_key, food_day, ${KNOWN_EATEN_AT}, log_group
          FROM log_entries
          WHERE deleted_at IS NULL AND ${column} IN (${marks})`,
       )

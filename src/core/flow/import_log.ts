@@ -165,15 +165,21 @@ function resolveFoodWhen(deps: CrumbDeps, entry: ImportEntry): EntryWhen {
       'The food entry must have food_day and meal when eaten_at is absent.',
     );
   }
-  return {food_day: entry.food_day, eaten_at: null, meal: entry.meal};
+  // An import is old history, also for today. It is not logged now.
+  return {
+    food_day: entry.food_day,
+    eaten_at: deps.rules.usualTime(entry.food_day, entry.meal),
+    time_assumed: true,
+    meal: entry.meal,
+  };
 }
 
 function resolveWaterWhen(
   deps: CrumbDeps,
   entry: ImportEntry,
-): {readonly food_day: string; readonly eaten_at: string | null} {
+): Pick<NewWaterEntry, 'food_day' | 'eaten_at' | 'time_assumed'> {
   if (entry.eaten_at !== undefined) {
-    const resolved = deps.rules.resolve(whenInputOf(entry));
+    const resolved = deps.rules.resolveDay(whenInputOf(entry));
     return {food_day: resolved.food_day, eaten_at: resolved.eaten_at};
   }
   if (entry.food_day === undefined) {
@@ -182,7 +188,11 @@ function resolveWaterWhen(
       'The water entry must have food_day when eaten_at is absent.',
     );
   }
-  return {food_day: entry.food_day, eaten_at: null};
+  return {
+    food_day: entry.food_day,
+    eaten_at: deps.rules.usualTime(entry.food_day, null),
+    time_assumed: true,
+  };
 }
 
 function validateEntry(
@@ -208,6 +218,12 @@ function validateEntry(
     entry.changes !== undefined ||
     entry.meal !== undefined;
   if (hasWater) {
+    if (entry.estimate !== undefined) {
+      throw new CrumbError(
+        'invalid_input',
+        'A water entry has no estimate mark. Remove estimate from the entry.',
+      );
+    }
     if (hasFoodField) {
       throw new CrumbError(
         'invalid_input',
@@ -357,8 +373,7 @@ export function importLog(
       if (sentWater !== undefined) {
         const when = resolveWaterWhen(deps, state.entry);
         const water: NewWaterEntry = {
-          food_day: when.food_day,
-          eaten_at: when.eaten_at,
+          ...when,
           ml: deps.water.toMl(sentWater.amount, sentWater.unit),
           exact_words: state.entry.exact_words ?? null,
         };

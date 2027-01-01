@@ -30,6 +30,8 @@ export interface LogRow {
   readonly flags_json: string;
   readonly logged_from: string | null;
   readonly log_group: string | null;
+  readonly time_assumed: number;
+  readonly version: number;
   readonly deleted_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
@@ -68,10 +70,19 @@ const LOG_COLUMNS = [
   'flags_json',
   'logged_from',
   'log_group',
+  'time_assumed',
+  'version',
   'deleted_at',
   'created_at',
   'updated_at',
 ].join(', ');
+
+/**
+ * `eaten_at` for a SELECT that finds the usual or the latest foods. A usual
+ * time is a guess, so there it counts as no time.
+ */
+export const KNOWN_EATEN_AT =
+  'CASE WHEN time_assumed = 0 THEN eaten_at END AS eaten_at';
 
 /** The columns of a `LogRow`, for a SELECT. */
 export const LOG_SELECT = `rowid AS seq, ${LOG_COLUMNS}`;
@@ -171,6 +182,10 @@ export function toLogEntry(row: LogRow): LogEntry {
     exact_words: row.exact_words,
     flags: parseStringArray(row.flags_json),
     images: [],
+    logged_from: row.logged_from,
+    log_group: row.log_group,
+    time_assumed: row.time_assumed !== 0,
+    version: row.version,
     deleted: row.deleted_at !== null,
     created_at: row.created_at,
     updated_at: row.updated_at,

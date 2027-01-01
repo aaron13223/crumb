@@ -8,8 +8,10 @@ import {SqliteTokenService} from '../auth/token_service.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
 import {setupFlow, type FlowTestContext} from '../core/flow/test_helpers.ts';
+import {cleanUpImages} from '../images/cleanup.ts';
 import {SharpImageFiles} from '../images/image_files.ts';
 import {imageSchema, type Image} from '../schemas/images.ts';
+import {logFoodInputSchema, logWaterInputSchema} from '../schemas/log.ts';
 import {createApp} from '../server/app.ts';
 import {loadConfig} from '../server/config.ts';
 import {mountImageRoutes} from './image_routes.ts';
@@ -395,8 +397,12 @@ describe('image upload route', () => {
     const server = makeServer();
     const old = await uploadImage(server);
     server.flow.main
-      .prepare('UPDATE images SET created_at = ? WHERE id = ?')
-      .run(new Date(FIXED.getTime() - 25 * HOUR).toISOString(), old.id);
+      .prepare('UPDATE images SET created_at = ?, updated_at = ? WHERE id = ?')
+      .run(
+        new Date(FIXED.getTime() - 25 * HOUR).toISOString(),
+        new Date(FIXED.getTime() - 25 * HOUR).toISOString(),
+        old.id,
+      );
 
     const fresh = await uploadImage(server);
     expect(server.crumb.imageIds()).toContain(fresh.id);
@@ -442,5 +448,196 @@ describe('image upload route', () => {
       [firstImage.id, secondImage.id].sort(),
     );
     expect((await server.files.list()).length).toBe(2);
+  });
+});
+
+const DAY = 24 * HOUR;
+const RED = {r: 255, g: 0, b: 0};
+
+async function keyUpload(
+  server: TestServer,
+  key: string,
+  bytes: Uint8Array,
+): Promise<Response> {
+  const headers = authHeaders(server.writeToken, 'image/jpeg');
+  headers.set('Idempotency-Key', key);
+  return server.app.request('/api/images', {
+    method: 'POST',
+    headers,
+    body: new Uint8Array(bytes),
+  });
+}
+
+async function keyImage(
+  server: TestServer,
+  key: string,
+  bytes: Uint8Array,
+): Promise<Image> {
+  const response = await keyUpload(server, key, bytes);
+  expect(response.status).toBe(200);
+  return imageSchema.parse(await response.json());
+}
+
+function later(server: TestServer, ms: number): Date {
+  const now = new Date(FIXED.getTime() + ms);
+  server.flow.clock.set(now.toISOString());
+  return now;
+}
+
+function storedFiles(server: TestServer): string[] {
+  return fs.readdirSync(server.dir).sort();
+}
+
+/** Makes sure that the client can read the image and link it to an entry. */
+async function readAndLink(server: TestServer, id: string): Promise<void> {
+  const response = await server.app.request(
+    `/api/images/${encodeURIComponent(id)}`,
+    {headers: authHeaders(server.readToken)},
+  );
+  expect(response.status).toBe(200);
+  const output = server.crumb.logFood(
+    logFoodInputSchema.parse({
+      items: [{name: 'Invented soup', nutrients: {kcal: 100}}],
+      meal: 'lunch',
+      image_ids: [id],
+    }),
+  );
+  expect(output.entries[0]?.images.map(image => image.id)).toEqual([id]);
+}
+
+describe('image upload with an Idempotency-Key', () => {
+  it('gives the same image for a repeat and does not convert again', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const first = await keyImage(server, 'photo-1', bytes);
+    const files = storedFiles(server);
+    const save = vi.spyOn(server.files, 'save');
+
+    const repeat = await keyImage(server, 'photo-1', bytes);
+    expect(repeat).toEqual(first);
+    expect(save).not.toHaveBeenCalled();
+    expect(server.crumb.imageIds()).toEqual([first.id]);
+    expect(storedFiles(server)).toEqual(files);
+  });
+
+  it('refuses other bytes with the same key', async () => {
+    const server = makeServer();
+    await keyImage(server, 'photo-1', await jpeg());
+    const files = storedFiles(server);
+
+    const response = await keyUpload(
+      server,
+      'photo-1',
+      await jpeg(60, 40, RED),
+    );
+    expect(response.status).toBe(409);
+    expect((await errorBody(response)).error.code).toBe('repeat_conflict');
+    expect(server.crumb.imageIds()).toHaveLength(1);
+    expect(storedFiles(server)).toEqual(files);
+  });
+
+  it('refuses a key that a different call used', async () => {
+    const server = makeServer();
+    server.crumb.logWater(
+      logWaterInputSchema.parse({
+        amount: 1,
+        unit: 'glass',
+        repeat_key: 'shared-key',
+      }),
+    );
+
+    const response = await keyUpload(server, 'shared-key', await jpeg());
+    expect(response.status).toBe(409);
+    expect((await errorBody(response)).error.code).toBe('repeat_conflict');
+    expect(server.crumb.imageIds()).toEqual([]);
+    expect(await server.files.list()).toEqual([]);
+  });
+
+  it('refuses an empty key and a long key', async () => {
+    const server = makeServer();
+    for (const key of ['', 'k'.repeat(201)]) {
+      const response = await keyUpload(server, key, await jpeg());
+      expect(response.status).toBe(400);
+      expect((await errorBody(response)).error.code).toBe('invalid_input');
+    }
+    expect(server.crumb.imageIds()).toEqual([]);
+    expect(
+      (await keyUpload(server, 'k'.repeat(200), await jpeg())).status,
+    ).toBe(200);
+  });
+
+  it('keeps one image for two equal uploads at the same time', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const save = vi.spyOn(server.files, 'save');
+
+    const [first, second] = await Promise.all([
+      keyImage(server, 'photo-1', bytes),
+      keyImage(server, 'photo-1', bytes),
+    ]);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(second.id).toBe(first.id);
+    expect(server.crumb.imageIds()).toEqual([first.id]);
+    expect((await server.files.list()).map(file => file.id)).toEqual([
+      first.id,
+    ]);
+    expect(storedFiles(server)).toHaveLength(2);
+  });
+
+  it('gives the present caption and deleted mark, and does not restore', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const first = await keyImage(server, 'photo-1', bytes);
+    server.crumb.updateImage({id: first.id, caption: 'Dinner'});
+    expect((await keyImage(server, 'photo-1', bytes)).caption).toBe('Dinner');
+
+    server.crumb.deleteItem({id: first.id});
+    const repeat = await keyImage(server, 'photo-1', bytes);
+    expect(repeat.id).toBe(first.id);
+    expect(repeat.deleted).toBe(true);
+    expect(server.crumb.getImage(first.id).deleted).toBe(true);
+    expect(server.crumb.imageIds()).toEqual([first.id]);
+  });
+
+  it('keeps the image of a repeat after 2 days, before a cleanup', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const first = await keyImage(server, 'photo-1', bytes);
+    const now = later(server, 2 * DAY);
+
+    const repeat = await keyImage(server, 'photo-1', bytes);
+    expect(repeat.id).toBe(first.id);
+    // The cleanup can run between the repeat and the link.
+    await cleanUpImages({crumb: server.crumb, files: server.files, now});
+    await readAndLink(server, repeat.id);
+  });
+
+  it('adds the image again for a repeat after a cleanup removed it', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const first = await keyImage(server, 'photo-1', bytes);
+    const now = later(server, 2 * DAY);
+    await cleanUpImages({crumb: server.crumb, files: server.files, now});
+    expect(server.crumb.imageIds()).toEqual([]);
+
+    const repeat = await keyImage(server, 'photo-1', bytes);
+    expect(repeat.id).not.toBe(first.id);
+    // The cleanup that the same request started completes before the link.
+    await cleanUpImages({crumb: server.crumb, files: server.files, now});
+    await readAndLink(server, repeat.id);
+    expect((await keyImage(server, 'photo-1', bytes)).id).toBe(repeat.id);
+  });
+
+  it('keeps the image of a repeat when a later upload runs the cleanup', async () => {
+    const server = makeServer();
+    const bytes = await jpeg();
+    const first = await keyImage(server, 'photo-1', bytes);
+    later(server, 2 * DAY);
+    await keyImage(server, 'photo-1', bytes);
+
+    const other = await keyImage(server, 'photo-2', await jpeg(60, 40, RED));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(server.crumb.imageIds().sort()).toEqual([first.id, other.id].sort());
+    await readAndLink(server, first.id);
   });
 });

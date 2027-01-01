@@ -6,7 +6,9 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {FixedClock, memoryMain} from '../../tests/fixtures/core.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import type {ImageFiles} from '../core/contracts/images.ts';
+import {setupFlow} from '../core/flow/test_helpers.ts';
 import {SqliteImageService} from '../core/images/image_service.ts';
+import {logFoodInputSchema, updateEntryInputSchema} from '../schemas/log.ts';
 import {cleanUpImages} from './cleanup.ts';
 import {SharpImageFiles} from './image_files.ts';
 
@@ -212,5 +214,31 @@ describe('cleanUpImages', () => {
     expect(errorSpy).not.toHaveBeenCalled();
     expect(fs.existsSync(imagePath(dir, expired))).toBe(false);
     expect(fs.existsSync(oldTemp)).toBe(false);
+  });
+});
+
+describe('cleanUpImages and old versions', () => {
+  it('keeps an image that an edit removed from an entry', async () => {
+    const {app, main, restaurants, clock} = setupFlow(NOW.toISOString());
+    dbs.push(main, restaurants);
+    const dir = path.join(tempDir(), 'images');
+    const files = new SharpImageFiles(dir);
+    const saved = await files.save(await tinyJpeg('#445566'));
+    app.addImage({...saved, caption: null});
+    const logged = app.logFood(
+      logFoodInputSchema.parse({
+        items: [{name: 'Invented soup', nutrients: {kcal: 100}}],
+        meal: 'lunch',
+        image_ids: [saved.id],
+      }),
+    );
+    const id = logged.entries[0]?.id ?? '';
+    app.updateEntry(updateEntryInputSchema.parse({id, image_ids: []}));
+    const now = new Date(NOW.getTime() + 2 * DAY);
+    clock.set(now.toISOString());
+
+    expect(await cleanUpImages({crumb: app, files, now})).toBe(0);
+    expect(app.imageIds()).toEqual([saved.id]);
+    expect(fs.existsSync(imagePath(dir, saved.id))).toBe(true);
   });
 });

@@ -1,6 +1,5 @@
 /** @fileoverview The REST routes and the OpenAPI document. */
 import {createRoute, type OpenAPIHono} from '@hono/zod-openapi';
-import type {Context} from 'hono';
 import {z, type ZodType} from 'zod';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import type {AppEnv} from '../server/app.ts';
@@ -15,25 +14,20 @@ import * as recipeSchemas from '../schemas/recipes.ts';
 import * as restaurantSchemas from '../schemas/restaurants.ts';
 import * as settingsSchemas from '../schemas/settings.ts';
 import * as sourceSchemas from '../schemas/sources.ts';
+import {CrumbError} from '../core/contracts/errors.ts';
 import {
+  crumbErrorResponse,
   jsonBody,
   jsonBodyGuard,
   okResponse,
+  repeatKeyGuard,
   runApi,
   useInputErrors,
+  withRepeatKey,
   writeGuard,
 } from './http_helpers.ts';
-import {createApiSchemas} from './schemas.ts';
+import {createApiSchemas, versionQuerySchema} from './schemas.ts';
 import {VERSION} from '../version.ts';
-
-function withRepeatKey<T extends {repeat_key?: string}>(
-  c: Context<AppEnv>,
-  input: T,
-): T {
-  const header = c.req.header('idempotency-key');
-  if (input.repeat_key !== undefined || header === undefined) return input;
-  return {...input, repeat_key: header};
-}
 
 function isZodType(value: unknown): value is ZodType {
   return (
@@ -54,6 +48,7 @@ function componentName(exportName: string): string {
 /** Builds and mounts every REST route and the OpenAPI document. */
 export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   useInputErrors(app);
+  app.use('/api/*', repeatKeyGuard);
 
   const api = createApiSchemas();
   const registered = new Map<string, ZodType>();
@@ -94,7 +89,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     savedMeal: named('SavedMeal', recipeSchemas.savedMealSchema),
     menuItem: named('MenuItem', restaurantSchemas.menuItemSchema),
     setGoal: named('SetGoalOutput', logSchemas.setGoalOutputSchema),
-    settings: named('Settings', settingsSchemas.settingsSchema),
+    settings: named('SettingsOutput', settingsSchemas.settingsOutputSchema),
     remove: named('RemoveOutput', itemSchemas.removeOutputSchema),
     sources: named('ListSourcesOutput', sourceSchemas.listSourcesOutputSchema),
     setDay: named('SetDayOutput', logSchemas.setDayOutputSchema),
@@ -326,7 +321,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     },
   });
   app.openapi(saveFoodRoute, c =>
-    runApi(c, () => crumb.saveFood(c.req.valid('json'))),
+    runApi(c, () => crumb.saveFood(withRepeatKey(c, c.req.valid('json')))),
   );
 
   const updateFoodRoute = createRoute({
@@ -343,7 +338,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   app.openapi(updateFoodRoute, c => {
     const params = c.req.valid('param');
     return runApi(c, () =>
-      crumb.saveFood({...c.req.valid('json'), id: params.id}),
+      crumb.saveFood(withRepeatKey(c, {...c.req.valid('json'), id: params.id})),
     );
   });
 
@@ -359,7 +354,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     },
   });
   app.openapi(saveRecipeRoute, c =>
-    runApi(c, () => crumb.saveRecipe(c.req.valid('json'))),
+    runApi(c, () => crumb.saveRecipe(withRepeatKey(c, c.req.valid('json')))),
   );
 
   const updateRecipeRoute = createRoute({
@@ -376,7 +371,9 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   app.openapi(updateRecipeRoute, c => {
     const params = c.req.valid('param');
     return runApi(c, () =>
-      crumb.saveRecipe({...c.req.valid('json'), id: params.id}),
+      crumb.saveRecipe(
+        withRepeatKey(c, {...c.req.valid('json'), id: params.id}),
+      ),
     );
   });
 
@@ -392,7 +389,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     },
   });
   app.openapi(saveMealRoute, c =>
-    runApi(c, () => crumb.saveMeal(c.req.valid('json'))),
+    runApi(c, () => crumb.saveMeal(withRepeatKey(c, c.req.valid('json')))),
   );
 
   const updateMealRoute = createRoute({
@@ -409,7 +406,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   app.openapi(updateMealRoute, c => {
     const params = c.req.valid('param');
     return runApi(c, () =>
-      crumb.saveMeal({...c.req.valid('json'), id: params.id}),
+      crumb.saveMeal(withRepeatKey(c, {...c.req.valid('json'), id: params.id})),
     );
   });
 
@@ -424,9 +421,18 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
       ...writeErrors,
     },
   });
-  app.openapi(saveMenuItemRoute, c =>
-    runApi(c, () => crumb.saveMenuItem(c.req.valid('json'))),
-  );
+  app.openapi(saveMenuItemRoute, c => {
+    if (c.req.header('idempotency-key') !== undefined) {
+      return crumbErrorResponse(
+        c,
+        new CrumbError(
+          'invalid_input',
+          'Menu items cannot have a repeat key. Remove the Idempotency-Key header and send the call again.',
+        ),
+      );
+    }
+    return runApi(c, () => crumb.saveMenuItem(c.req.valid('json')));
+  });
 
   const setGoalRoute = createRoute({
     method: 'put',
@@ -467,9 +473,11 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   });
   app.openapi(setDayRoute, c => {
     const params = c.req.valid('param');
-    return runApi(c, () =>
-      crumb.setDay({...c.req.valid('json'), food_day: params.food_day}),
-    );
+    const input = withRepeatKey(c, {
+      ...c.req.valid('json'),
+      food_day: params.food_day,
+    });
+    return runApi(c, () => crumb.setDay(input));
   });
 
   const getMetricsRoute = createRoute({
@@ -517,30 +525,38 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
     path: '/api/items/{id}',
     summary: 'Delete an item',
     middleware: writeGuard,
-    request: {params: itemIdParam},
+    request: {params: itemIdParam, query: versionQuerySchema},
     responses: {
       200: okResponse(output.remove, 'The item is deleted.'),
       ...writeErrors,
     },
   });
-  app.openapi(deleteItemRoute, c =>
-    runApi(c, () => crumb.deleteItem({id: c.req.valid('param').id})),
-  );
+  app.openapi(deleteItemRoute, c => {
+    const input = withRepeatKey(c, {
+      ...c.req.valid('query'),
+      id: c.req.valid('param').id,
+    });
+    return runApi(c, () => crumb.deleteItem(input));
+  });
 
   const restoreItemRoute = createRoute({
     method: 'post',
     path: '/api/items/{id}/restore',
     summary: 'Restore a deleted item',
     middleware: writeGuard,
-    request: {params: itemIdParam},
+    request: {params: itemIdParam, query: versionQuerySchema},
     responses: {
       200: okResponse(output.remove, 'The item is restored.'),
       ...writeErrors,
     },
   });
-  app.openapi(restoreItemRoute, c =>
-    runApi(c, () => crumb.restoreItem({id: c.req.valid('param').id})),
-  );
+  app.openapi(restoreItemRoute, c => {
+    const input = withRepeatKey(c, {
+      ...c.req.valid('query'),
+      id: c.req.valid('param').id,
+    });
+    return runApi(c, () => crumb.restoreItem(input));
+  });
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearer', {
     type: 'http',

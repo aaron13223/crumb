@@ -107,14 +107,15 @@ describe('ClockDayRules day and meal fallback', () => {
     expect(when.meal).toBe('snack');
   });
 
-  it('leaves the time blank for another day and then asks for a meal', () => {
+  it('gives the usual time for another day and asks for a meal without one', () => {
     expect(
       defaultRules.resolve({food_day: '2026-12-20', meal: 'lunch'}),
     ).toEqual({
       food_day: '2026-12-20',
-      eaten_at: null,
+      eaten_at: '2026-12-20T13:30:00+05:30',
+      time_assumed: true,
       meal: 'lunch',
-      assumed: [],
+      assumed: ['eaten_at'],
     });
     expect(() => defaultRules.resolve({food_day: '2026-12-20'})).toThrow(
       /Send meal/,

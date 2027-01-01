@@ -5,6 +5,7 @@ import type {DayStatusService} from '../contracts/days.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules} from '../contracts/log.ts';
 import type {Clock} from '../contracts/platform.ts';
+import {checkVersion} from '../db/versions.ts';
 
 /** A day has food if it has an entry that is not deleted. */
 const HAS_FOOD_SQL = `EXISTS (
@@ -16,6 +17,7 @@ const HAS_FOOD_SQL = `EXISTS (
 const APPLIED_SQL = `
   SELECT s.food_day, s.status FROM day_status AS s
   WHERE s.food_day >= ? AND s.food_day <= ?
+    AND s.status IS NOT NULL
     AND CASE s.status
       WHEN 'fast' THEN NOT ${HAS_FOOD_SQL}
       WHEN 'complete' THEN ${HAS_FOOD_SQL}
@@ -50,24 +52,31 @@ export class SqliteDayStatusService implements DayStatusService {
     return new Map(rows.map(row => [row.food_day, row.status]));
   }
 
-  set(foodDay: string, status: DayStatus | null): void {
-    this.db.transaction(() => {
-      if (status === null) {
-        this.db
-          .prepare('DELETE FROM day_status WHERE food_day = ?')
-          .run(foodDay);
-        return;
-      }
-      this.check(foodDay, status);
+  versions(from: string, to: string): ReadonlyMap<string, number> {
+    const rows = this.db
+      .prepare(
+        'SELECT food_day, version FROM day_status WHERE food_day >= ? AND food_day <= ?',
+      )
+      .all(from, to) as {food_day: string; version: number}[];
+    return new Map(rows.map(row => [row.food_day, row.version]));
+  }
+
+  set(foodDay: string, status: DayStatus | null, version?: number): number {
+    return this.db.transaction(() => {
+      const present = this.versions(foodDay, foodDay).get(foodDay) ?? 0;
+      checkVersion(`The status of ${foodDay}`, present, version);
+      if (status !== null) this.check(foodDay, status);
       this.db
         .prepare(
-          `INSERT INTO day_status (food_day, status, updated_at)
-           VALUES (?, ?, ?)
+          `INSERT INTO day_status (food_day, status, version, updated_at)
+           VALUES (?, ?, ?, ?)
            ON CONFLICT(food_day) DO UPDATE SET
              status = excluded.status,
+             version = excluded.version,
              updated_at = excluded.updated_at`,
         )
-        .run(foodDay, status, this.clock.now().toISOString());
+        .run(foodDay, status, present + 1, this.clock.now().toISOString());
+      return present + 1;
     })();
   }
 

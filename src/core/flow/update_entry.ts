@@ -1,5 +1,5 @@
 /** @fileoverview `updateEntry`: correct or move one food or water entry. */
-import type {Nutrients} from '../../schemas/common.ts';
+import type {Meal, Nutrients} from '../../schemas/common.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
 import type {
   DaySummary,
@@ -19,12 +19,15 @@ import type {CrumbDeps} from './flow_types.ts';
 import {fillImageItem, setImageIds} from './image_links.ts';
 import {
   foodFlags,
+  isEstimateFood,
   overlayStated,
   requireFood,
   unknownUnitError,
   withKcalFlag,
   withStatedFlag,
+  withEstimateFlag,
 } from './food_entries.ts';
+import {goBack} from './go_back.ts';
 import {
   cannotScaleError,
   kcalFactor,
@@ -106,6 +109,35 @@ function daySummaries(
   return uniqueDays(oldDay, newDay).map(day => deps.history.day(day));
 }
 
+/**
+ * The new time of an entry. A sent time is exact. `null` gives the usual time.
+ * A usual time also changes with the day or the meal of its entry.
+ */
+function newTime(
+  deps: CrumbDeps,
+  input: UpdateEntryInput,
+  existing: {
+    readonly food_day: string;
+    readonly meal?: Meal;
+    readonly time_assumed: boolean;
+  },
+): {eaten_at?: string; time_assumed?: boolean} {
+  if (typeof input.eaten_at === 'string') {
+    return {eaten_at: input.eaten_at, time_assumed: false};
+  }
+  const foodDay = input.food_day ?? existing.food_day;
+  const meal = input.meal ?? existing.meal ?? null;
+  const moved =
+    foodDay !== existing.food_day || meal !== (existing.meal ?? null);
+  if (input.eaten_at === undefined && !(existing.time_assumed && moved)) {
+    return {};
+  }
+  return {
+    eaten_at: deps.rules.usualTime(foodDay, meal),
+    time_assumed: true,
+  };
+}
+
 function updateWater(
   deps: CrumbDeps,
   input: UpdateEntryInput,
@@ -124,26 +156,46 @@ function updateWater(
       'A water entry only takes food_day, eaten_at, exact_words, amount and unit. Remove the food fields and meal.',
     );
   }
+  if (input.estimate !== undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'A water entry has no estimate mark. Remove estimate.',
+    );
+  }
   const existing = deps.water.get(input.id);
   const patch: {
     food_day?: string;
-    eaten_at?: string | null;
+    eaten_at?: string;
+    time_assumed?: boolean;
     ml?: number;
     exact_words?: string | null;
-  } = {};
+  } = newTime(deps, input, existing);
   if (input.food_day !== undefined) patch.food_day = input.food_day;
-  if (input.eaten_at !== undefined) patch.eaten_at = input.eaten_at;
   if (input.exact_words !== undefined) patch.exact_words = input.exact_words;
   if (input.amount !== undefined) {
     patch.ml = deps.water.toMl(input.amount, input.unit ?? 'ml');
   }
-  const updated = deps.water.update(input.id, patch);
+  const updated = deps.water.update(input.id, patch, input.version);
   return {
     entry: null,
     water: updated,
     notes: [],
     days: daySummaries(deps, existing.food_day, updated.food_day),
   };
+}
+
+/**
+ * The estimate mark after an edit without `estimate`. A different food decides.
+ * With the same food, the mark of the entry stays.
+ */
+function estimateAfterEdit(
+  existing: LogEntry,
+  newFood: FoodItem | null,
+): boolean {
+  if (newFood !== null && newFood.food_key !== existing.food_key) {
+    return isEstimateFood(newFood);
+  }
+  return existing.flags.includes('estimate');
 }
 
 /** The amount and the nutrients of an entry for a stated kcal. */
@@ -349,9 +401,9 @@ function updateFood(
     }
   }
 
-  const patch: {-readonly [K in keyof LogEntryPatch]: LogEntryPatch[K]} = {};
+  const patch: {-readonly [K in keyof LogEntryPatch]: LogEntryPatch[K]} =
+    newTime(deps, input, existing);
   if (input.food_day !== undefined) patch.food_day = input.food_day;
-  if (input.eaten_at !== undefined) patch.eaten_at = input.eaten_at;
   if (input.meal !== undefined) patch.meal = input.meal;
   if (input.name !== undefined) {
     patch.name = input.name;
@@ -365,11 +417,15 @@ function updateFood(
   if (nextGrams !== undefined) patch.grams = nextGrams;
   if (nextNutrients !== undefined) patch.nutrients = nextNutrients;
   if (nextSource !== undefined) patch.source = nextSource;
-  if (nextFlags !== undefined) {
-    patch.flags = withKcalFlag(nextFlags, nextNutrients ?? existing.nutrients);
+  if (nextFlags !== undefined || input.estimate !== undefined) {
+    const flags = withEstimateFlag(
+      nextFlags ?? existing.flags,
+      input.estimate ?? estimateAfterEdit(existing, newFood),
+    );
+    patch.flags = withKcalFlag(flags, nextNutrients ?? existing.nutrients);
   }
 
-  const updated = deps.log.update(input.id, patch);
+  const updated = deps.log.update(input.id, patch, input.version);
   if (input.learn === true && input.food_key !== undefined) {
     deps.learned.learn({
       words: exactWords ?? '',
@@ -399,8 +455,11 @@ export function updateEntry(
       'Water entries have no images. Remove image_ids or use a food entry ID.',
     );
   }
-  return deps.repeatKeys.run(input.repeat_key, input, () =>
+  return deps.repeatKeys.run('update_entry', input.repeat_key, input, () =>
     deps.atomic(() => {
+      if (input.to_version !== undefined) {
+        return goBack(deps, input, input.to_version);
+      }
       const output = input.id.startsWith('water:')
         ? updateWater(deps, input)
         : updateFood(deps, input);

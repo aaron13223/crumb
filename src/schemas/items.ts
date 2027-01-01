@@ -1,5 +1,6 @@
 /** @fileoverview Read, delete and restore a saved item of any kind. */
 import {z} from 'zod';
+import {repeatKeySchema, versionInputSchema} from './common.ts';
 import {foodItemSchema, ownFoodSchema} from './foods.ts';
 import {imageSchema} from './images.ts';
 import {daySummarySchema, logEntrySchema, waterEntrySchema} from './log.ts';
@@ -79,9 +80,17 @@ const removableIdSchema = z
   );
 
 /** Schema of: delete item input. */
-export const deleteItemInputSchema = z.object({id: removableIdSchema});
+export const deleteItemInputSchema = z.object({
+  id: removableIdSchema,
+  version: versionInputSchema.optional(),
+  repeat_key: repeatKeySchema.optional(),
+});
 /** Schema of: restore item input. */
-export const restoreItemInputSchema = z.object({id: removableIdSchema});
+export const restoreItemInputSchema = z.object({
+  id: removableIdSchema,
+  version: versionInputSchema.optional(),
+  repeat_key: repeatKeySchema.optional(),
+});
 
 /** Schema of: remove output. */
 export const removeOutputSchema = z.object({
@@ -89,6 +98,10 @@ export const removeOutputSchema = z.object({
   deleted: z.boolean().describe('The state after the call.'),
   changed: z.boolean().describe('False when it was already so.'),
   name: z.string(),
+  version: z
+    .int()
+    .nullable()
+    .describe('The present version. null for images and menu items.'),
   day: daySummarySchema.nullable().describe('For food and water entries.'),
 });
 

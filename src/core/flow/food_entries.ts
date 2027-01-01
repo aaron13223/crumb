@@ -16,6 +16,8 @@ import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 export interface EntryWhen {
   readonly food_day: string;
   readonly eaten_at: string | null;
+  /** True if `eaten_at` is the usual time of the meal. */
+  readonly time_assumed?: boolean;
   readonly meal: Meal;
 }
 
@@ -83,6 +85,20 @@ export function foodFlags(
   }
   if (stated) add('stated');
   return withKcalFlag(flags, nutrients);
+}
+
+/** True if a log of this food gets the estimate mark. */
+export function isEstimateFood(food: FoodItem): boolean {
+  return food.estimate || food.flags.includes('estimate');
+}
+
+/** Sets or removes the estimate mark. The other flags stay. */
+export function withEstimateFlag(
+  flags: readonly string[],
+  estimate: boolean,
+): string[] {
+  if (!estimate) return flags.filter(flag => flag !== 'estimate');
+  return flags.includes('estimate') ? [...flags] : [...flags, 'estimate'];
 }
 
 /** Adds the stated marker to flags that already exist. */

@@ -133,17 +133,38 @@ describe.each(TRANSPORTS)('date limits over %s', {timeout: 2000}, transport => {
     expect(answer.error).toContain(text);
   });
 
-  it('gives no time to a copy that is after year 9999', async () => {
+  it('refuses a copy whose time is after year 9999', async () => {
     await ok('log_food', {
       food_day: '2026-12-20',
       eaten_at: '2026-12-21T01:30:00+05:30',
       meal: 'dinner',
       items: [{name: 'Test Dish', nutrients: {kcal: 100}}],
     });
-    const copy = (await ok('copy_entries', {
+    const copy = await crumb.write.call('copy_entries', {
       from_day: '2026-12-20',
       to_day: LAST,
-    })) as {entries: {eaten_at: string | null}[]};
-    expect(copy.entries[0]?.eaten_at).toBeNull();
+    });
+    expect(copy.error).toContain('invalid_input');
+    expect(copy.error).toContain('to_day');
+  });
+
+  it.each([FIRST, '1890-05-05', LAST])(
+    'logs, edits and copies with a usual time on %s',
+    async day => {
+      await eat(day);
+      await ok('log_water', {food_day: day, amount: 1, unit: 'glass'});
+      const copy = (await ok('copy_entries', {
+        from_day: day,
+        to_day: day,
+        include_water: true,
+      })) as {entries: {id: string; eaten_at: string}[]};
+      expect(copy.entries[0]?.eaten_at.slice(0, 10)).toBe(day);
+      await ok('update_entry', {id: copy.entries[0]?.id, meal: 'dinner'});
+    },
+  );
+
+  it('moves an entry with a usual time to the last date', async () => {
+    await eat('2026-12-20');
+    await ok('copy_entries', {from_day: '2026-12-20', to_day: LAST});
   });
 });

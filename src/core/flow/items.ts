@@ -151,11 +151,18 @@ export function getItem(deps: CrumbDeps, input: GetItemInput): GetItemOutput {
   return withItemImages(deps, getList(deps, input));
 }
 
+/** The parts of a service that `deleteItem` and `restoreItem` use. */
+interface Removable {
+  remove(id: string, version?: number): boolean;
+  restore(id: string, version?: number): boolean;
+}
+
 function removeOrRestore(
   deps: CrumbDeps,
-  id: string,
+  input: DeleteItemInput,
   deleteAfter: boolean,
 ): RemoveOutput {
+  const {id, version} = input;
   const kind = kindOfId(id);
   if (isCatalogKey(id)) {
     throw new CrumbError(
@@ -163,72 +170,79 @@ function removeOrRestore(
       'Catalog foods are read-only. You cannot delete or restore them.',
     );
   }
+  if ((kind === 'image' || kind === 'menu') && version !== undefined) {
+    throw new CrumbError(
+      'invalid_input',
+      'Images and menu items have no version. Remove version.',
+    );
+  }
+  const change = (service: Removable): boolean =>
+    deleteAfter ? service.remove(id, version) : service.restore(id, version);
+  const answer = (
+    name: string,
+    changed: boolean,
+    newVersion: number | null,
+    day: RemoveOutput['day'] = null,
+  ): RemoveOutput => ({
+    id,
+    deleted: deleteAfter,
+    changed,
+    name,
+    version: newVersion,
+    day,
+  });
   if (kind === 'entry') {
     const entry = deps.log.get(id);
-    const changed = deleteAfter ? deps.log.remove(id) : deps.log.restore(id);
-    return {
-      id,
-      deleted: deleteAfter,
-      changed,
-      name: entry.name,
-      day: deps.history.day(entry.food_day),
-    };
+    const changed = change(deps.log);
+    const day = deps.history.day(entry.food_day);
+    return answer(entry.name, changed, deps.log.get(id).version, day);
   }
   if (kind === 'water') {
     const water = deps.water.get(id);
-    const changed = deleteAfter
-      ? deps.water.remove(id)
-      : deps.water.restore(id);
-    return {
-      id,
-      deleted: deleteAfter,
-      changed,
-      name: 'Water',
-      day: deps.history.day(water.food_day),
-    };
+    const changed = change(deps.water);
+    const day = deps.history.day(water.food_day);
+    return answer('Water', changed, deps.water.get(id).version, day);
   }
   if (kind === 'image') {
     const image = deps.images.get(id);
-    const changed = deleteAfter
-      ? deps.images.remove(id)
-      : deps.images.restore(id);
-    return {
-      id,
-      deleted: deleteAfter,
-      changed,
-      name: image.caption ?? 'Image',
-      day: null,
-    };
+    return answer(image.caption ?? 'Image', change(deps.images), null);
   }
-  if (kind === 'own') {
-    const item = deps.foods.view(id);
-    const changed = deleteAfter
-      ? deps.foods.remove(id)
-      : deps.foods.restore(id);
-    return {id, deleted: deleteAfter, changed, name: item.name, day: null};
-  }
-  if (kind === 'recipe') {
-    const item = deps.recipes.view(id);
-    const changed = deleteAfter
-      ? deps.recipes.remove(id)
-      : deps.recipes.restore(id);
-    return {id, deleted: deleteAfter, changed, name: item.name, day: null};
-  }
-  if (kind === 'meal') {
-    const item = deps.meals.view(id);
-    const changed = deleteAfter
-      ? deps.meals.remove(id)
-      : deps.meals.restore(id);
-    return {id, deleted: deleteAfter, changed, name: item.name, day: null};
+  if (kind === 'own' || kind === 'recipe' || kind === 'meal') {
+    const service =
+      kind === 'own'
+        ? deps.foods
+        : kind === 'recipe'
+          ? deps.recipes
+          : deps.meals;
+    const {name} = service.view(id);
+    const changed = change(service);
+    return answer(name, changed, service.view(id).version);
   }
   if (kind === 'menu') {
-    const item = deps.restaurants.view(id);
-    const changed = deleteAfter
-      ? deps.restaurants.remove(id)
-      : deps.restaurants.restore(id);
-    return {id, deleted: deleteAfter, changed, name: item.name, day: null};
+    const {name} = deps.restaurants.view(id);
+    return answer(name, change(deps.restaurants), null);
   }
   throw new CrumbError('invalid_input', `Item ID "${id}" is not a known kind.`);
+}
+
+/** Runs the change with the repeat key. Menu items cannot have one. */
+function removeOrRestoreOnce(
+  deps: CrumbDeps,
+  input: DeleteItemInput,
+  deleteAfter: boolean,
+): RemoveOutput {
+  if (input.repeat_key !== undefined && kindOfId(input.id) === 'menu') {
+    throw new CrumbError(
+      'invalid_input',
+      'Menu items cannot have a repeat_key. Remove repeat_key and send the call again.',
+    );
+  }
+  return deps.repeatKeys.run(
+    deleteAfter ? 'delete_item' : 'restore_item',
+    input.repeat_key,
+    input,
+    () => removeOrRestore(deps, input, deleteAfter),
+  );
 }
 
 /** Marks one item deleted and reports whether the state changed. */
@@ -236,7 +250,7 @@ export function deleteItem(
   deps: CrumbDeps,
   input: DeleteItemInput,
 ): RemoveOutput {
-  return removeOrRestore(deps, input.id, true);
+  return removeOrRestoreOnce(deps, input, true);
 }
 
 /** Restores one deleted item and reports whether the state changed. */
@@ -244,5 +258,5 @@ export function restoreItem(
   deps: CrumbDeps,
   input: RestoreItemInput,
 ): RemoveOutput {
-  return removeOrRestore(deps, input.id, false);
+  return removeOrRestoreOnce(deps, input, false);
 }

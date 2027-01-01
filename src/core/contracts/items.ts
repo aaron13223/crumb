@@ -40,10 +40,14 @@ export interface ItemStore<T> {
   /** Also returns a deleted item. Throws `not_found`. */
   view(id: string): T;
   list(query: ListQuery): Page<T>;
-  /** Marks the item. Returns false when it was already deleted. */
-  remove(id: string): boolean;
-  /** Returns false when it was not deleted. */
-  restore(id: string): boolean;
+  /**
+   * Marks the item and adds 1 to its version. Returns false when it was already
+   * deleted, also with an old `version`. Throws `version_conflict`. Menu items
+   * have no version.
+   */
+  remove(id: string, version?: number): boolean;
+  /** Returns false when it was not deleted. The same rules as `remove`. */
+  restore(id: string, version?: number): boolean;
 }
 
 /** Own foods. Kind `own`. */

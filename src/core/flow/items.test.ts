@@ -314,7 +314,11 @@ function fakeImageService(images: Map<string, Image>): ImageService {
     forTargets(targetIds) {
       return new Map(targetIds.map(id => [id, []]));
     },
+    keep() {},
     copyLinks() {},
+    relink() {
+      return {deleted: [], gone: []};
+    },
     expired() {
       return [];
     },
@@ -363,6 +367,7 @@ describe('image items and list queries', () => {
       deleted: true,
       changed: true,
       name: 'Cover',
+      version: null,
       day: null,
     });
     expect(get(app, {id: cover.id}).image?.deleted).toBe(true);

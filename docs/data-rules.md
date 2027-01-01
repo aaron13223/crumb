@@ -15,6 +15,8 @@ For example, a recipe has an ingredient without a kcal value. Then the kcal of t
 - A stated value always wins. For example, the user can read the kcal value on a package.
 - A stated value in `nutrients` changes only that value. `scale_to_kcal` scales the amount and all nutrients to the stated kcal.
 - A deleted entry stays in the database. You can restore it with the same ID.
+- Each entry has a version number. Each change adds 1, also a delete and a restore. Crumb keeps the old versions of food and water entries, and you can [go back](api.md#go-back-to-an-old-version) to them.
+- `main.db` grows slowly, because Crumb keeps old versions and repeat keys.
 
 ## Food day, time and meal
 
@@ -22,10 +24,31 @@ The food day can be different from the calendar date. For example, a snack at 01
 
 - The client can send `food_day`, `eaten_at` and `meal`. These values always win.
 - Without `food_day`, Crumb uses `eaten_at` and the start of the food day.
-- Without `eaten_at`, Crumb uses the current time for today. For a different day, the time stays blank.
-- Without `meal`, Crumb uses the meal times. If the entry has no time, `meal` is necessary.
+- Without `eaten_at`, Crumb uses the current time for today. For a different day, Crumb uses the [usual time](#the-usual-time) of the meal. An import uses the usual time also for today.
+- Without `meal`, Crumb uses the meal times. For a different day without a time, `meal` is necessary.
 - The result shows each value that Crumb assumed.
 - A new time does not move an entry to a different day. Send `food_day` to move it.
+
+### The usual time
+
+Each entry has a time. If nobody knows the time, Crumb uses the middle of the meal in `meal_times`. A meal ends at the next start, or at the end of the food day. The entry then has `time_assumed: true`, so a guess does not look like a known time.
+
+With the default meal times, the usual times are:
+
+| Meal      | Usual time |
+| --------- | ---------- |
+| Breakfast | 08:00      |
+| Lunch     | 13:30      |
+| Snack     | 17:30      |
+| Dinner    | 21:30      |
+| Water     | 12:00      |
+
+- For snack, Crumb uses the first snack between lunch and dinner. If there is none, it uses the first snack of the food day.
+- A usual time for today is never later than now.
+- If you change the day or the meal of an entry with this mark, Crumb calculates the time again.
+- If you send a time, the mark goes away. `eaten_at: null` in `update_entry` gives the usual time.
+- A new setting of `meal_times` does not change old entries.
+- Crumb does not use such a time to find the foods that you usually eat. For `last_logged` and the first and last time of a meal in `get_log`, such a time is not known.
 
 ### Settings of the user
 
@@ -63,7 +86,7 @@ The search, the learned names and a recipe refresh then use the own food. If you
 - `source_url` is the main source. `links` has more links, each with a `url` and a `title` or `null`.
 - `import_key` is the ID of the recipe in a different system. Crumb adds a recipe with the same key only one time.
 - Each ingredient keeps a copy of its nutrients. `refresh_nutrients` gets the new values and shows the differences. `not_refreshed` shows each ingredient whose food is missing or deleted. It keeps its old values.
-- Each recipe has a version number. An edit of an old version is an error. Thus one client cannot remove the changes of a different client.
+- Each recipe has a version number. Each edit, delete and restore adds 1. An edit of an old version is an error. Thus one client cannot remove the changes of a different client.
 - To log a recipe, use servings or cooked grams. If the recipe has none of these values, Crumb gives an error and does not guess.
 - One log call can remove, change or add ingredients. The recipe does not change.
 - A recipe can contain a different recipe. It cannot contain itself.
@@ -81,7 +104,8 @@ A saved meal is a list of foods with amounts, for example a usual breakfast. Whe
 
 - Crumb turns the picture the correct way and makes it smaller. It keeps no metadata, thus no location and no camera data. It does not keep the original file.
 - A copy of an entry has the same images. The entry of a logged recipe does not get the images of the recipe.
-- Crumb removes an image that no item uses after 24 hours. It removes a deleted image after 30 days.
+- Crumb removes an image that no item uses 24 hours after its last change. It removes a deleted image after 30 days.
+- An old version of an entry uses its images. Thus a photo that you remove from an entry stays stored. To remove it, delete the image.
 - An image of a deleted item stays, because you can restore the item.
 
 ## Water
@@ -93,16 +117,17 @@ A saved meal is a list of foods with amounts, for example a usual breakfast. Whe
 
 A food day can have a status. Set it with `set_day` or `PUT /api/days/{food_day}`. Without a statement of the user, the status is `null`.
 
-| Status       | Meaning                | When you can set it         |
-| ------------ | ---------------------- | --------------------------- |
-| `complete`   | All food is in the log | The day has food            |
-| `incomplete` | Some food is missing   | Today or a day before       |
-| `fast`       | The user ate no food   | The day has no food         |
-| `null`       | Not stated             | Removes the status of a day |
+| Status       | Meaning                | When you can set it        |
+| ------------ | ---------------------- | -------------------------- |
+| `complete`   | All food is in the log | The day has food           |
+| `incomplete` | Some food is missing   | Today or a day before      |
+| `fast`       | The user ate no food   | The day has no food        |
+| `null`       | Not stated             | Clears the status of a day |
 
 - You cannot set a status for a future day.
 - `fast` applies only while the day has no food. If you log food later, Crumb treats the status as not stated.
 - `complete` applies only while the day has food. Thus a deleted entry cannot make a false fast.
+- The status has a version number. A cleared status keeps its number, so an old call with a version cannot set it again.
 - Crumb keeps a status that does not apply. It applies again when its condition is true again.
 - Water is not food.
 - `get_log` lists a day that has only a status. The view `entries` does this only without a filter and a cursor.

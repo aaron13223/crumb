@@ -66,14 +66,38 @@ describe('SqliteDayStatusService', () => {
     expect(days.get(PAST)).toBe('incomplete');
     days.set(PAST, null);
     expect(days.get(PAST)).toBeNull();
-    expect(storedRows(db)).toEqual([]);
+    expect(storedRows(db)).toEqual([{food_day: PAST, status: null}]);
   });
 
   it('clears a day that has nothing stored, also a future day', () => {
     const {db, days} = setup();
     days.set(PAST, null);
     days.set(NEXT, null);
-    expect(storedRows(db)).toEqual([]);
+    expect(storedRows(db)).toEqual([
+      {food_day: PAST, status: null},
+      {food_day: NEXT, status: null},
+    ]);
+  });
+
+  it('adds 1 to the version for each change, also for a clear', () => {
+    const {days} = setup();
+    expect(days.versions(PAST, PAST).size).toBe(0);
+    expect(days.set(PAST, 'incomplete', 0)).toBe(1);
+    expect(days.set(PAST, null, 1)).toBe(2);
+    expect(days.versions(PAST, PAST).get(PAST)).toBe(2);
+    expect(days.set(PAST, 'fast')).toBe(3);
+  });
+
+  it('refuses an old version and writes nothing, also after a clear', () => {
+    const {db, days} = setup();
+    days.set(PAST, 'incomplete', 0);
+    days.set(PAST, null, 1);
+    for (const old of [0, 1]) {
+      const error = crumbError(() => days.set(PAST, 'incomplete', old));
+      expect(error?.code).toBe('version_conflict');
+      expect(error?.details).toEqual({version: 2});
+    }
+    expect(storedRows(db)).toEqual([{food_day: PAST, status: null}]);
   });
 
   it('accepts incomplete with and without food, and fast for today', () => {

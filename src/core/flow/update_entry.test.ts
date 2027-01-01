@@ -157,7 +157,7 @@ describe('updateEntry food amounts, units and grams', () => {
     expect(result.entry?.flags).toContain('stated');
   });
 
-  it('clears eaten_at and exact_words when null is sent', () => {
+  it('gives the usual time for eaten_at null and clears exact_words', () => {
     const {app} = setupFlow();
     const logged = logFood(app, [{words: 'dal', amount: 1, unit: 'katori'}]);
     const result = update(app, {
@@ -165,7 +165,9 @@ describe('updateEntry food amounts, units and grams', () => {
       eaten_at: null,
       exact_words: null,
     });
-    expect(result.entry?.eaten_at).toBeNull();
+    expect(result.entry?.time_assumed).toBe(true);
+    // The usual lunch time, 13:30, is later than now.
+    expect(result.entry?.eaten_at).toBe('2026-12-27T13:05:00+05:30');
     expect(result.entry?.exact_words).toBeNull();
   });
 

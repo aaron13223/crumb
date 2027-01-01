@@ -35,6 +35,14 @@ The Git hook runs `npm run check` before each commit. One test measures the sear
 - Throw a `CrumbError` for a mistake that the client can correct. The message must tell the client how to correct it.
 - Use invented data in tests. Do not put personal data in this repository.
 
+## Stored answers
+
+Crumb stores the answer of each call with a repeat key and gives it again at any time. Thus a stored answer must always match the present output schema.
+
+- If you add an output field, also add it to the stored answers in the same migration. `migrations/main/008_versions.sql` shows how.
+- `src/mcp/stored_answers.test.ts` repeats the calls of an old release. Do not change the old fixture in `tests/fixtures/`.
+- If you add a column to the food or water entries, decide if it comes back in `src/core/log/write_old_version.ts`.
+
 ## Food sources
 
 An importer reads one database and gives foods to the catalog build. To add an importer:

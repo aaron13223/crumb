@@ -1,4 +1,4 @@
-/** @fileoverview Keeps the advertised output schema small while validating the full one. */
+/** @fileoverview Keeps the schemas in tools/list small. The full ones still apply. */
 import type {StandardSchemaWithJSON} from '@modelcontextprotocol/server';
 
 interface JsonObject {
@@ -143,6 +143,43 @@ export function advertisedOutputSchema(
         input: options => standard.jsonSchema.input(options),
         output: options =>
           summarizeJsonSchema(standard.jsonSchema.output(options)),
+      },
+    },
+  };
+}
+
+/** Removes what each client knows: the JSON Schema version and the integer limits. */
+function withoutDefaults(node: Json): Json {
+  if (Array.isArray(node)) return node.map(withoutDefaults);
+  if (!isObject(node)) return node;
+  const out: JsonObject = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === '$schema') continue;
+    if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) continue;
+    if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) continue;
+    out[key] = withoutDefaults(value);
+  }
+  return out;
+}
+
+/** Wraps an input schema so tools/list shows it without text that tells nothing. */
+export function advertisedInputSchema(
+  schema: StandardSchemaWithJSON,
+): StandardSchemaWithJSON {
+  const standard = schema['~standard'];
+  return {
+    '~standard': {
+      version: standard.version,
+      vendor: standard.vendor,
+      validate: value => standard.validate(value),
+      jsonSchema: {
+        input: options => {
+          const small = withoutDefaults(
+            standard.jsonSchema.input(options) as Json,
+          );
+          return isObject(small) ? small : {type: 'object'};
+        },
+        output: options => standard.jsonSchema.output(options),
       },
     },
   };

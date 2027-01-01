@@ -89,6 +89,10 @@ function logEntry(changes: Partial<LogEntry> = {}): LogEntry {
     exact_words: 'dal',
     flags: [],
     images: [],
+    logged_from: null,
+    log_group: null,
+    time_assumed: false,
+    version: 1,
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -103,6 +107,8 @@ function waterEntry(changes: Partial<WaterEntry> = {}): WaterEntry {
     eaten_at: '2026-12-27T13:05:00+05:30',
     ml: 250,
     exact_words: 'one glass',
+    time_assumed: false,
+    version: 1,
     deleted: false,
     created_at: NOW,
     updated_at: NOW,
@@ -118,6 +124,7 @@ function daySummary(): DaySummary {
     water_ml: 250,
     goals: [],
     status: null,
+    status_version: 0,
   };
 }
 
@@ -197,6 +204,7 @@ function ownFood(changes: Partial<OwnFood> = {}): OwnFood {
   return {
     ...foodItem(),
     id: 'own:testfood01',
+    version: 1,
     replaces: null,
     source_url: null,
     images: [],
@@ -246,6 +254,7 @@ function removeOutput(deleted: boolean): RemoveOutput {
     deleted,
     changed: true,
     name: 'Dal',
+    version: 2,
     day: daySummary(),
   };
 }
@@ -261,6 +270,13 @@ const IMAGE: ReturnType<Crumb['getImage']> = {
   updated_at: NOW,
 };
 
+const SETTINGS_OUTPUT: ReturnType<Crumb['getSettings']> = {
+  ...DEFAULT_USER_SETTINGS,
+  time_zone: 'Asia/Kolkata',
+  glass_ml: 250,
+  bottle_ml: 750,
+};
+
 type CrumbMethod = keyof Crumb;
 type CrumbOutputs = {
   [K in CrumbMethod]: ReturnType<Crumb[K]>;
@@ -271,6 +287,7 @@ const REST_ONLY_METHODS: readonly CrumbMethod[] = [
   'getGoals',
   'importLog',
   'addImage',
+  'repeatImage',
   'getImage',
   'updateImage',
   'expiredImages',
@@ -338,7 +355,12 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   saveMenuItem: menuItem(),
   setGoal: {goals: [goal()], history: [goal()]} satisfies SetGoalOutput,
   getGoals: {goals: [goal()], history: [goal()]},
-  setDay: {food_day: '2026-12-26', status: 'complete', entry_count: 1},
+  setDay: {
+    food_day: '2026-12-26',
+    status: 'complete',
+    version: 1,
+    entry_count: 1,
+  },
   getMetrics: {
     from: '2026-12-20',
     to: '2026-12-26',
@@ -354,12 +376,13 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
     groups: [],
     foods: null,
   },
-  getSettings: DEFAULT_USER_SETTINGS,
-  saveSettings: DEFAULT_USER_SETTINGS,
+  getSettings: SETTINGS_OUTPUT,
+  saveSettings: SETTINGS_OUTPUT,
   deleteItem: removeOutput(true),
   restoreItem: removeOutput(false),
   listSources: {built_at: null, sources: []},
   addImage: IMAGE,
+  repeatImage: null,
   getImage: IMAGE,
   updateImage: IMAGE,
   expiredImages: [],
@@ -473,6 +496,10 @@ class FakeCrumb implements Crumb {
 
   addImage(input: Parameters<Crumb['addImage']>[0]) {
     return this.run('addImage', input, DEFAULT_OUTPUTS.addImage);
+  }
+
+  repeatImage(input: Parameters<Crumb['repeatImage']>[0]) {
+    return this.run('repeatImage', input, DEFAULT_OUTPUTS.repeatImage);
   }
 
   getImage(id: string) {
@@ -1255,6 +1282,45 @@ describe('missing values and deleted items', () => {
       expect((restored.structuredContent as {deleted: boolean}).deleted).toBe(
         false,
       );
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe('repeat keys and versions in MCP', () => {
+  it('passes version and repeat_key to Crumb', async () => {
+    const fake = new FakeCrumb();
+    const {app, writeToken} = makeApp(fake);
+    const client = await connect(app, writeToken);
+    const input = {id: 'entry:testentry1', version: 1, repeat_key: 'key-1'};
+    try {
+      await client.callTool({name: 'delete_item', arguments: input});
+      await client.callTool({name: 'restore_item', arguments: input});
+      expect(fake.inputs.get('deleteItem')).toEqual(input);
+      expect(fake.inputs.get('restoreItem')).toEqual(input);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('refuses repeat_key for save_menu_item', async () => {
+    const fake = new FakeCrumb();
+    const {app, writeToken} = makeApp(fake);
+    const client = await connect(app, writeToken);
+    try {
+      const result = await client.callTool({
+        name: 'save_menu_item',
+        arguments: {
+          restaurant: {name: 'Test Restaurant'},
+          name: 'Test Item',
+          sizes: [{label: 'Regular', nutrients: {kcal: 300}}],
+          repeat_key: 'key-1',
+        },
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toMatch(/unrecognized key/i);
+      expect(fake.calls).toEqual([]);
     } finally {
       await client.close();
     }

@@ -4,6 +4,39 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+An app without a connection can send its changes days later, or send them again. Crumb then makes no duplicate and does not remove a newer change.
+
+**Make a backup before you update.** This version changes `main.db`, and 0.9.0 cannot open it after that. Use the command in [Backup](deploy/README.md#backup). You do not have to build a new catalog.
+
+### Added
+
+- `repeat_key` and the `Idempotency-Key` header also work for own foods, recipes, saved meals, the day status, delete and restore. The header also works for an image upload.
+- `version` for food entries, water, own foods and the day status. Edit, delete and restore refuse an old version with `version_conflict`. Recipes and saved meals also accept it for delete and restore.
+- `to_version` in `update_entry` goes back to an old version of a food or water entry, with its images.
+- `estimate` in `log_food`, `update_entry` and the import sets or removes the estimate mark of an entry.
+- `time_assumed` shows that the time of an entry is the usual time of its meal, and not a known time.
+- Entries show `logged_from` and `log_group`. The settings answer shows `time_zone`, `glass_ml` and `bottle_ml`.
+- `crumb.json` has the versions, the old versions of entries and `time_assumed`. `food.csv` has the column `time_assumed`.
+- The API document has rules for clients that work offline.
+
+### Changed
+
+- Repeat keys do not expire. Before, an old key was free again after 24 hours. Now the same key with the same content gives the old answer, and Crumb logs nothing. Use a new key for each new action.
+- The same key for a different call gives `repeat_conflict`.
+- Each entry has a time. For a different day without a time, Crumb uses the usual time of the meal, for example 13:30 for lunch. Water gets 12:00. At the first start, old entries without a time also get it, with the mark `time_assumed`.
+- `eaten_at: null` in `update_entry` gives the usual time, and not a blank time.
+- A copy to today with a time later than now gets the present time.
+- `--fill-times` also replaces a usual time with the time of the file. It does not change an entry that is now on a different day.
+- The first and last time of a meal in `get_log` do not use a usual time.
+- Delete and restore add 1 to the version of a recipe or a saved meal. A client with the old number gets `version_conflict`.
+- A photo that an edit removed from an entry stays stored, because the old version uses it. To remove it, delete the image.
+- The 24 hours of an image without an item start again when the image changes, or when its upload comes again.
+- `get_log` also lists an empty day whose status was cleared, so that a client can read its version.
+- The delete and restore routes of items and images refuse unknown query fields.
+- Each REST route refuses an `Idempotency-Key` header that is empty or has more than 200 characters. Menu items refuse the header. Before, Crumb ignored it.
+
 ## [0.9.0] - 2026-12-31
 
 Recipes can have ingredient groups and more links, and a script can import them. Crumb shows which values are only a minimum.
@@ -203,7 +236,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/aaron13223/crumb/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/aaron13223/crumb/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/aaron13223/crumb/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/aaron13223/crumb/compare/v0.6.1...v0.7.0

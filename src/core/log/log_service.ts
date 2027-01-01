@@ -4,6 +4,7 @@ import type {Meal} from '../../schemas/common.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {
   CopyLogRequest,
+  EntryTime,
   LogEntryPatch,
   LogService,
   NewLogEntry,
@@ -11,6 +12,9 @@ import type {
 import type {LogEntry} from '../../schemas/log.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {writeEntry} from './entry_writes.ts';
+import type {ColumnValues} from './entry_writes.ts';
+import {writeOldVersion} from './write_old_version.ts';
 import {LOG_SELECT, compareLogRows, toLogEntry} from './log_rows.ts';
 import type {LogRow} from './log_rows.ts';
 import {normalizeText} from '../text/normalize.ts';
@@ -20,8 +24,8 @@ const INSERT_SQL = `
     id, food_day, eaten_at, meal, name, amount, unit, grams,
     kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
     micros_json, food_key, source, exact_words, flags_json, logged_from,
-    log_group, created_at, updated_at, partial_json
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    log_group, created_at, updated_at, partial_json, time_assumed
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** Food log entries stored in `main.db`. */
@@ -66,6 +70,7 @@ export class SqliteLogService implements LogService {
           now,
           now,
           JSON.stringify(entry.nutrients.partial ?? []),
+          entry.time_assumed === true ? 1 : 0,
         );
       return this.get(id);
     };
@@ -83,7 +88,7 @@ export class SqliteLogService implements LogService {
     return toLogEntry(row);
   }
 
-  update(id: string, patch: LogEntryPatch): LogEntry {
+  update(id: string, patch: LogEntryPatch, version?: number): LogEntry {
     const row = this.findRow(id);
     if (row === undefined) {
       throw new CrumbError(
@@ -97,15 +102,18 @@ export class SqliteLogService implements LogService {
         `Log entry ${id} is deleted. Restore it before changing it.`,
       );
     }
-    const sets: string[] = [];
-    const values: unknown[] = [];
-    const setField = (column: string, value: unknown): void => {
-      if (value === undefined) return;
-      sets.push(`${column} = ?`);
-      values.push(value);
+    const set: Record<string, string | number | null> = {};
+    const setField = (
+      column: string,
+      value: string | number | null | undefined,
+    ): void => {
+      if (value !== undefined) set[column] = value;
     };
     setField('food_day', patch.food_day);
     setField('eaten_at', patch.eaten_at);
+    if (patch.time_assumed !== undefined) {
+      setField('time_assumed', patch.time_assumed ? 1 : 0);
+    }
     setField('meal', patch.meal);
     setField('name', patch.name);
     setField('amount', patch.amount);
@@ -128,13 +136,27 @@ export class SqliteLogService implements LogService {
     if (patch.flags !== undefined) {
       setField('flags_json', JSON.stringify(patch.flags));
     }
-    sets.push('updated_at = ?');
-    values.push(this.clock.now().toISOString());
-    values.push(id);
-    this.db
-      .prepare(`UPDATE log_entries SET ${sets.join(', ')} WHERE id = ?`)
-      .run(...values);
+    this.write(id, set, version);
     return this.get(id);
+  }
+
+  goBack(id: string, toVersion: number, version?: number): readonly string[] {
+    const entry = this.get(id);
+    if (entry.deleted) {
+      throw new CrumbError(
+        'deleted',
+        `Log entry ${id} is deleted. Restore it before you go back.`,
+      );
+    }
+    return writeOldVersion(this.db, {
+      table: 'log_entries',
+      label: 'Log entry',
+      id,
+      present: entry.version,
+      toVersion,
+      version,
+      now: this.clock.now().toISOString(),
+    });
   }
 
   copy(request: CopyLogRequest): LogEntry[] {
@@ -149,17 +171,20 @@ export class SqliteLogService implements LogService {
         groups.set(group, id);
         return id;
       };
-      const newTime = (row: LogRow): string | null => {
-        if (request.eaten_at !== null) return request.eaten_at;
-        if (
-          request.entry_id === undefined &&
-          request.from_meal === undefined &&
-          request.move_time !== undefined &&
-          row.eaten_at !== null
-        ) {
-          return request.move_time(row.eaten_at);
-        }
-        return null;
+      const copyOf = (row: LogRow): LogEntry => {
+        const meal = request.to_meal ?? row.meal;
+        const time = request.time_of(
+          {eaten_at: row.eaten_at, time_assumed: row.time_assumed !== 0},
+          meal,
+        );
+        return this.copyRow(
+          row,
+          request.to_day,
+          meal,
+          time,
+          now,
+          newGroup(row.log_group),
+        );
       };
       if (request.entry_id !== undefined) {
         const row = this.findRow(request.entry_id);
@@ -175,16 +200,7 @@ export class SqliteLogService implements LogService {
             `Log entry ${request.entry_id} is deleted. Restore it before copying it.`,
           );
         }
-        return [
-          this.copyRow(
-            row,
-            request.to_day,
-            request.to_meal ?? row.meal,
-            newTime(row),
-            now,
-            newGroup(row.log_group),
-          ),
-        ];
+        return [copyOf(row)];
       }
       if (request.from_day === undefined) {
         throw new CrumbError(
@@ -210,38 +226,22 @@ export class SqliteLogService implements LogService {
           `No live entries to copy from ${request.from_day}${mealText}. Choose another day or meal.`,
         );
       }
-      return rows
-        .sort(compareLogRows)
-        .map(row =>
-          this.copyRow(
-            row,
-            request.to_day,
-            request.to_meal ?? row.meal,
-            newTime(row),
-            now,
-            newGroup(row.log_group),
-          ),
-        );
+      return rows.sort(compareLogRows).map(copyOf);
     })();
   }
 
-  remove(id: string): boolean {
-    const now = this.clock.now().toISOString();
-    const result = this.db
-      .prepare(
-        'UPDATE log_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
-      )
-      .run(now, now, id);
-    return result.changes > 0;
+  remove(id: string, version?: number): boolean {
+    const row = this.findRow(id);
+    if (row === undefined || row.deleted_at !== null) return false;
+    this.write(id, {deleted_at: this.clock.now().toISOString()}, version);
+    return true;
   }
 
-  restore(id: string): boolean {
-    const result = this.db
-      .prepare(
-        'UPDATE log_entries SET deleted_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL',
-      )
-      .run(this.clock.now().toISOString(), id);
-    return result.changes > 0;
+  restore(id: string, version?: number): boolean {
+    const row = this.findRow(id);
+    if (row === undefined || row.deleted_at === null) return false;
+    this.write(id, {deleted_at: null}, version);
+    return true;
   }
 
   day(foodDay: string): LogEntry[] {
@@ -276,6 +276,15 @@ export class SqliteLogService implements LogService {
       .map(row => toLogEntry(row));
   }
 
+  private write(
+    id: string,
+    set: ColumnValues,
+    version: number | undefined,
+  ): void {
+    const now = this.clock.now().toISOString();
+    writeEntry(this.db, {table: 'log_entries', id, set, version, now});
+  }
+
   private findRow(id: string): LogRow | undefined {
     return this.db
       .prepare(`SELECT ${LOG_SELECT} FROM log_entries WHERE id = ?`)
@@ -286,7 +295,7 @@ export class SqliteLogService implements LogService {
     row: LogRow,
     toDay: string,
     toMeal: Meal,
-    eatenAt: string | null,
+    time: EntryTime,
     now: string,
     logGroup: string,
   ): LogEntry {
@@ -296,7 +305,7 @@ export class SqliteLogService implements LogService {
       .run(
         id,
         toDay,
-        eatenAt,
+        time.eaten_at,
         toMeal,
         row.name,
         row.amount,
@@ -319,6 +328,7 @@ export class SqliteLogService implements LogService {
         now,
         now,
         row.partial_json,
+        time.time_assumed ? 1 : 0,
       );
     return this.get(id);
   }

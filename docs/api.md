@@ -109,13 +109,28 @@ The user can state the kcal of a known food, for example "the sandwich was 852 k
 
 `update_entry` also accepts `scale_to_kcal`. It scales the amount and all nutrients of the entry, also if the entry has no `food_key`. If the entry has a stated kcal and old values for the other nutrients, send `food_key` too. Crumb then calculates all values again from the food.
 
+### Mark an estimate
+
+Send `estimate: true` in an item if the values are an estimate. The entry then has the flag `estimate`. `estimate: false` removes the flag.
+
+- The value that you send wins over the mark of the food. Without it, the food decides.
+- For a saved meal, it applies to each entry.
+- `update_entry` and the import also accept `estimate`. An edit keeps the flag, but if it changes the food, the new food decides.
+- Water has no estimate mark.
+
+### Entries of one item
+
+`log_group` is the same for all entries of one logged item, for example the foods of a saved meal. `logged_from` is the ID of that saved meal, or `null`.
+
 ## Copy a day
 
-A copy of a full day keeps the clock time of each food and water entry. A time that is later than now becomes `null`. If you send `eaten_at`, each food gets that time.
+A copy of a full day keeps the clock time of each food and water entry. If this time is later than now on the present day, the copy gets the present time. If you send `eaten_at`, each food gets that time. An entry with a [usual time](data-rules.md#the-usual-time) gets the usual time of the new day and meal.
+
+A copy of one entry or one meal to the present day gets the present time. For a different day, it gets the usual time.
 
 ## Meal subtotals
 
-Each day in the answer of `get_log` has `meals`, with the nutrients and the first and last time of each meal. A snack before a meal and a snack after it are two blocks. Entries without a time are in a block without times. A filter does not change the subtotals.
+Each day in the answer of `get_log` has `meals`, with the nutrients and the first and last time of each meal. A snack before a meal and a snack after it are two blocks. If Crumb knows no time of a meal, the first and last time are `null`. A [usual time](data-rules.md#the-usual-time) is not a known time. A filter does not change the subtotals.
 
 ## Goals and day status
 
@@ -140,7 +155,7 @@ A call without goals changes nothing and reads the goals. The MCP tool `set_goal
 {"status": "fast"}
 ```
 
-The values are `complete`, `incomplete`, `fast` and `null`. `null` removes the status. The answer has the status that applies and the number of food entries. [Data rules](data-rules.md#day-status) gives the conditions.
+The values are `complete`, `incomplete`, `fast` and `null`. `null` clears the status. The answer has the status that applies, its new `version` and the number of food entries. [Data rules](data-rules.md#day-status) gives the conditions.
 
 ## Metrics of a period
 
@@ -196,7 +211,7 @@ A period can have at most 366 days, and a result at most 62 groups. A group with
 ```
 
 - `client_id` is your own ID of the entry. If you send the same entry again, the status is `already_there`, also if the entry is deleted. If the contents are different, the entry has an error.
-- `food_day` or `eaten_at` is necessary. If a food has no `eaten_at`, `meal` is also necessary, and the time stays `null`.
+- `food_day` or `eaten_at` is necessary. If a food has no `eaten_at`, `meal` is also necessary. The entry then gets the [usual time](data-rules.md#the-usual-time) of the meal.
 - The food fields are the same as in `log_food`, also `scale_to_kcal`. At most 50 entries can have `words` without a `food_key`, because each search takes time.
 - Crumb writes all entries or none. The answer shows all problems together, with at most three candidates for each entry that is not sure.
 - `dry_run: true` gives the same report and writes nothing.
@@ -249,6 +264,7 @@ A recipe, an own food, a saved meal and a food entry can have up to ten images.
 - `image_ids` is the full list in order. The first image is the cover. To remove or move an image, send the new list. Without `image_ids`, nothing changes.
 - In `log_food`, the images of the call go to all its entries. The images of an item go to the entries of that item.
 - `GET /api/images/{id}` gives a WebP file of at most 2048 pixels. With `?size=preview`, it gives a file of at most 400 pixels. Each request must have a token.
+- To send an upload again, use the same `Idempotency-Key` header. See [Repeated calls](#repeated-calls).
 - `PATCH /api/images/{id}` changes the caption. `DELETE` and `POST /api/images/{id}/restore` work as for other items.
 
 [Data rules](data-rules.md#images) tells you how Crumb keeps the images.
@@ -257,7 +273,7 @@ A recipe, an own food, a saved meal and a food entry can have up to ten images.
 
 `get_item` with `list` can sort own foods, recipes and saved meals. The values of `sort` are `name`, `newest`, `last_eaten` and `most_eaten`. For recipes, `tag` gives only the recipes with that tag.
 
-Each of these items has `times_logged` and `last_logged`. `last_logged` is the time when you last ate it, or the food day if there is no time.
+Each of these items has `times_logged` and `last_logged`. `last_logged` is the time when you last ate it, or the food day if the time is not known.
 
 ## Food keys
 
@@ -272,10 +288,63 @@ The key of a USDA food can change in a new release. The old key then finds the s
 
 ## Repeated calls
 
-Send `repeat_key` in the body, or the `Idempotency-Key` header with REST. Crumb keeps a key for 24 hours.
+Send `repeat_key` in the body, or the `Idempotency-Key` header with REST. Use a new unique key for each new action, for example a UUID. Send the same key only to send that action again. A key has 1 to 200 characters and does not expire.
 
-- With the same key and the same content, Crumb gives the first answer again.
-- With the same key and different content, Crumb gives the error `repeat_conflict`.
+- With the same key and the same content, Crumb gives the first answer again and writes nothing. This applies also if the item changed or was deleted after that.
+- With the same key and different content, or for a different call, Crumb gives the error `repeat_conflict`.
+- If Crumb gives an error, or if `logged` is `false`, you can use the key again.
+
+These calls accept a key:
+
+- `log_food`, `log_water`, `update_entry` and `copy_entries`
+- `save_food`, `save_recipe` and `save_meal`
+- `set_day`, `delete_item` and `restore_item`
+- `POST /api/images`, only with the header
+
+Menu items refuse a key. `POST /api/log/import` uses `client_id`, and `save_recipe` also has `import_key`. The other calls ignore a correct header. Each REST route refuses an empty header, or one with more than 200 characters.
+
+For an image, Crumb compares the bytes. A repeat gives the present data of the image, also if the image is deleted. If Crumb removed the image, the same key uploads it again.
+
+## Versions
+
+Two clients can change the same item. Send `version` with a change, and Crumb refuses the change if the item is not the one that you read.
+
+- Entries, water, own foods, recipes and saved meals have a `version`. Each edit, delete and restore adds 1.
+- If you send an old `version`, Crumb gives the error `version_conflict` and writes nothing. `details.version` has the present version. Read the item again.
+- `version` is necessary only to edit a recipe or a saved meal. Without it, the other changes always apply.
+- For `DELETE /api/items/{id}` and `POST /api/items/{id}/restore`, send it in the query: `?version=3`.
+- If an item is already deleted or already restored, the answer has `changed: false`, also with an old version.
+- Images and menu items have no version and refuse it.
+
+For a day status, send the `status_version` of the day as `version` in `set_day`. A day that never had a status has the version 0. `get_log` also lists a day without food and water if its status was cleared.
+
+### Go back to an old version
+
+`update_entry` with `to_version` brings back the content and the images of an old version:
+
+```json
+{"to_version": 2, "version": 5}
+```
+
+- Only `id`, `version` and `repeat_key` can go with it.
+- It is a normal change. It adds 1 to the version, and you can go back from it.
+- If the entry is deleted, restore it first.
+- If an image of the old version is deleted, Crumb links it, but it stays hidden until you restore it. If Crumb removed the image, the entry does not get it. `notes` tells you this.
+- It does not change a food name that Crumb learned from the edit.
+- Crumb has old versions only of changes that you made with version 0.10.0 or later.
+
+## Clients that work offline
+
+A client can keep changes and send them days later. Obey these rules:
+
+1. Give each action its own repeat key when the user does it. Keep the key until you have an answer.
+2. Send `food_day` and `eaten_at` with each entry. Send `meal` with each food, and `to_day` with each copy. If the user gives no time, send the time when the user logged the food. Crumb only knows when the call arrives.
+3. If the item has a version, send it with each edit, delete and restore. Send the `status_version` with a day status.
+4. Send the calls in the order of the actions.
+5. If you get `version_conflict`, read the item again. Then ask the user.
+6. Upload a photo directly before the entry that uses it. Crumb removes an image that no item uses after 24 hours.
+
+`GET /api/settings` gives `time_zone`, `glass_ml` and `bottle_ml` with the meal times. These three are read only, because the server configuration sets them.
 
 ## Errors
 
@@ -287,20 +356,20 @@ A REST error has this form:
 
 An MCP error is a tool result with `isError`. The message tells the client how to correct the call.
 
-| Code               | HTTP status | Meaning                                     |
-| ------------------ | ----------- | ------------------------------------------- |
-| `invalid_input`    | 400, 415    | The input is not correct                    |
-| `not_found`        | 404         | The item does not exist                     |
-| `deleted`          | 409         | The item is deleted                         |
-| `version_conflict` | 409         | A different client changed the item         |
-| `repeat_conflict`  | 409         | The repeat key has different content        |
-| `slug_conflict`    | 409         | A different item has this slug              |
-| `yield_required`   | 422         | The recipe has no servings or cooked weight |
-| `circular_recipe`  | 422         | The recipe contains itself                  |
-| `meal_required`    | 422         | The entry has no time. Send the meal        |
-| `use_log_water`    | 422         | Log plain water with the water function     |
-| `unknown_unit`     | 422         | The food does not have this unit            |
-| `catalog_missing`  | 503         | There is no catalog. Build it first         |
+| Code               | HTTP status | Meaning                                           |
+| ------------------ | ----------- | ------------------------------------------------- |
+| `invalid_input`    | 400, 415    | The input is not correct                          |
+| `not_found`        | 404         | The item does not exist                           |
+| `deleted`          | 409         | The item is deleted                               |
+| `version_conflict` | 409         | A different client changed the item               |
+| `repeat_conflict`  | 409         | The key has different content or a different call |
+| `slug_conflict`    | 409         | A different item has this slug                    |
+| `yield_required`   | 422         | The recipe has no servings or cooked weight       |
+| `circular_recipe`  | 422         | The recipe contains itself                        |
+| `meal_required`    | 422         | The entry has no time. Send the meal              |
+| `use_log_water`    | 422         | Log plain water with the water function           |
+| `unknown_unit`     | 422         | The food does not have this unit                  |
+| `catalog_missing`  | 503         | There is no catalog. Build it first               |
 
 Before the request gets to Crumb, the server can also give these errors:
 

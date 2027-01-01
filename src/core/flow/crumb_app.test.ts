@@ -60,7 +60,11 @@ describe('CrumbApp setup and goals', () => {
       forTargets() {
         return new Map();
       },
+      keep() {},
       copyLinks() {},
+      relink() {
+        return {deleted: [], gone: []};
+      },
       expired(now) {
         seen.push(['expired', now]);
         return ['image:abc'];
@@ -105,12 +109,22 @@ describe('CrumbApp setup and goals', () => {
   });
 
   it('reads and saves the default settings through CrumbApp', () => {
-    const {app} = setupFlow();
-    expect(app.getSettings()).toEqual(DEFAULT_USER_SETTINGS);
-    expect(app.saveSettings({})).toEqual(DEFAULT_USER_SETTINGS);
-    const saved = {...DEFAULT_USER_SETTINGS, day_start: '01:00'};
+    const {app, main} = setupFlow();
+    const server = {
+      time_zone: 'Asia/Kolkata',
+      glass_ml: 250,
+      bottle_ml: 1000,
+    };
+    const first = {...DEFAULT_USER_SETTINGS, ...server};
+    expect(app.getSettings()).toEqual(first);
+    expect(app.saveSettings({})).toEqual(first);
+    const saved = {...first, day_start: '01:00'};
     expect(app.saveSettings({day_start: '01:00'})).toEqual(saved);
     expect(app.getSettings()).toEqual(saved);
+    // The values of the server are not in the stored settings.
+    expect(
+      Object.keys(main.prepare('SELECT * FROM settings').get() as object),
+    ).toEqual(['id', 'meal_times_json', 'day_start', 'updated_at']);
   });
 
   it('defaults a goal start date to today and leaves old days alone', () => {
@@ -373,5 +387,58 @@ describe('CrumbDeps atomic', () => {
     expect(main.prepare('SELECT count(*) FROM import_rows').pluck().get()).toBe(
       1,
     );
+  });
+});
+
+describe('CrumbApp groups of entries', () => {
+  it('gives the foods of one logged saved meal the same group', () => {
+    const {app} = setupFlow();
+    const meal = app.saveMeal({
+      name: 'Test Thali',
+      items: [{food_key: 'demo:1'}, {food_key: 'demo:5'}],
+    });
+    const log = () =>
+      app.logFood(
+        logFoodInputSchema.parse({items: [{food_key: meal.id}], meal: 'lunch'}),
+      ).entries;
+    const first = log();
+    const second = log();
+    const groupsOf = (entries: readonly {log_group: string | null}[]) => [
+      ...new Set(entries.map(entry => entry.log_group)),
+    ];
+    for (const entries of [first, second]) {
+      expect(entries).toHaveLength(2);
+      expect(entries.map(entry => entry.logged_from)).toEqual([
+        meal.id,
+        meal.id,
+      ]);
+      expect(groupsOf(entries)).toEqual([expect.stringMatching(/^group:/)]);
+    }
+    expect(groupsOf(first)).not.toEqual(groupsOf(second));
+
+    // Each later answer shows the same two fields.
+    const fields = (entry: (typeof first)[number]) => ({
+      id: entry.id,
+      logged_from: entry.logged_from,
+      log_group: entry.log_group,
+    });
+    expect(getLog(app, {from: DAY}).entries.map(fields)).toEqual(
+      expect.arrayContaining([...first, ...second].map(fields)),
+    );
+    const one = first[0];
+    if (one === undefined) throw new Error('No entry.');
+    const updated = app.updateEntry({id: one.id, amount: 2}).entry;
+    expect(updated === null ? null : fields(updated)).toEqual(fields(one));
+    // A copy of the day keeps the meal and makes one new group for each.
+    const copies = app.copyEntries(
+      copyEntriesInputSchema.parse({from_day: DAY, to_day: NEXT}),
+    ).entries;
+    expect(copies.map(entry => entry.logged_from)).toEqual(
+      Array.from({length: 4}, () => meal.id),
+    );
+    expect(groupsOf(copies)).toHaveLength(2);
+    for (const group of groupsOf(copies)) {
+      expect([...groupsOf(first), ...groupsOf(second)]).not.toContain(group);
+    }
   });
 });

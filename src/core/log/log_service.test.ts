@@ -34,6 +34,11 @@ function entry(changes: Partial<NewLogEntry> = {}): NewLogEntry {
   };
 }
 
+const USUAL = () => ({
+  eaten_at: '2026-12-28T13:30:00+05:30',
+  time_assumed: true,
+});
+
 function codeOf(action: () => unknown): string | undefined {
   try {
     action();
@@ -98,7 +103,7 @@ describe('SqliteLogService.add and get', () => {
     const [copied] = service.copy({
       entry_id: id,
       to_day: '2026-12-28',
-      eaten_at: null,
+      time_of: USUAL,
     });
     const copiedRow = db
       .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
@@ -211,14 +216,17 @@ describe('SqliteLogService.copy', () => {
       entry_id: saved?.['id'],
       to_day: '2026-12-28',
       to_meal: 'dinner',
-      eaten_at: '2026-12-28T20:00:00+05:30',
+      time_of: () => ({
+        eaten_at: '2026-12-28T20:00:00+05:30',
+        time_assumed: false,
+      }),
     });
 
     expect(copied?.['id']).not.toBe(saved?.['id']);
     const [keptMeal] = service.copy({
       entry_id: saved?.['id'],
       to_day: '2026-12-29',
-      eaten_at: null,
+      time_of: USUAL,
     });
     expect(keptMeal?.meal).toBe('lunch');
 
@@ -263,7 +271,7 @@ describe('SqliteLogService.copy', () => {
     const copied = service.copy({
       from_day: '2026-12-27',
       to_day: '2026-12-28',
-      eaten_at: null,
+      time_of: USUAL,
     });
     const byName = new Map(copied.map(item => [item.name, item.id]));
     const a = rowOf(byName.get('A') ?? '');
@@ -285,55 +293,37 @@ describe('SqliteLogService.copy', () => {
     const next = service.copy({
       from_day: '2026-12-27',
       to_day: '2026-12-29',
-      eaten_at: null,
+      time_of: USUAL,
     });
     const nextA = rowOf(next.find(item => item.name === 'A')?.id ?? '');
     expect(nextA.log_group).not.toBe(a.log_group);
   });
 
-  it('moves each known time with move_time and keeps an unknown time null', () => {
+  it('writes the time and the mark that time_of gives for each source', () => {
     const service = new SqliteLogService(memoryMain(), new FixedClock());
     service.add([
-      entry({name: 'Early', eaten_at: '2026-12-27T08:00:00+05:30'}),
-      entry({name: 'Late', eaten_at: '2026-12-27T20:00:00+05:30'}),
-      entry({name: 'Unknown', eaten_at: null}),
+      entry({name: 'Exact', eaten_at: '2026-12-27T08:00:00+05:30'}),
+      entry({
+        name: 'Guess',
+        eaten_at: '2026-12-27T13:30:00+05:30',
+        time_assumed: true,
+      }),
     ]);
-    const calls: string[] = [];
     const copied = service.copy({
       from_day: '2026-12-27',
       to_day: '2026-12-28',
-      eaten_at: null,
-      move_time: old => {
-        calls.push(old);
-        return old === '2026-12-27T20:00:00+05:30'
-          ? null
-          : '2026-12-28T08:00:00+05:30';
-      },
+      to_meal: 'dinner',
+      time_of: (source, meal) => ({
+        eaten_at: `${source.eaten_at?.replace('12-27', '12-28')}`,
+        time_assumed: source.time_assumed && meal === 'dinner',
+      }),
     });
-    expect(calls).toEqual([
-      '2026-12-27T08:00:00+05:30',
-      '2026-12-27T20:00:00+05:30',
+    expect(
+      copied.map(item => [item.name, item.eaten_at, item.time_assumed]),
+    ).toEqual([
+      ['Exact', '2026-12-28T08:00:00+05:30', false],
+      ['Guess', '2026-12-28T13:30:00+05:30', true],
     ]);
-    const byName = new Map(copied.map(item => [item.name, item.eaten_at]));
-    expect(byName.get('Early')).toBe('2026-12-28T08:00:00+05:30');
-    expect(byName.get('Late')).toBeNull();
-    expect(byName.get('Unknown')).toBeNull();
-  });
-
-  it('lets eaten_at win over move_time for each copied food row', () => {
-    const service = new SqliteLogService(memoryMain(), new FixedClock());
-    service.add([
-      entry({name: 'First', eaten_at: '2026-12-27T08:00:00+05:30'}),
-      entry({name: 'Second', eaten_at: '2026-12-27T12:00:00+05:30'}),
-    ]);
-    const explicit = '2026-12-28T10:00:00+05:30';
-    const copied = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-28',
-      eaten_at: explicit,
-      move_time: () => '2026-12-28T09:00:00+05:30',
-    });
-    expect(copied.map(item => item.eaten_at)).toEqual([explicit, explicit]);
   });
 
   it('copies a meal or a day, keeps old meals, skips deleted rows, and handles a day copied onto itself', () => {
@@ -349,7 +339,7 @@ describe('SqliteLogService.copy', () => {
       from_day: '2026-12-27',
       from_meal: 'lunch',
       to_day: '2026-12-28',
-      eaten_at: null,
+      time_of: USUAL,
     });
     expect(mealCopy.map(item => item.name)).toEqual(['Dal']);
     expect(mealCopy[0]?.meal).toBe('lunch');
@@ -357,7 +347,7 @@ describe('SqliteLogService.copy', () => {
     const dayCopy = service.copy({
       from_day: '2026-12-27',
       to_day: '2026-12-28',
-      eaten_at: null,
+      time_of: USUAL,
     });
     expect(dayCopy.map(item => item.name).sort()).toEqual(['Dal', 'Tea']);
     expect(service.day('2026-12-28')).toHaveLength(3);
@@ -365,7 +355,7 @@ describe('SqliteLogService.copy', () => {
     const sameDayCopy = service.copy({
       from_day: '2026-12-27',
       to_day: '2026-12-27',
-      eaten_at: null,
+      time_of: USUAL,
     });
     expect(sameDayCopy).toHaveLength(2);
     expect(service.day('2026-12-27')).toHaveLength(4);
@@ -378,7 +368,7 @@ describe('SqliteLogService.copy', () => {
     service.remove(id);
     expect(
       codeOf(() =>
-        service.copy({entry_id: id, to_day: '2026-12-28', eaten_at: null}),
+        service.copy({entry_id: id, to_day: '2026-12-28', time_of: USUAL}),
       ),
     ).toBe('deleted');
     expect(
@@ -386,7 +376,7 @@ describe('SqliteLogService.copy', () => {
         service.copy({
           from_day: '2026-12-27',
           to_day: '2026-12-28',
-          eaten_at: null,
+          time_of: USUAL,
         }),
       ),
     ).toBe('not_found');
@@ -395,7 +385,7 @@ describe('SqliteLogService.copy', () => {
         service.copy({
           entry_id: 'entry:missing00',
           to_day: '2026-12-28',
-          eaten_at: null,
+          time_of: USUAL,
         }),
       ),
     ).toBe('not_found');

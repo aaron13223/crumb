@@ -207,6 +207,16 @@ export class SqliteImageService implements ImageService {
     })();
   }
 
+  keep(id: string): void {
+    requireImageId(id);
+    this.db
+      .prepare(
+        `UPDATE images SET updated_at = ?
+         WHERE id = ? AND deleted_at IS NULL`,
+      )
+      .run(this.now(), id);
+  }
+
   setLinks(targetId: string, imageIds: readonly string[]): void {
     requireTargetId(targetId);
     if (new Set(imageIds).size !== imageIds.length) {
@@ -241,6 +251,30 @@ export class SqliteImageService implements ImageService {
       imageIds.forEach((imageId, position) => {
         insert.run(targetId, imageId, position);
       });
+    })();
+  }
+
+  relink(
+    targetId: string,
+    imageIds: readonly string[],
+  ): {deleted: string[]; gone: string[]} {
+    requireTargetId(targetId);
+    return this.db.transaction(() => {
+      const rows = this.loadRows(imageIds);
+      const stored = imageIds.filter(id => rows.has(id));
+      this.db
+        .prepare('DELETE FROM image_links WHERE target_id = ?')
+        .run(targetId);
+      const insert = this.db.prepare(
+        'INSERT INTO image_links (target_id, image_id, position) VALUES (?, ?, ?)',
+      );
+      stored.forEach((imageId, position) => {
+        insert.run(targetId, imageId, position);
+      });
+      return {
+        deleted: stored.filter(id => rows.get(id)?.deleted_at !== null),
+        gone: imageIds.filter(id => !rows.has(id)),
+      };
     })();
   }
 
@@ -303,9 +337,12 @@ export class SqliteImageService implements ImageService {
          FROM images i
          WHERE (
              i.deleted_at IS NULL
-             AND i.created_at < ?
+             AND i.updated_at < ?
              AND NOT EXISTS (
                SELECT 1 FROM image_links l WHERE l.image_id = i.id
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM entry_version_images v WHERE v.image_id = i.id
              )
            )
            OR (i.deleted_at IS NOT NULL AND i.deleted_at < ?)
@@ -325,6 +362,14 @@ export class SqliteImageService implements ImageService {
           .run(...group);
         this.db
           .prepare(`DELETE FROM images WHERE id IN (${marks})`)
+          .run(...group);
+        // A late repeat of the upload must then add the image again.
+        this.db
+          .prepare(
+            `DELETE FROM repeat_keys
+             WHERE call = 'add_image'
+               AND json_extract(answer_json, '$.id') IN (${marks})`,
+          )
           .run(...group);
       }
     })();

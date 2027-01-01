@@ -39,6 +39,7 @@ const FOOD_HEADER = [
   'id',
   'eaten_at',
   'partial',
+  'time_assumed',
 ] as const;
 
 const DAILY_HEADER = [
@@ -109,6 +110,8 @@ interface LogRow {
   readonly logged_from: string | null;
   readonly log_group: string | null;
   readonly import_key: string | null;
+  readonly time_assumed: number;
+  readonly version: number;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -120,9 +123,24 @@ interface WaterRow {
   readonly eaten_at: string | null;
   readonly ml: number;
   readonly exact_words: string | null;
+  readonly time_assumed: number;
+  readonly version: number;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
+}
+
+interface VersionRow {
+  readonly entry_id: string;
+  readonly version: number;
+  readonly row_json: string;
+  readonly created_at: string;
+}
+
+interface VersionImageRow {
+  readonly entry_id: string;
+  readonly version: number;
+  readonly image_id: string;
 }
 
 interface ImportIdRow {
@@ -139,6 +157,7 @@ interface ImportRow {
 
 interface OwnFoodRow {
   readonly id: string;
+  readonly version: number;
   readonly name: string;
   readonly aliases_json: string;
   readonly brand: string | null;
@@ -240,7 +259,9 @@ interface GoalRow {
 
 interface DayStatusRow {
   readonly food_day: string;
-  readonly status: DayStatus;
+  /** `null` = the status was cleared. */
+  readonly status: DayStatus | null;
+  readonly version: number;
   readonly updated_at: string;
 }
 
@@ -493,6 +514,7 @@ function imageJson(row: ImageRow): Record<string, unknown> {
 function ownFoodJson(row: OwnFoodRow): Record<string, unknown> {
   return {
     id: row.id,
+    version: row.version,
     food_key: row.id,
     kind: 'own',
     name: row.name,
@@ -532,6 +554,8 @@ function logEntryJson(row: LogRow): Record<string, unknown> {
     logged_from: row.logged_from,
     log_group: row.log_group,
     import_key: row.import_key,
+    time_assumed: row.time_assumed !== 0,
+    version: row.version,
     deleted: row.deleted_at !== null,
     deleted_at: row.deleted_at,
     created_at: row.created_at,
@@ -546,6 +570,8 @@ function waterJson(row: WaterRow): Record<string, unknown> {
     eaten_at: row.eaten_at,
     ml: row.ml,
     exact_words: row.exact_words,
+    time_assumed: row.time_assumed !== 0,
+    version: row.version,
     deleted: row.deleted_at !== null,
     deleted_at: row.deleted_at,
     created_at: row.created_at,
@@ -556,8 +582,8 @@ function waterJson(row: WaterRow): Record<string, unknown> {
 function selectWaterRows(main: Database.Database): WaterRow[] {
   return main
     .prepare(
-      `SELECT id, food_day, eaten_at, ml, exact_words, created_at, updated_at,
-         deleted_at
+      `SELECT id, food_day, eaten_at, ml, exact_words, time_assumed, version,
+         created_at, updated_at, deleted_at
        FROM water_entries
        ORDER BY food_day,
          CASE WHEN eaten_at IS NULL THEN 1 ELSE 0 END,
@@ -572,7 +598,8 @@ function selectMainRows(main: Database.Database): LogRow[] {
       `SELECT id, food_day, eaten_at, meal, name, amount, unit, grams,
          kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
          micros_json, partial_json, food_key, source, exact_words, flags_json,
-         logged_from, log_group, import_key, created_at, updated_at, deleted_at
+         logged_from, log_group, import_key, time_assumed, version, created_at,
+         updated_at, deleted_at
        FROM log_entries ${LOG_ORDER}`,
     )
     .all() as LogRow[];
@@ -595,8 +622,40 @@ function selectStatuses(main: Database.Database): Map<string, DayStatus> {
          OR (status = 'fast' AND food_days.food_day IS NULL)
          OR (status = 'complete' AND food_days.food_day IS NOT NULL)`,
     )
-    .all() as Pick<DayStatusRow, 'food_day' | 'status'>[];
+    .all() as {food_day: string; status: DayStatus}[];
   return new Map(rows.map(row => [row.food_day, row.status]));
+}
+
+/** The state of each food and water entry before each change. */
+function entryVersionsJson(main: Database.Database): unknown[] {
+  const rows = main
+    .prepare(
+      `SELECT entry_id, version, row_json, created_at
+       FROM entry_versions ORDER BY entry_id, version`,
+    )
+    .all() as VersionRow[];
+  const imageRows = main
+    .prepare(
+      `SELECT entry_id, version, image_id
+       FROM entry_version_images ORDER BY entry_id, version, position`,
+    )
+    .all() as VersionImageRow[];
+  const imageIds = new Map<string, string[]>();
+  for (const row of imageRows) {
+    const key = `${row.entry_id} ${row.version}`;
+    const ids = imageIds.get(key) ?? [];
+    ids.push(row.image_id);
+    imageIds.set(key, ids);
+  }
+  return rows.map(row => ({
+    entry_id: row.entry_id,
+    version: row.version,
+    created_at: row.created_at,
+    entry: row.entry_id.startsWith('water:')
+      ? waterJson(JSON.parse(row.row_json) as WaterRow)
+      : logEntryJson(JSON.parse(row.row_json) as LogRow),
+    image_ids: imageIds.get(`${row.entry_id} ${row.version}`) ?? [],
+  }));
 }
 
 function foodCsv(entries: readonly LogRow[]): string {
@@ -627,6 +686,7 @@ function foodCsv(entries: readonly LogRow[]): string {
       row.id,
       row.eaten_at,
       JSON.stringify(nutrients.partial ?? []),
+      String(row.time_assumed !== 0),
     ]);
   }
   return writeCsv(rows);
@@ -762,7 +822,7 @@ function crumbJson(
 ): Record<string, unknown> {
   const ownFoods = main
     .prepare(
-      `SELECT id, name, aliases_json, brand, basis, serving_grams,
+      `SELECT id, version, name, aliases_json, brand, basis, serving_grams,
          nutrients_json, serving_weights_json, estimate, source_url,
          source_note, replaces, flags_json, created_at, updated_at, deleted_at
        FROM own_foods ORDER BY rowid`,
@@ -806,7 +866,7 @@ function crumbJson(
   // The stored rows, also a status that does not apply now.
   const dayStatus = main
     .prepare(
-      `SELECT food_day, status, updated_at
+      `SELECT food_day, status, version, updated_at
        FROM day_status ORDER BY food_day`,
     )
     .all() as DayStatusRow[];
@@ -847,6 +907,7 @@ function crumbJson(
     image_links: imageLinks,
     entries: entries.map(logEntryJson),
     water: water.map(waterJson),
+    entry_versions: entryVersionsJson(main),
     own_foods: ownFoods.map(ownFoodJson),
     recipes: recipeRows.map(row =>
       recipeJson(
@@ -955,9 +1016,12 @@ function writeExportImages(
  * is set, it also copies the large WebP file of each live image to `images/`.
  * CSV files contain live rows only. The JSON also contains deleted rows, with
  * the mark `deleted`. `daily.csv` gives the status that applies to a day, and
- * `crumb.json` gives the stored status. Tokens and repeat keys are never exported. Each file is
- * written to a temporary name and then renamed. The result gives the image
- * counts.
+ * `crumb.json` gives each stored status, also a cleared one (`null`), with its
+ * version. `entry_versions` in the JSON has the state of each entry before
+ * each change, with its image IDs. The column `time_assumed` of `food.csv`
+ * tells the history import that a time is not a known time. Tokens and repeat
+ * keys are never exported. Each file is written to a temporary name and then
+ * renamed. The result gives the image counts.
  */
 export function exportAll(options: ExportOptions): ExportResult {
   const entries = selectMainRows(options.main);

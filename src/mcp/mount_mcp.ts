@@ -7,7 +7,10 @@ import type {TokenInfo} from '../core/contracts/access.ts';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
 import type {AppEnv} from '../server/app.ts';
-import {advertisedOutputSchema} from './output_schema.ts';
+import {
+  advertisedInputSchema,
+  advertisedOutputSchema,
+} from './output_schema.ts';
 import {TOOLS} from './tools.ts';
 import type {ToolDefinition} from './tools.ts';
 import {VERSION} from '../version.ts';
@@ -89,7 +92,7 @@ function buildServer(crumb: Crumb, token: TokenInfo | undefined): McpServer {
       {
         title: tool.title,
         description: tool.description,
-        inputSchema: tool.inputSchema,
+        inputSchema: advertisedInputSchema(tool.inputSchema),
         // Full output schemas push tools/list over 60 KB. Show a compact
         // summary while the wrapper still validates the result in full.
         outputSchema: advertisedOutputSchema(tool.outputSchema),

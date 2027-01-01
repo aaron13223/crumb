@@ -21,11 +21,14 @@ function compare(a: string | number, b: string | number): number {
 
 /**
  * The order of two entries in time: food day, time of the meal, creation time
- * and ID. An entry without a time is older than one with a time.
+ * and ID. An entry without a known time is older than one with a known time.
+ * A usual time is not known.
  */
 function compareAge(a: LogEntry, b: LogEntry): number {
   const time = (entry: LogEntry) =>
-    entry.eaten_at === null ? -Infinity : Date.parse(entry.eaten_at);
+    entry.eaten_at === null || entry.time_assumed
+      ? -Infinity
+      : Date.parse(entry.eaten_at);
   return (
     compare(a.food_day, b.food_day) ||
     compare(time(a), time(b)) ||

@@ -72,11 +72,11 @@ describe('ClockDayRules.moveTime', () => {
     ).toBe('2026-10-25T02:30:00+02:00');
   });
 
-  it('returns null when the new time is later than now', () => {
+  it('gives now when the new time is later than now', () => {
     const rules = rulesFor('2026-12-27T13:05:00+05:30');
     expect(
       rules.moveTime('2026-12-27T14:00:00+05:30', '2026-12-27', '2026-12-27'),
-    ).toBeNull();
+    ).toBe('2026-12-27T13:05:00+05:30');
     expect(
       rules.moveTime('2026-12-27T13:05:00+05:30', '2026-12-27', '2026-12-27'),
     ).toBe('2026-12-27T13:05:00+05:30');
@@ -89,11 +89,11 @@ describe('ClockDayRules.moveTime', () => {
     expect(rules.today()).toBe('2026-12-27');
   });
 
-  it('returns null for a moved time later than now after midnight', () => {
+  it('gives now for a moved time later than now after midnight', () => {
     const early = rulesFor('2026-12-28T01:29:00+05:30');
     expect(
       early.moveTime('2026-12-27T01:30:00+05:30', '2026-12-26', '2026-12-27'),
-    ).toBeNull();
+    ).toBe('2026-12-28T01:29:00+05:30');
     const exact = rulesFor('2026-12-28T01:30:00+05:30');
     expect(
       exact.moveTime('2026-12-27T01:30:00+05:30', '2026-12-26', '2026-12-27'),

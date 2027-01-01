@@ -19,6 +19,10 @@ export interface EatenBefore {
   ): readonly (EatenHistory | null)[];
 }
 
+// A usual time is a guess, so the food day counts there.
+const LAST_EATEN =
+  'COALESCE(CASE WHEN time_assumed = 0 THEN eaten_at END, food_day)';
+
 /** Reads `log_entries` in `main.db`. */
 export class SqliteEatenBefore implements EatenBefore {
   private readonly db: Database.Database;
@@ -33,7 +37,7 @@ export class SqliteEatenBefore implements EatenBefore {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS uses,
-           MAX(COALESCE(eaten_at, food_day)) AS last_eaten_at
+           MAX(${LAST_EATEN}) AS last_eaten_at
          FROM log_entries
          WHERE deleted_at IS NULL AND food_key IN (${marks})`,
       )
@@ -53,7 +57,7 @@ export class SqliteEatenBefore implements EatenBefore {
     const rows = this.db
       .prepare(
         `SELECT food_key, COUNT(*) AS uses,
-           MAX(COALESCE(eaten_at, food_day)) AS last_eaten_at
+           MAX(${LAST_EATEN}) AS last_eaten_at
          FROM log_entries
          WHERE deleted_at IS NULL AND food_key IN (${marks})
          GROUP BY food_key`,

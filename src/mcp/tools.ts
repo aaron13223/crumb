@@ -45,7 +45,10 @@ import {
   menuItemSchema,
   saveMenuItemInputSchema,
 } from '../schemas/restaurants.ts';
-import {saveSettingsInputSchema, settingsSchema} from '../schemas/settings.ts';
+import {
+  saveSettingsInputSchema,
+  settingsOutputSchema,
+} from '../schemas/settings.ts';
 import {listSourcesOutputSchema} from '../schemas/sources.ts';
 import {strictSchema} from './strict_schema.ts';
 
@@ -143,7 +146,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       'If one item is not sure, Crumb writes nothing. Then choose a food_key, and send all items again. Send words, amount and unit with food_key, and Crumb learns the name. ' +
       'For a recipe or saved meal, changes can remove, set or add lines for this log only. get_item shows the line ids. ' +
       'Send food_day, eaten_at and meal if you know them. For a different day without a time, send meal. ' +
-      'null means not known. Log water with log_water. Send repeat_key to try again.',
+      'null means not known. Log water with log_water. Send the same repeat_key to retry.',
     inputSchema: strictSchema(logFoodInputSchema),
     outputSchema: logFoodOutputSchema,
     annotations: {
@@ -160,7 +163,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       'Log plain water only. Tea, soda, milk and other drinks are food. Log them with log_food. ' +
       'Send amount with the unit ml, l, glass or bottle. The settings give the size of a glass and a bottle. Send food_day or eaten_at if you know them. ' +
-      'The answer shows the values that Crumb assumed. exact_words keeps the words of the user. repeat_key prevents a duplicate when you try again. ' +
+      'The answer shows the values that Crumb assumed. exact_words keeps the words of the user. The same repeat_key prevents a duplicate when you try again. ' +
       'The result has the water entry, the day total and the goal. ' +
       'To correct a water entry, use update_entry with its water:<id>. To read totals, use get_log.',
     inputSchema: strictSchema(logWaterInputSchema),
@@ -178,12 +181,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     title: 'Update entry',
     description:
       'Correct or move one food entry (entry:<id>) or water entry (water:<id>). ' +
-      'Only the fields that you send change. null removes a value, for example eaten_at. It does not mean zero. ' +
+      'Only the fields that you send change. null removes a value and does not mean zero, but eaten_at null gives the usual time. ' +
       'To move an entry, send food_day, eaten_at or meal. A new time alone does not move the food day. ' +
       'A new amount changes the food nutrients in proportion. For water, send amount with unit. nutrients replaces only the values that you send. ' +
       'scale_to_kcal scales the amount and all nutrients. ' +
       'To replace the food, send food_key. Set learn to true to keep the name for those words. ' +
-      'The result has the entry, notes and each changed day. To remove an entry, use delete_item. To find its id, use get_log.',
+      'to_version goes back to an old version. ' +
+      'To remove an entry, use delete_item. To find its id, use get_log.',
     inputSchema: strictSchema(updateEntryInputSchema),
     outputSchema: updateEntryOutputSchema,
     annotations: {
@@ -200,7 +204,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       'Copy one entry (entry_id), or one meal or a full day (from_day, with or without from_meal). The default for to_day is today. You can also send to_meal or eaten_at. ' +
       'The copies keep the stored values and get new IDs. For a full day, set include_water to true to copy the water. Without to_meal, a copy keeps its meal. ' +
-      'Send repeat_key when you try again, to prevent duplicates. ' +
+      'Send the same repeat_key when you try again, to prevent duplicates. ' +
       'To move an entry, use update_entry. To log a new food, use log_food. ' +
       'The result has the new entries, the water and the summary of the new day.',
     inputSchema: strictSchema(copyEntriesInputSchema),
@@ -353,7 +357,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       'Set or clear the status of a food day. Set it only if the user states it. ' +
       'complete: all food is in the log. incomplete: averages leave the day out. ' +
-      'fast: no food that day. fast is only for a day without food, complete only for a day with food.',
+      'fast: no food that day. fast is only for a day without food, complete only for a day with food. ' +
+      'status_version of a day is the version to send.',
     inputSchema: strictSchema(setDayInputSchema),
     outputSchema: setDayOutputSchema,
     annotations: {
@@ -370,9 +375,9 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       'Change the meal times and the start of the food day for new entries only. ' +
       'Crumb does not change old entries. An empty call shows the settings. ' +
-      'Send meal_times, day_start, or both.',
+      'Send meal_times, day_start, or both. The time zone and the size of a glass and a bottle are read only.',
     inputSchema: strictSchema(saveSettingsInputSchema),
-    outputSchema: settingsSchema,
+    outputSchema: settingsOutputSchema,
     annotations: {
       readOnlyHint: false,
       destructiveHint: true,

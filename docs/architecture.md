@@ -44,7 +44,9 @@ A service depends on the interface of a different service, not on its class. Onl
 
 The image files are in the folder `images/`, not in a database. `main.db` contains their sizes and captions, and the items that use them.
 
-Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. It refuses an old `catalog.db`, and you build a new one.
+Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. It refuses an old `catalog.db`, and you build a new one. After the migrations, the server gives a usual time to each entry that has no time.
+
+Each change of a food or water entry goes through `writeEntry` in `src/core/log/entry_writes.ts`. This function stores the old version and adds 1 to the version number.
 
 ## Technical decisions
 

@@ -6,6 +6,7 @@ import {mountApi} from '../api/routes.ts';
 import {SqliteTokenService} from '../auth/token_service.ts';
 import {FileCatalogStore} from '../catalog/catalog_store.ts';
 import {openDatabase} from '../core/db/open.ts';
+import {fillEntryTimes} from '../core/day/fill_times.ts';
 import {createCrumb} from '../core/flow/create_crumb.ts';
 import {cleanUpImages} from '../images/cleanup.ts';
 import {SharpImageFiles} from '../images/image_files.ts';
@@ -20,6 +21,8 @@ const mainDb = openDatabase(config.mainDb, 'main');
 const restaurantsDb = openDatabase(config.restaurantsDb, 'restaurants');
 const catalog = new FileCatalogStore(config.catalogDir);
 const clock = {now: () => new Date()};
+// Entries of older versions can have no time. This runs before all edits.
+fillEntryTimes(mainDb, config.settings.timezone, clock);
 const tokens = new SqliteTokenService(mainDb, clock);
 const crumb = createCrumb({
   main: mainDb,

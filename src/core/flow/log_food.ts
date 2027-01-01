@@ -40,6 +40,7 @@ import {
   overlayStated,
   requireFood,
   unknownUnitError,
+  withEstimateFlag,
 } from './food_entries.ts';
 
 /** A learned-name change for one logged item. */
@@ -141,6 +142,19 @@ function resolveOwnWhen(
   return resolved;
 }
 
+function entryWhenOf(when: ResolvedWhen): EntryWhen {
+  return {
+    food_day: when.food_day,
+    eaten_at: when.eaten_at,
+    time_assumed: when.time_assumed === true,
+    meal: when.meal,
+  };
+}
+
+function withTimeAssumed(assumed: Assumed): Assumed {
+  return assumed.includes('eaten_at') ? assumed : [...assumed, 'eaten_at'];
+}
+
 function resolveItemWhens(deps: CrumbDeps, input: LogFoodInput): ResolvedItems {
   const cache = new Map<string, ResolvedWhen>();
   const usesCall = input.items.some(item => !hasOwnDayOrTime(item));
@@ -150,11 +164,7 @@ function resolveItemWhens(deps: CrumbDeps, input: LogFoodInput): ResolvedItems {
         const resolved = resolveOwnWhen(deps, item, index, cache);
         return {
           item,
-          when: {
-            food_day: resolved.food_day,
-            eaten_at: resolved.eaten_at,
-            meal: resolved.meal,
-          },
+          when: entryWhenOf(resolved),
           assumed: resolved.assumed,
         };
       }),
@@ -186,16 +196,13 @@ function resolveItemWhens(deps: CrumbDeps, input: LogFoodInput): ResolvedItems {
     );
   }
 
+  let usedUsualTime = false;
   const items = input.items.map((item, index) => {
     if (hasOwnDayOrTime(item)) {
       const resolved = resolveOwnWhen(deps, item, index, cache);
       return {
         item,
-        when: {
-          food_day: resolved.food_day,
-          eaten_at: resolved.eaten_at,
-          meal: resolved.meal,
-        },
+        when: entryWhenOf(resolved),
         assumed: resolved.assumed,
       };
     }
@@ -210,19 +217,33 @@ function resolveItemWhens(deps: CrumbDeps, input: LogFoodInput): ResolvedItems {
     const fromCallMeal = item.meal === undefined && input.meal === undefined;
     const assumed =
       fromCallMeal && callFull !== null ? callFull.assumed : callDay.assumed;
+    if (callDay.eaten_at !== null) {
+      return {
+        item,
+        when: {
+          food_day: callDay.food_day,
+          eaten_at: callDay.eaten_at,
+          meal,
+        },
+        assumed,
+      };
+    }
+    usedUsualTime = true;
     return {
       item,
       when: {
         food_day: callDay.food_day,
-        eaten_at: callDay.eaten_at,
+        eaten_at: deps.rules.usualTime(callDay.food_day, meal),
+        time_assumed: true,
         meal,
       },
-      assumed,
+      assumed: withTimeAssumed(assumed),
     };
   });
+  const callAssumed = callFull === null ? callDay.assumed : callFull.assumed;
   return {
     items,
-    callAssumed: callFull === null ? callDay.assumed : callFull.assumed,
+    callAssumed: usedUsualTime ? withTimeAssumed(callAssumed) : callAssumed,
     callDay: callDay.food_day,
   };
 }
@@ -754,8 +775,21 @@ function namePlan(when: EntryWhen, item: LogItem): ItemPlan {
   };
 }
 
-/** Resolves one item. A later backfill step calls this function. */
-export function planItem(
+function resolvePlan(
+  deps: CrumbDeps,
+  when: EntryWhen,
+  item: LogItem,
+  index: number,
+): ItemPlan {
+  const plan = planOfKind(deps, when, item, index);
+  if (when.time_assumed !== true) return plan;
+  return {
+    ...plan,
+    entries: plan.entries.map(entry => ({...entry, time_assumed: true})),
+  };
+}
+
+function planOfKind(
   deps: CrumbDeps,
   when: EntryWhen,
   item: LogItem,
@@ -771,6 +805,26 @@ export function planItem(
     return wordsPlan(deps, when, item, index);
   }
   return namePlan(when, item);
+}
+
+/** Resolves one item. A later backfill step calls this function. */
+export function planItem(
+  deps: CrumbDeps,
+  when: EntryWhen,
+  item: LogItem,
+  index: number,
+): ItemPlan {
+  const plan = resolvePlan(deps, when, item, index);
+  const {estimate} = item;
+  if (estimate === undefined) return plan;
+  // A sent value wins over the mark of the food, in each entry of the item.
+  return {
+    ...plan,
+    entries: plan.entries.map(entry => ({
+      ...entry,
+      flags: withEstimateFlag(entry.flags, estimate),
+    })),
+  };
 }
 
 function unsureOutput(plans: readonly ItemPlan[]): UnsureOutput[] {
@@ -950,6 +1004,7 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
     };
   };
   return deps.repeatKeys.run(
+    'log_food',
     input.repeat_key,
     input,
     run,

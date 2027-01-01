@@ -396,7 +396,7 @@ describe('importLog entry checks', () => {
 });
 
 describe('importLog time, water and nutrient values', () => {
-  it('keeps a null time for an entry on today', () => {
+  it('gives the usual time, not later than now, to an entry on today', () => {
     const {app, main} = setupFlow();
     const out = app.importLog(
       input([
@@ -419,15 +419,18 @@ describe('importLog time, water and nutrient values', () => {
     expect(out.added).toBe(2);
     expect(out.food_days).toEqual([DAY]);
     const eaten = main
-      .prepare('SELECT eaten_at FROM log_entries')
-      .pluck()
+      .prepare('SELECT eaten_at, time_assumed FROM log_entries')
       .all();
-    expect(eaten).toEqual([null]);
+    // The usual lunch time, 13:30, is later than now.
+    expect(eaten).toEqual([
+      {eaten_at: '2026-12-27T13:05:00+05:30', time_assumed: 1},
+    ]);
     const waterEaten = main
-      .prepare('SELECT eaten_at FROM water_entries')
-      .pluck()
+      .prepare('SELECT eaten_at, time_assumed FROM water_entries')
       .all();
-    expect(waterEaten).toEqual([null]);
+    expect(waterEaten).toEqual([
+      {eaten_at: '2026-12-27T12:00:00+05:30', time_assumed: 1},
+    ]);
   });
 
   it('uses resolve when eaten_at is present', () => {

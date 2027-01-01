@@ -1,22 +1,14 @@
-/** @fileoverview Repeats of a write call, remembered for 24 hours. */
+/** @fileoverview Repeats of a write call. The keys do not expire. */
 import {createHash} from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {CrumbError} from '../contracts/errors.ts';
-import type {RepeatKeys} from '../contracts/log.ts';
+import type {RepeatCall, RepeatKeys} from '../contracts/log.ts';
 import type {Clock} from '../contracts/platform.ts';
 
-const REPEAT_TTL_MS = 24 * 60 * 60 * 1000;
-
 interface RepeatRow {
-  readonly key: string;
+  readonly call: string;
   readonly request_hash: string;
   readonly answer_json: string;
-  readonly created_at: string;
-}
-
-interface ExpiringRow {
-  readonly key: string;
-  readonly created_at: string;
 }
 
 function canonicalJson(value: unknown): string {
@@ -54,6 +46,7 @@ export class SqliteRepeatKeys implements RepeatKeys {
   }
 
   run<T>(
+    call: RepeatCall,
     key: string | undefined,
     request: unknown,
     action: () => T,
@@ -63,15 +56,20 @@ export class SqliteRepeatKeys implements RepeatKeys {
       return this.db.transaction(() => action())();
     }
     const requestHash = hashRequest(request);
-    const now = this.clock.now();
-    this.deleteExpired(now);
     return this.db.transaction(() => {
       const existing = this.db
         .prepare(
-          'SELECT key, request_hash, answer_json, created_at FROM repeat_keys WHERE key = ?',
+          'SELECT call, request_hash, answer_json FROM repeat_keys WHERE key = ?',
         )
         .get(key) as RepeatRow | undefined;
       if (existing !== undefined) {
+        if (existing.call !== call) {
+          throw new CrumbError(
+            'repeat_conflict',
+            `Repeat key "${key}" was already used for the call ${existing.call}. ` +
+              'Send a new repeat_key for each new action.',
+          );
+        }
         if (existing.request_hash !== requestHash) {
           throw new CrumbError(
             'repeat_conflict',
@@ -86,21 +84,16 @@ export class SqliteRepeatKeys implements RepeatKeys {
       const serialized = JSON.stringify(answer) ?? 'null';
       this.db
         .prepare(
-          'INSERT INTO repeat_keys (key, request_hash, answer_json, created_at) VALUES (?, ?, ?, ?)',
+          'INSERT INTO repeat_keys (key, call, request_hash, answer_json, created_at) VALUES (?, ?, ?, ?, ?)',
         )
-        .run(key, requestHash, serialized, now.toISOString());
+        .run(
+          key,
+          call,
+          requestHash,
+          serialized,
+          this.clock.now().toISOString(),
+        );
       return answer;
     })();
-  }
-
-  private deleteExpired(now: Date): void {
-    const rows = this.db
-      .prepare('SELECT key, created_at FROM repeat_keys')
-      .all() as ExpiringRow[];
-    const remove = this.db.prepare('DELETE FROM repeat_keys WHERE key = ?');
-    for (const row of rows) {
-      const age = now.getTime() - Date.parse(row.created_at);
-      if (!(age < REPEAT_TTL_MS)) remove.run(row.key);
-    }
   }
 }

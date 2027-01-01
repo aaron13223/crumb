@@ -1,7 +1,11 @@
 /** @fileoverview Request schemas for the REST layer. */
 import {z} from 'zod';
 import type {ZodType} from 'zod';
-import {nutrientsInputSchema, servingWeightSchema} from '../schemas/common.ts';
+import {
+  nutrientsInputSchema,
+  servingWeightSchema,
+  versionInputSchema,
+} from '../schemas/common.ts';
 import {saveFoodInputSchema, searchFoodInputSchema} from '../schemas/foods.ts';
 import {
   importEntrySchema,
@@ -49,6 +53,11 @@ function queryBoolean<T extends ZodType>(schema: T) {
     schema,
   );
 }
+
+/** The query of a delete or restore call. */
+export const versionQuerySchema = z
+  .object({version: queryNumber(versionInputSchema.optional())})
+  .strict();
 
 /** Creates the strict body and coerced query schemas used by REST. */
 export function createApiSchemas() {

@@ -40,11 +40,13 @@ describe('set_day', () => {
     expect(app.setDay({food_day: PAST, status: 'complete'})).toEqual({
       food_day: PAST,
       status: 'complete',
+      version: 1,
       entry_count: 2,
     });
     expect(app.setDay({food_day: PAST, status: null})).toEqual({
       food_day: PAST,
       status: null,
+      version: 2,
       entry_count: 2,
     });
   });
@@ -54,6 +56,7 @@ describe('set_day', () => {
     expect(app.setDay({food_day: TODAY, status: 'fast'})).toEqual({
       food_day: TODAY,
       status: 'fast',
+      version: 1,
       entry_count: 0,
     });
   });

@@ -2,9 +2,17 @@
 import type Database from 'better-sqlite3';
 import type {WaterEntry} from '../../schemas/log.ts';
 import {CrumbError} from '../contracts/errors.ts';
-import type {NewWaterEntry, WaterService} from '../contracts/log.ts';
+import type {
+  EntryTime,
+  NewWaterEntry,
+  StoredTime,
+  WaterService,
+} from '../contracts/log.ts';
 import type {Clock, Settings} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {writeEntry} from '../log/entry_writes.ts';
+import type {ColumnValues} from '../log/entry_writes.ts';
+import {writeOldVersion} from '../log/write_old_version.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
 
 const WATER_WORDS = new Set(['water', 'paani', 'pani']);
@@ -65,13 +73,15 @@ interface WaterRow {
   readonly eaten_at: string | null;
   readonly ml: number;
   readonly exact_words: string | null;
+  readonly time_assumed: number;
+  readonly version: number;
   readonly deleted_at: string | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
 
 const SELECT_COLUMNS =
-  'id, food_day, eaten_at, ml, exact_words, deleted_at, created_at, updated_at';
+  'id, food_day, eaten_at, ml, exact_words, time_assumed, version, deleted_at, created_at, updated_at';
 
 function toEntry(row: WaterRow): WaterEntry {
   return {
@@ -80,6 +90,8 @@ function toEntry(row: WaterRow): WaterEntry {
     eaten_at: row.eaten_at,
     ml: row.ml,
     exact_words: row.exact_words,
+    time_assumed: row.time_assumed !== 0,
+    version: row.version,
     deleted: row.deleted_at !== null,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -136,6 +148,7 @@ export class SqliteWaterService implements WaterService {
       entry.eaten_at,
       entry.ml,
       entry.exact_words,
+      entry.time_assumed === true,
     );
     return this.get(id);
   }
@@ -148,7 +161,11 @@ export class SqliteWaterService implements WaterService {
     return toEntry(row);
   }
 
-  update(id: string, patch: Partial<NewWaterEntry>): WaterEntry {
+  update(
+    id: string,
+    patch: Partial<NewWaterEntry>,
+    version?: number,
+  ): WaterEntry {
     const current = this.get(id);
     if (current.deleted) {
       throw new CrumbError(
@@ -156,42 +173,56 @@ export class SqliteWaterService implements WaterService {
         `Water entry ${id} is deleted. Restore it before changing it.`,
       );
     }
-    const foodDay = patch.food_day ?? current.food_day;
-    const eatenAt =
-      patch.eaten_at === undefined ? current.eaten_at : patch.eaten_at;
-    const ml = patch.ml ?? current.ml;
-    const exactWords =
-      patch.exact_words === undefined ? current.exact_words : patch.exact_words;
-    const now = this.clock.now().toISOString();
-    this.db
-      .prepare(
-        `UPDATE water_entries
-         SET food_day = ?, eaten_at = ?, ml = ?, exact_words = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(foodDay, eatenAt, ml, exactWords, now, id);
+    this.write(
+      id,
+      {
+        food_day: patch.food_day ?? current.food_day,
+        eaten_at:
+          patch.eaten_at === undefined ? current.eaten_at : patch.eaten_at,
+        time_assumed: (patch.time_assumed ?? current.time_assumed) ? 1 : 0,
+        ml: patch.ml ?? current.ml,
+        exact_words:
+          patch.exact_words === undefined
+            ? current.exact_words
+            : patch.exact_words,
+      },
+      version,
+    );
     return this.get(id);
+  }
+
+  goBack(id: string, toVersion: number, version?: number): readonly string[] {
+    const entry = this.get(id);
+    if (entry.deleted) {
+      throw new CrumbError(
+        'deleted',
+        `Water entry ${id} is deleted. Restore it before you go back.`,
+      );
+    }
+    return writeOldVersion(this.db, {
+      table: 'water_entries',
+      label: 'Water entry',
+      id,
+      present: entry.version,
+      toVersion,
+      version,
+      now: this.clock.now().toISOString(),
+    });
   }
 
   copyDay(
     fromDay: string,
     toDay: string,
-    moveTime?: (eatenAt: string) => string | null,
+    timeOf: (source: StoredTime) => EntryTime,
   ): WaterEntry[] {
     const entries = this.day(fromDay);
     const copy = this.db.transaction(() =>
-      entries.map(entry => {
-        const eatenAt =
-          entry.eaten_at === null || moveTime === undefined
-            ? entry.eaten_at
-            : moveTime(entry.eaten_at);
-        return this.copyRow(entry, toDay, eatenAt);
-      }),
+      entries.map(entry => this.copyRow(entry, toDay, timeOf(entry))),
     );
     return copy();
   }
 
-  copy(id: string, toDay: string, eatenAt: string | null): WaterEntry {
+  copy(id: string, toDay: string, time: EntryTime): WaterEntry {
     const source = this.get(id);
     if (source.deleted) {
       throw new CrumbError(
@@ -199,30 +230,20 @@ export class SqliteWaterService implements WaterService {
         `Water entry ${id} is deleted. Restore it before copying it.`,
       );
     }
-    return this.copyRow(source, toDay, eatenAt);
+    return this.copyRow(source, toDay, time);
   }
 
-  remove(id: string): boolean {
+  remove(id: string, version?: number): boolean {
     const row = this.row(id);
     if (row === undefined || row.deleted_at !== null) return false;
-    const now = this.clock.now().toISOString();
-    this.db
-      .prepare(
-        'UPDATE water_entries SET deleted_at = ?, updated_at = ? WHERE id = ?',
-      )
-      .run(now, now, id);
+    this.write(id, {deleted_at: this.clock.now().toISOString()}, version);
     return true;
   }
 
-  restore(id: string): boolean {
+  restore(id: string, version?: number): boolean {
     const row = this.row(id);
     if (row === undefined || row.deleted_at === null) return false;
-    const now = this.clock.now().toISOString();
-    this.db
-      .prepare(
-        'UPDATE water_entries SET deleted_at = NULL, updated_at = ? WHERE id = ?',
-      )
-      .run(now, id);
+    this.write(id, {deleted_at: null}, version);
     return true;
   }
 
@@ -247,6 +268,15 @@ export class SqliteWaterService implements WaterService {
     return row === undefined || row.total === null ? null : row.total;
   }
 
+  private write(
+    id: string,
+    set: ColumnValues,
+    version: number | undefined,
+  ): void {
+    const now = this.clock.now().toISOString();
+    writeEntry(this.db, {table: 'water_entries', id, set, version, now});
+  }
+
   private row(id: string): WaterRow | undefined {
     return this.db
       .prepare(`SELECT ${SELECT_COLUMNS} FROM water_entries WHERE id = ?`)
@@ -256,10 +286,17 @@ export class SqliteWaterService implements WaterService {
   private copyRow(
     source: WaterEntry,
     toDay: string,
-    eatenAt: string | null,
+    time: EntryTime,
   ): WaterEntry {
     const id = newId('water');
-    this.insert(id, toDay, eatenAt, source.ml, source.exact_words);
+    this.insert(
+      id,
+      toDay,
+      time.eaten_at,
+      source.ml,
+      source.exact_words,
+      time.time_assumed,
+    );
     return this.get(id);
   }
 
@@ -269,14 +306,16 @@ export class SqliteWaterService implements WaterService {
     eatenAt: string | null,
     ml: number,
     exactWords: string | null,
+    timeAssumed: boolean,
   ): void {
     const now = this.clock.now().toISOString();
     this.db
       .prepare(
         `INSERT INTO water_entries
-         (id, food_day, eaten_at, ml, exact_words, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         (id, food_day, eaten_at, ml, exact_words, time_assumed, created_at,
+          updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, foodDay, eatenAt, ml, exactWords, now, now);
+      .run(id, foodDay, eatenAt, ml, exactWords, timeAssumed ? 1 : 0, now, now);
   }
 }

@@ -4,7 +4,9 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type Database from 'better-sqlite3';
 import type {Clock} from '../core/contracts/platform.ts';
+import {fillEntryTimes} from '../core/day/fill_times.ts';
 import {openDatabase} from '../core/db/open.ts';
+import {loadConfig} from '../server/config.ts';
 import {exportAll} from './export.ts';
 import {importHistory} from './import_history.ts';
 import type {ImportReport} from './import_history.ts';
@@ -56,20 +58,29 @@ function parseHistoryArgs(args: readonly string[]): HistoryArgs | null {
   return file === null ? null : {file, dryRun, skipBad, fillTimes};
 }
 
-function runRolledBack(
+/** Gives old entries a time, then imports the file. */
+function runImport(
   db: Database.Database,
   csv: string,
   clock: Clock,
-  skipBad: boolean,
-  fillTimes: boolean,
+  timezone: string,
+  {skipBad, fillTimes}: HistoryArgs,
+): ImportReport {
+  fillEntryTimes(db, timezone, clock);
+  return importHistory({db, csv, clock, timezone, skipBad, fillTimes});
+}
+
+function runRolledBack(
+  db: Database.Database,
+  action: () => ImportReport,
 ): ImportReport {
   let report: ImportReport | null = null;
-  const action = db.transaction(() => {
-    report = importHistory({db, csv, clock, skipBad, fillTimes});
+  const rolledBack = db.transaction(() => {
+    report = action();
     throw new DryRunRollback();
   });
   try {
-    action();
+    rolledBack();
   } catch (error) {
     if (!(error instanceof DryRunRollback)) throw error;
   }
@@ -87,19 +98,14 @@ function runHistory(
     printUsage();
     return;
   }
+  // The server uses the same setting. It decides the usual times.
+  const {timezone} = loadConfig(process.env).settings;
   const csv = fs.readFileSync(parsed.file, 'utf8');
   fs.mkdirSync(dataDir, {recursive: true, mode: 0o700});
   const db = openDatabase(path.join(dataDir, 'main.db'), 'main');
   try {
-    const report = parsed.dryRun
-      ? runRolledBack(db, csv, clock, parsed.skipBad, parsed.fillTimes)
-      : importHistory({
-          db,
-          csv,
-          clock,
-          skipBad: parsed.skipBad,
-          fillTimes: parsed.fillTimes,
-        });
+    const action = () => runImport(db, csv, clock, timezone, parsed);
+    const report = parsed.dryRun ? runRolledBack(db, action) : action();
     console.log(JSON.stringify(report, null, 2));
     if (report.bad_rows.length > 0 && !parsed.skipBad) {
       process.exitCode = 1;

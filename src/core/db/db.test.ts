@@ -8,6 +8,7 @@ import {
   fixtureCatalog,
 } from '../../../tests/fixtures/catalog.ts';
 import {memoryRestaurants} from '../../../tests/fixtures/core.ts';
+import {database090} from '../../../tests/fixtures/database_0_9_0.ts';
 import {foodKeySchema} from '../../schemas/common.ts';
 import {newId} from './ids.ts';
 import {migrate, newestVersion} from './migrate.ts';
@@ -16,7 +17,7 @@ const MIGRATIONS = path.resolve(import.meta.dirname, '../../../migrations');
 
 describe('migrate', () => {
   it.each([
-    ['main', 7],
+    ['main', 8],
     ['restaurants', 1],
     ['catalog', 2],
   ] as const)('creates %s once', (name, files) => {
@@ -26,7 +27,7 @@ describe('migrate', () => {
   });
 
   it('gives the newest version of each database', () => {
-    expect(newestVersion('main')).toBe(7);
+    expect(newestVersion('main')).toBe(8);
     expect(newestVersion('restaurants')).toBe(1);
     expect(newestVersion('catalog')).toBe(2);
   });
@@ -54,8 +55,8 @@ describe('migrate', () => {
         now,
         now,
       );
-      expect(migrate(db, 'main')).toBe(5);
-      expect(db.pragma('user_version', {simple: true})).toBe(7);
+      expect(migrate(db, 'main')).toBe(6);
+      expect(db.pragma('user_version', {simple: true})).toBe(8);
       const row = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000001') as Record<string, unknown>;
@@ -102,12 +103,17 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(migrate(db, 'main')).toBe(4);
-      expect(db.pragma('user_version', {simple: true})).toBe(7);
+      expect(migrate(db, 'main')).toBe(5);
+      expect(db.pragma('user_version', {simple: true})).toBe(8);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000002');
-      expect(after).toEqual({...(before as object), partial_json: '[]'});
+      expect(after).toEqual({
+        ...(before as object),
+        partial_json: '[]',
+        version: 1,
+        time_assumed: 0,
+      });
     } finally {
       db.close();
     }
@@ -136,8 +142,8 @@ describe('migrate', () => {
       );
       const before = select.all();
 
-      expect(migrate(db, 'main')).toBe(2);
-      expect(db.pragma('user_version', {simple: true})).toBe(7);
+      expect(migrate(db, 'main')).toBe(3);
+      expect(db.pragma('user_version', {simple: true})).toBe(8);
       expect(select.all()).toEqual(before);
       expect(
         db.prepare('SELECT COUNT(amount_max) AS n FROM goals').get(),
@@ -254,7 +260,7 @@ describe('migrate', () => {
       insert.run('entry:b', 300, '["incomplete_nutrition","stated"]');
       insert.run('entry:c', null, '["incomplete_nutrition"]');
       insert.run('entry:d', 300, '[]');
-      expect(migrate(db, 'main')).toBe(1);
+      expect(migrate(db, 'main')).toBe(2);
       expect(
         db
           .prepare('SELECT kcal, partial_json FROM log_entries ORDER BY id')
@@ -319,7 +325,7 @@ describe('migrate', () => {
       entry.run('entry:d', 'recipe:top', 'recipe', '["stated"]');
       entry.run('entry:e', 'recipe:full', 'meal', '[]');
 
-      expect(migrate(db, 'main')).toBe(1);
+      expect(migrate(db, 'main')).toBe(2);
       const lines = db
         .prepare('SELECT nutrients_json FROM ingredient_lines ORDER BY id')
         .pluck()
@@ -378,12 +384,118 @@ describe('migrate', () => {
       const before = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');
-      expect(migrate(db, 'main')).toBe(3);
-      expect(db.pragma('user_version', {simple: true})).toBe(7);
+      expect(migrate(db, 'main')).toBe(4);
+      expect(db.pragma('user_version', {simple: true})).toBe(8);
       const after = db
         .prepare('SELECT * FROM log_entries WHERE id = ?')
         .get('entry:old0000003');
-      expect(after).toEqual({...(before as object), partial_json: '[]'});
+      expect(after).toEqual({
+        ...(before as object),
+        partial_json: '[]',
+        version: 1,
+        time_assumed: 0,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('fills stored answers with empty lists, null items and odd text', () => {
+    const db = database090({});
+    try {
+      const text = 'a "quote", a \\ and \n\u0001 दाल 🍲';
+      const numbers = [0.30000000000000004, 1e-7, 1e21, 123456789.123456];
+      const day = {food_day: '2026-12-26', total: numbers};
+      const answers = {
+        empty: {entries: [], water: [], notes: [text], day},
+        noDay: {logged: true, entries: [], assumed: [], day: null},
+        gone: {
+          entry: {id: 'entry:gone', exact_words: text, amount: 1e-7},
+          water: null,
+          days: [],
+        },
+        nothing: {entry: null, water: null, days: [day, day]},
+      };
+      const insert = db.prepare(
+        `INSERT INTO repeat_keys (key, request_hash, answer_json, created_at)
+         VALUES (?, 'hash', ?, '2026-12-27T08:00:00.000Z')`,
+      );
+      for (const [key, answer] of Object.entries(answers)) {
+        insert.run(key, JSON.stringify(answer));
+      }
+      migrate(db, 'main');
+      const stored = (key: string): unknown =>
+        JSON.parse(
+          db
+            .prepare('SELECT answer_json FROM repeat_keys WHERE key = ?')
+            .pluck()
+            .get(key) as string,
+        );
+      const filled = {...day, status: null, status_version: 0};
+      expect(stored('empty')).toEqual({...answers.empty, day: filled});
+      expect(stored('noDay')).toEqual({
+        ...answers.noDay,
+        days: [],
+        item_assumed: [],
+      });
+      // An entry that is gone has no group.
+      expect(stored('gone')).toEqual({
+        ...answers.gone,
+        entry: {
+          ...answers.gone.entry,
+          images: [],
+          version: 1,
+          time_assumed: false,
+          logged_from: null,
+          log_group: null,
+        },
+      });
+      expect(stored('nothing')).toEqual({
+        ...answers.nothing,
+        days: [filled, filled],
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('checks the new columns and tables of version 8', () => {
+    const db = new Database(':memory:');
+    try {
+      migrate(db, 'main');
+      db.pragma('foreign_keys = ON');
+      const now = '2026-12-27T08:00:00.000Z';
+      const day = db.prepare(
+        'INSERT INTO day_status (food_day, status, updated_at) VALUES (?, ?, ?)',
+      );
+      day.run('2026-12-26', null, now);
+      expect(() => day.run('2026-12-25', 'skipped', now)).toThrow(/CHECK/);
+      expect(db.prepare('SELECT version FROM day_status').pluck().get()).toBe(
+        1,
+      );
+      const version = db.prepare(
+        `INSERT INTO entry_versions (entry_id, version, row_json, created_at)
+         VALUES (?, 1, '{}', ?)`,
+      );
+      expect(() => version.run('own:testfood01', now)).toThrow(/CHECK/);
+      version.run('water:abc', now);
+      expect(() => version.run('water:abc', now)).toThrow(/UNIQUE/);
+      const image = db.prepare(
+        `INSERT INTO entry_version_images (entry_id, version, image_id, position)
+         VALUES (?, 1, 'image:gone', 0)`,
+      );
+      expect(() => image.run('entry:none')).toThrow(/FOREIGN KEY/);
+      // An old version can name an image that is gone.
+      image.run('water:abc');
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO repeat_keys
+               (key, call, request_hash, answer_json, created_at)
+             VALUES ('k', '', 'hash', '{}', ?)`,
+          )
+          .run(now),
+      ).toThrow(/CHECK/);
     } finally {
       db.close();
     }

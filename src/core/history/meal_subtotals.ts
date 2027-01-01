@@ -136,6 +136,8 @@ function mergeBlocks(
 }
 
 function toSubtotal(block: RawBlock): MealSubtotal {
+  // A usual time gives the position of a block, but it is not a known time.
+  const known = block.entries.filter(entry => !entry.time_assumed);
   return {
     meal: block.meal,
     entry_count: block.entries.length,
@@ -145,8 +147,9 @@ function toSubtotal(block: RawBlock): MealSubtotal {
         nutrients: entry.nutrients,
       })),
     ),
-    first_eaten_at: block.first?.eatenAt ?? null,
-    last_eaten_at: block.last?.eatenAt ?? null,
+    first_eaten_at: block.first === null ? null : (known[0]?.eaten_at ?? null),
+    last_eaten_at:
+      block.last === null ? null : (known.at(-1)?.eaten_at ?? null),
   };
 }
 

@@ -17,6 +17,7 @@ import type {
 import type {ListQuery, Page, SavedMealService} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {checkVersion} from '../db/versions.ts';
 import {SqliteUsage} from '../history/usage.ts';
 import {
   INCOMPLETE_NUTRITION,
@@ -123,7 +124,7 @@ export class SqliteSavedMealService implements SavedMealService {
     return this.usage.page(matching, query, 'logged_from');
   }
 
-  remove(id: string): boolean {
+  remove(id: string, version?: number): boolean {
     requireMealId(id, 'id');
     return this.db.transaction(() => {
       const row = this.getRow(id);
@@ -131,17 +132,18 @@ export class SqliteSavedMealService implements SavedMealService {
         throw new CrumbError('not_found', `Saved meal ${id} was not found.`);
       }
       if (row.deleted_at !== null) return false;
+      checkVersion(`Saved meal ${id}`, row.version, version);
       const now = this.now();
       this.db
         .prepare(
-          'UPDATE saved_meals SET deleted_at = ?, updated_at = ? WHERE id = ?',
+          'UPDATE saved_meals SET deleted_at = ?, version = version + 1, updated_at = ? WHERE id = ?',
         )
         .run(now, now, id);
       return true;
     })();
   }
 
-  restore(id: string): boolean {
+  restore(id: string, version?: number): boolean {
     requireMealId(id, 'id');
     return this.db.transaction(() => {
       const row = this.getRow(id);
@@ -149,9 +151,10 @@ export class SqliteSavedMealService implements SavedMealService {
         throw new CrumbError('not_found', `Saved meal ${id} was not found.`);
       }
       if (row.deleted_at === null) return false;
+      checkVersion(`Saved meal ${id}`, row.version, version);
       this.db
         .prepare(
-          'UPDATE saved_meals SET deleted_at = NULL, updated_at = ? WHERE id = ?',
+          'UPDATE saved_meals SET deleted_at = NULL, version = version + 1, updated_at = ? WHERE id = ?',
         )
         .run(this.now(), id);
       return true;

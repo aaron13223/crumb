@@ -761,7 +761,7 @@ describe('logFood item day, time and meal rules', () => {
     expect(result.assumed).toEqual([]);
     expect(result.item_assumed).toEqual([
       {index: 0, assumed: []},
-      {index: 1, assumed: []},
+      {index: 1, assumed: ['eaten_at']},
       {index: 2, assumed: ['food_day', 'meal']},
     ]);
     expect(result.entries[0]).toMatchObject({
@@ -771,7 +771,8 @@ describe('logFood item day, time and meal rules', () => {
     });
     expect(result.entries[1]).toMatchObject({
       food_day: '2026-12-26',
-      eaten_at: null,
+      eaten_at: '2026-12-26T17:30:00+05:30',
+      time_assumed: true,
       meal: 'snack',
     });
     expect(result.entries[2]).toMatchObject({
@@ -813,11 +814,12 @@ describe('logFood item day, time and meal rules', () => {
       }),
     );
     expect(result.logged).toBe(true);
-    expect(result.assumed).toEqual([]);
-    expect(result.item_assumed).toEqual([{index: 0, assumed: []}]);
+    expect(result.assumed).toEqual(['eaten_at']);
+    expect(result.item_assumed).toEqual([{index: 0, assumed: ['eaten_at']}]);
     expect(result.entries[0]).toMatchObject({
       food_day: '2026-12-26',
-      eaten_at: null,
+      eaten_at: '2026-12-26T08:00:00+05:30',
+      time_assumed: true,
       meal: 'breakfast',
     });
     expect(result.days.map(day => day.food_day)).toEqual(['2026-12-26']);

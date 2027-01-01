@@ -41,10 +41,13 @@ import type {
 import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
 import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
-import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
+import type {
+  SaveSettingsInput,
+  SettingsOutput,
+} from '../../schemas/settings.ts';
 import type {ListSourcesOutput} from '../../schemas/sources.ts';
 import type {Crumb} from '../contracts/crumb.ts';
-import type {NewImage} from '../contracts/images.ts';
+import type {ImageRepeat, NewImage} from '../contracts/images.ts';
 import {copyEntries} from './copy_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {getMetrics} from './get_metrics.ts';
@@ -138,12 +141,12 @@ export class CrumbApp implements Crumb {
     return getMetrics(this.deps, input);
   }
 
-  getSettings(): UserSettings {
-    return this.deps.settings.read();
+  getSettings(): SettingsOutput {
+    return {...this.deps.settings.read(), ...this.deps.serverSettings};
   }
 
-  saveSettings(input: SaveSettingsInput): UserSettings {
-    return this.deps.settings.save(input);
+  saveSettings(input: SaveSettingsInput): SettingsOutput {
+    return {...this.deps.settings.save(input), ...this.deps.serverSettings};
   }
 
   deleteItem(input: DeleteItemInput): RemoveOutput {
@@ -158,8 +161,30 @@ export class CrumbApp implements Crumb {
     return this.deps.sources.list();
   }
 
-  addImage(image: NewImage): Image {
-    return this.deps.images.add(image);
+  addImage(image: NewImage, repeat?: ImageRepeat): Image {
+    return this.deps.atomic(() => {
+      const answer = this.deps.repeatKeys.run(
+        'add_image',
+        repeat?.repeat_key,
+        {content_hash: repeat?.content_hash},
+        () => this.deps.images.add(image),
+      );
+      return answer.id === image.id ? answer : this.storedImage(answer.id);
+    });
+  }
+
+  repeatImage(repeat: ImageRepeat): Image | null {
+    return this.deps.atomic(() => {
+      // An action that gives null is not final, so a new key is not stored.
+      const answer = this.deps.repeatKeys.run<Image | null>(
+        'add_image',
+        repeat.repeat_key,
+        {content_hash: repeat.content_hash},
+        () => null,
+        image => image !== null,
+      );
+      return answer === null ? null : this.storedImage(answer.id);
+    });
   }
 
   getImage(id: string): Image {
@@ -180,5 +205,14 @@ export class CrumbApp implements Crumb {
 
   imageIds(): string[] {
     return this.deps.images.ids();
+  }
+
+  /**
+   * The present row for a repeated upload. The client can now link it, so the
+   * cleanup must give it 24 hours again.
+   */
+  private storedImage(id: string): Image {
+    this.deps.images.keep(id);
+    return this.deps.images.get(id);
   }
 }

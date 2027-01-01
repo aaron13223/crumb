@@ -3,9 +3,13 @@ import type Database from 'better-sqlite3';
 import {MEALS, eatenAtSchema, foodKeySchema} from '../schemas/common.ts';
 import type {Meal, Nutrients} from '../schemas/common.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
+import {DEFAULT_SETTINGS} from '../core/contracts/platform.ts';
 import type {Clock} from '../core/contracts/platform.ts';
+import {ClockDayRules} from '../core/day/day_rules.ts';
 import {newId} from '../core/db/ids.ts';
+import {writeEntry} from '../core/log/entry_writes.ts';
 import {withPartial} from '../core/nutrition/nutrients.ts';
+import {SqliteSettingsService} from '../core/settings/settings_service.ts';
 import {hasPhrase} from '../core/text/match.ts';
 import {normalizeText} from '../core/text/normalize.ts';
 import {readCsv} from './csv.ts';
@@ -58,8 +62,10 @@ export interface ImportHistoryOptions {
   readonly clock: Clock;
   /** Skip bad rows instead of leaving every row unwritten. */
   readonly skipBad?: boolean;
-  /** Fill a null `eaten_at` time on rows that already exist. */
+  /** Give rows that exist the file time, if they have no exact time. */
   readonly fillTimes?: boolean;
+  /** The time zone of the server. It gives the usual time of a meal. */
+  readonly timezone?: string;
 }
 
 interface ImportEntry {
@@ -498,7 +504,9 @@ function parseEatenAt(
   reasons: string[],
 ): string | null {
   const text = cell(row, columns, 'eaten_at').trim();
-  if (text === '') return null;
+  // A usual time in an export is not a known time, so it does not come back.
+  const assumed = cell(row, columns, 'time_assumed').trim() === 'true';
+  if (text === '' || assumed) return null;
   if (!eatenAtSchema.safeParse(text).success) {
     reasons.push('eaten_at must be an ISO 8601 time with an offset');
     return null;
@@ -618,10 +626,14 @@ function collectDayTotals(
 
 /**
  * Imports old food-history rows into `main.db` in one transaction. The import
- * leaves a row untouched when its `entry:` ID or `import_key` exists. With
- * `fillTimes`, the import writes the CSV time to an existing live row with a
- * null `eaten_at`. The report lists bad rows. Unless `skipBad` is set, the
- * import writes no row when any row is bad.
+ * leaves a row untouched when its `entry:` ID or `import_key` exists. A new
+ * row without a CSV time gets the usual time of its meal.
+ *
+ * With `fillTimes`, an existing live row with a usual time or no time gets the
+ * CSV time. Crumb keeps the old version.
+ *
+ * The report lists bad rows. Unless `skipBad` is set, the import writes no row
+ * when any row is bad.
  */
 export function importHistory(options: ImportHistoryOptions): ImportReport {
   let table: string[][];
@@ -661,12 +673,12 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
        id, food_day, eaten_at, meal, name, amount, unit, grams,
        kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
        micros_json, partial_json, food_key, source, exact_words, flags_json, import_key,
-       created_at, updated_at, deleted_at
+       created_at, updated_at, deleted_at, time_assumed
      ) VALUES (
        ?, ?, ?, ?, ?, ?, ?, ?,
        ?, ?, ?, ?, ?, ?, ?,
        ?, ?, ?, 'import', ?, ?, ?,
-       ?, ?, NULL
+       ?, ?, NULL, ?
      )`,
   );
   const selectById = options.db.prepare(
@@ -675,10 +687,15 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
   const selectByImportKey = options.db.prepare(
     'SELECT id FROM log_entries WHERE import_key = ?',
   );
-  const updateEatenAt = options.db.prepare(
-    `UPDATE log_entries
-     SET eaten_at = ?, updated_at = ?
-     WHERE id = ? AND deleted_at IS NULL AND eaten_at IS NULL`,
+  const selectFillable = options.db.prepare(
+    `SELECT id FROM log_entries
+     WHERE id = ? AND food_day = ? AND deleted_at IS NULL
+       AND (eaten_at IS NULL OR time_assumed = 1)`,
+  );
+  const rules = new ClockDayRules(
+    options.clock,
+    options.timezone ?? DEFAULT_SETTINGS.timezone,
+    new SqliteSettingsService(options.db, options.clock),
   );
 
   return options.db.transaction(() => {
@@ -696,8 +713,15 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
     };
     const fillTime = (entry: ImportEntry, existing: ExistingRow): void => {
       if (options.fillTimes !== true || entry.eatenAt === null) return;
-      const result = updateEatenAt.run(entry.eatenAt, now, existing.id);
-      if (result.changes > 0) timesFilled++;
+      // The user can move an entry. The time of the file is for the old day.
+      if (selectFillable.get(existing.id, entry.foodDay) === undefined) return;
+      writeEntry(options.db, {
+        table: 'log_entries',
+        id: existing.id,
+        set: {eaten_at: entry.eatenAt, time_assumed: 0},
+        now,
+      });
+      timesFilled++;
     };
     const blocked = badRows.length > 0 && options.skipBad !== true;
     if (blocked) {
@@ -715,7 +739,7 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
         insert.run(
           newId('entry'),
           entry.foodDay,
-          entry.eatenAt,
+          entry.eatenAt ?? rules.usualTime(entry.foodDay, entry.meal),
           entry.meal,
           entry.name,
           entry.amount,
@@ -736,6 +760,7 @@ export function importHistory(options: ImportHistoryOptions): ImportReport {
           entry.importKey,
           now,
           now,
+          entry.eatenAt === null ? 1 : 0,
         );
         added++;
       }

@@ -7,6 +7,7 @@ import {
   nameSchema,
   nutrientsInputSchema,
   nutrientsSchema,
+  repeatKeySchema,
   unitSchema,
 } from './common.ts';
 
@@ -95,7 +96,7 @@ export const recipeSchema = z.object({
   last_logged: z
     .string()
     .nullable()
-    .describe('Time last eaten, or the food day if there is no time.'),
+    .describe('Time last eaten, or the food day if the time is not known.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -154,6 +155,7 @@ export const saveRecipeInputSchema = z.object({
       'Your own ID, for an import. If a recipe has it, Crumb writes nothing and gives that recipe.',
     ),
   image_ids: imageIdsSchema.optional(),
+  repeat_key: repeatKeySchema.optional(),
 });
 
 /** Schema of: nutrient change. */
@@ -199,7 +201,7 @@ export const savedMealSchema = z.object({
   last_logged: z
     .string()
     .nullable()
-    .describe('Time last eaten, or the food day if there is no time.'),
+    .describe('Time last eaten, or the food day if the time is not known.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -215,6 +217,7 @@ export const saveMealInputSchema = z.object({
   items: z.array(ingredientInputSchema).min(1).max(50).optional(),
   notes: z.string().max(5000).nullable().optional(),
   image_ids: imageIdsSchema.optional(),
+  repeat_key: repeatKeySchema.optional(),
 });
 
 /** Type of: ingredient input. */

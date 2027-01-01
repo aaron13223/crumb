@@ -173,6 +173,7 @@ describe('image fields in outputs', () => {
     const own = {
       ...foodItem(),
       id: 'own:abc',
+      version: 1,
       replaces: null,
       source_url: null,
       images: [IMAGE_REF],
@@ -251,6 +252,10 @@ describe('image fields in outputs', () => {
       exact_words: null,
       flags: [],
       images: [IMAGE_REF],
+      logged_from: null,
+      log_group: null,
+      time_assumed: false,
+      version: 1,
       deleted: false,
       created_at: NOW,
       updated_at: NOW,

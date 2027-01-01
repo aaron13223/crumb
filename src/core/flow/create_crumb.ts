@@ -136,6 +136,11 @@ export function createCrumb(options: CreateCrumbOptions): Crumb {
     metrics,
     sources: new CatalogSourceService(catalog),
     settings: userSettings,
+    serverSettings: {
+      time_zone: settings.timezone,
+      glass_ml: settings.glassMl,
+      bottle_ml: settings.bottleMl,
+    },
     importIds,
     images,
     atomic: action => main.transaction(action)(),

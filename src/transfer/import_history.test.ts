@@ -277,7 +277,8 @@ describe('importHistory field mapping', () => {
     });
     expect(row.id).toMatch(/^entry:[a-z0-9]{10}$/);
     expect(row.food_day).toBe('2026-12-27');
-    expect(row.eaten_at).toBeNull();
+    // The usual lunch time, 13:30, is later than now.
+    expect(row.eaten_at).toBe('2026-12-27T13:05:00+05:30');
     expect(row.meal).toBe('lunch');
     expect(row.name).toBe('Dal\u00a0Tadka, Homemade');
     expect(row.amount).toBe(1.5);
@@ -596,7 +597,7 @@ describe('importHistory errors', () => {
 });
 
 describe('importHistory times and dedupe', () => {
-  it('reads eaten_at offsets and keeps a blank time null', () => {
+  it('reads eaten_at offsets and gives a blank time the usual time', () => {
     const db = memoryMain();
     const csv = csvOf([
       validRecord('time-1', {eaten_at: '2026-12-27T08:00:00+05:30'}),
@@ -609,7 +610,7 @@ describe('importHistory times and dedupe', () => {
     expect(report.bad_rows).toEqual([]);
     expect(savedRows(db).map(row => row.eaten_at)).toEqual([
       '2026-12-27T08:00:00+05:30',
-      null,
+      '2026-12-27T13:05:00+05:30',
       '2026-12-27T02:30:00Z',
       '2026-12-27T08:00:00.500-03:30',
     ]);
@@ -624,7 +625,7 @@ describe('importHistory times and dedupe', () => {
     const report = importHistory({db, csv, clock: new FixedClock()});
     expect(report.bad_rows).toEqual([]);
     expect(report.added).toBe(1);
-    expect(onlyRow(db).eaten_at).toBeNull();
+    expect(onlyRow(db).eaten_at).toBe('2026-12-27T13:05:00+05:30');
   });
 
   it('reports times without an offset and invalid times as bad rows', () => {
@@ -705,7 +706,7 @@ describe('importHistory times and dedupe', () => {
         .map(row => ({name: row.name, eaten_at: row.eaten_at}))
         .sort((left, right) => left.name.localeCompare(right.name));
       expect(importedTimes).toEqual(originalTimes);
-      expect(importedTimes.some(row => row.eaten_at === null)).toBe(true);
+      expect(importedTimes.every(row => row.eaten_at !== null)).toBe(true);
       expect(
         importedTimes.some(row => row.eaten_at === '2026-12-28T01:30:00Z'),
       ).toBe(true);
@@ -818,7 +819,23 @@ describe('importHistory times and dedupe', () => {
     });
   });
 
-  it('does not change times without fillTimes and fills only a null live time', () => {
+  it('does not fill the time of an entry on a different day', () => {
+    const db = memoryMain();
+    const clock = new FixedClock();
+    const csv = (eatenAt: string) =>
+      csvOf([validRecord('fill-moved', {eaten_at: eatenAt})]);
+    importHistory({db, csv: csv(''), clock});
+    db.exec("UPDATE log_entries SET food_day = '2026-12-20'");
+    const report = importHistory({
+      db,
+      csv: csv('2026-12-27T06:00:00+05:30'),
+      clock,
+      fillTimes: true,
+    });
+    expect(report).toMatchObject({already_there: 1, times_filled: 0});
+  });
+
+  it('does not change times without fillTimes and fills only a usual live time', () => {
     const db = memoryMain();
     importHistory({
       db,
@@ -891,6 +908,13 @@ describe('importHistory times and dedupe', () => {
       eaten_at: '2026-12-27T02:30:00-08:00',
       updated_at: fillClock.now().toISOString(),
     });
+    expect(
+      db
+        .prepare(
+          'SELECT version, time_assumed FROM log_entries WHERE import_key = ?',
+        )
+        .get('history:fill-null'),
+    ).toEqual({version: 2, time_assumed: 0});
     expect(savedRowByImportKey(db, 'history:fill-set')).toEqual(beforeSet);
     expect(savedRowByImportKey(db, 'history:fill-deleted')).toEqual(
       beforeDeleted,
@@ -916,5 +940,54 @@ describe('importHistory times and dedupe', () => {
     expect(report.already_there).toBe(1);
     expect(report.day_totals).toEqual([]);
     expect(savedRows(db)).toHaveLength(2);
+  });
+});
+
+describe('importHistory and the usual time', () => {
+  const marked = (db: Database.Database) =>
+    db.prepare('SELECT eaten_at, time_assumed, version FROM log_entries').get();
+
+  it('gives a new row without a time the usual time of the time zone', () => {
+    const db = memoryMain();
+    importHistory({
+      db,
+      csv: csvOf([validRecord('zone-1', {date: '2026-12-20'})]),
+      clock: new FixedClock(),
+      timezone: 'Europe/Berlin',
+    });
+    expect(marked(db)).toEqual({
+      eaten_at: '2026-12-20T13:30:00+01:00',
+      time_assumed: 1,
+      version: 1,
+    });
+  });
+
+  it('fills a usual time as a change that keeps the old version', () => {
+    const db = memoryMain();
+    const clock = new FixedClock();
+    importHistory({db, csv: csvOf([validRecord('mark-1')]), clock});
+    const csv = csvOf([
+      validRecord('mark-1', {eaten_at: '2026-12-27T09:15:00+05:30'}),
+    ]);
+    const first = importHistory({db, csv, clock, fillTimes: true});
+    expect(first.times_filled).toBe(1);
+    expect(marked(db)).toEqual({
+      eaten_at: '2026-12-27T09:15:00+05:30',
+      time_assumed: 0,
+      version: 2,
+    });
+    const old = db
+      .prepare('SELECT version, row_json FROM entry_versions')
+      .all() as {version: number; row_json: string}[];
+    expect(old.map(row => row.version)).toEqual([1]);
+    expect(JSON.parse(old[0]?.row_json ?? '{}')).toMatchObject({
+      eaten_at: '2026-12-27T13:05:00+05:30',
+      time_assumed: 1,
+    });
+
+    const before = snapshotTables(db);
+    const second = importHistory({db, csv, clock, fillTimes: true});
+    expect(second.times_filled).toBe(0);
+    expect(snapshotTables(db)).toEqual(before);
   });
 });

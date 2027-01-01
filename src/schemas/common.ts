@@ -67,8 +67,13 @@ export const repeatKeySchema = z
   .min(1)
   .max(200)
   .describe(
-    'Send the same key when you repeat a call. It is then done only once. Kept 24 hours.',
+    'A new unique key for each new action. Send the same key only to repeat that action.',
   );
+/** Schema of: the version that a client read. */
+export const versionInputSchema = z
+  .int()
+  .nonnegative()
+  .describe('The version that you read. An old one is an error.');
 
 const nutrientValue = z.number().nonnegative().nullable();
 

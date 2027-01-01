@@ -94,7 +94,8 @@ describe('logWater', () => {
     expect(addWater(app, 1, 'bottle').day.water_ml).toBe(1500);
     expect(addWater(app, 2, 'l', NEXT).entry).toMatchObject({
       food_day: NEXT,
-      eaten_at: null,
+      eaten_at: '2026-12-28T12:00:00+05:30',
+      time_assumed: true,
       ml: 2000,
     });
   });
@@ -124,7 +125,7 @@ describe('logWater', () => {
 });
 
 describe('copyEntries for single entries', () => {
-  it('copies a food entry to another day with blank time and kept values', () => {
+  it('copies a food entry to another day with the usual time and kept values', () => {
     const {app} = setupFlow();
     const source = logFood(app, 'demo:2', 'lunch').entries[0];
     const result = copy(app, {
@@ -134,7 +135,8 @@ describe('copyEntries for single entries', () => {
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]).toMatchObject({
       food_day: '2026-12-29',
-      eaten_at: null,
+      eaten_at: '2026-12-29T13:30:00+05:30',
+      time_assumed: true,
       meal: 'lunch',
       name: 'Dal Tadka',
       amount: 1,
@@ -186,7 +188,8 @@ describe('copyEntries for single entries', () => {
     expect(copied.entries).toEqual([]);
     expect(copied.water[0]).toMatchObject({
       food_day: '2026-12-29',
-      eaten_at: null,
+      eaten_at: '2026-12-29T12:00:00+05:30',
+      time_assumed: true,
       ml: 250,
     });
     expect(copied.day.water_ml).toBe(250);
@@ -235,7 +238,10 @@ describe('copyEntries for a meal or whole day', () => {
     });
     expect(result.entries).toHaveLength(1);
     expect(result.entries[0]?.name).toBe('Dal');
-    expect(result.entries[0]?.eaten_at).toBeNull();
+    expect(result.entries[0]).toMatchObject({
+      eaten_at: '2026-12-28T08:00:00+05:30',
+      time_assumed: true,
+    });
     expect(result.water).toEqual([]);
   });
 
@@ -251,7 +257,7 @@ describe('copyEntries for a meal or whole day', () => {
     });
   });
 
-  it('copies a full day to today at noon and makes later times null', () => {
+  it('copies a full day to today at noon and makes later times now', () => {
     const {app} = setupFlow('2026-12-27T12:00:00+05:30');
     logFood(app, 'demo:1', 'breakfast', PAST, '2026-12-26T08:00:00+05:30');
     logFood(app, 'demo:2', 'lunch', PAST, '2026-12-26T12:00:00+05:30');
@@ -261,9 +267,10 @@ describe('copyEntries for a meal or whole day', () => {
     expect(result.entries.map(entry => entry.eaten_at)).toEqual([
       '2026-12-27T08:00:00+05:30',
       '2026-12-27T12:00:00+05:30',
-      null,
+      '2026-12-27T12:00:00+05:30',
     ]);
-    expect(result.water[0]?.eaten_at).toBeNull();
+    expect(result.water[0]?.eaten_at).toBe('2026-12-27T12:00:00+05:30');
+    expect(result.entries.every(entry => !entry.time_assumed)).toBe(true);
     expect(result.day.food_day).toBe(DAY);
   });
 
@@ -285,7 +292,7 @@ describe('copyEntries for a meal or whole day', () => {
     expect(result.day.food_day).toBe(PAST);
   });
 
-  it('copies a full day to a future day and makes known times null', () => {
+  it('copies a full day to a future day and keeps each clock time', () => {
     const {app} = setupFlow();
     logFood(app, 'demo:1', 'breakfast', PAST, '2026-12-26T08:00:00+05:30');
     logFood(app, 'demo:2', 'lunch', PAST);
@@ -297,9 +304,19 @@ describe('copyEntries for a meal or whole day', () => {
       include_water: true,
     });
     expect(result.entries).toHaveLength(2);
-    expect(result.entries.every(entry => entry.eaten_at === null)).toBe(true);
-    expect(result.water).toHaveLength(2);
-    expect(result.water.every(entry => entry.eaten_at === null)).toBe(true);
+    // The entries without a sent time have the usual time and the mark.
+    expect(
+      result.entries.map(entry => [entry.eaten_at, entry.time_assumed]),
+    ).toEqual([
+      ['2026-12-28T08:00:00+05:30', false],
+      ['2026-12-28T13:30:00+05:30', true],
+    ]);
+    expect(
+      result.water.map(entry => [entry.eaten_at, entry.time_assumed]),
+    ).toEqual([
+      ['2026-12-28T09:00:00+05:30', false],
+      ['2026-12-28T12:00:00+05:30', true],
+    ]);
   });
 
   it('keeps an explicit eaten_at for each food and moves the water', () => {
@@ -321,7 +338,7 @@ describe('copyEntries for a meal or whole day', () => {
     );
     expect(result.water.map(entry => entry.eaten_at)).toEqual([
       '2026-12-27T09:00:00+05:30',
-      null,
+      '2026-12-27T13:05:00+05:30',
     ]);
   });
 

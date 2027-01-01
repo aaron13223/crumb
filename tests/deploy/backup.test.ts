@@ -73,7 +73,7 @@ describe('backup', () => {
           throw new Error('main.db is missing from manifest.');
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(7);
+        expect(info.user_version).toBe(8);
         expect(info.tables).toEqual(expectedTableCounts(copy));
         expect(info.tables['log_entries']).toBe(2);
         expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
@@ -113,7 +113,7 @@ describe('backup', () => {
           throw new Error(`Missing manifest entry ${name}.`);
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(name === 'main.db' ? 7 : 1);
+        expect(info.user_version).toBe(name === 'main.db' ? 8 : 1);
         expect(info.tables).toEqual(expectedTableCounts(copy));
       }
       expect(manifest.databases['restaurants.db']?.tables['menu_items']).toBe(

@@ -229,7 +229,7 @@ describe('transfer command', () => {
     expect(countRows(path.join(dataDir, 'main.db'), 'log_entries')).toBe(1);
   });
 
-  it('fills a null time with --fill-times and rolls back on --dry-run', () => {
+  it('fills a usual time with --fill-times and rolls back on --dry-run', () => {
     const work = makeWorkDir();
     const dataDir = path.join(work, 'data');
     const csvFile = path.join(work, 'times.csv');
@@ -257,7 +257,8 @@ describe('transfer command', () => {
     expect(initial.status).toBe(0);
     const dbFile = path.join(dataDir, 'main.db');
     const before = savedTime(dbFile, 'history:rec-fill-1');
-    expect(before.eaten_at).toBeNull();
+    // The default time zone is Asia/Kolkata.
+    expect(before.eaten_at).toBe('2026-12-27T13:30:00+05:30');
 
     fs.writeFileSync(
       csvFile,
@@ -493,5 +494,36 @@ describe('transfer command', () => {
     ]);
     expect(result.status).toBe(1);
     expect(String(result.stderr)).toContain('error:');
+  });
+});
+
+describe('the history command and entries without a time', () => {
+  it('gives them the usual time, but not in a dry run', () => {
+    const work = makeWorkDir();
+    const dataDir = path.join(work, 'data');
+    const csvFile = path.join(work, 'empty.csv');
+    fs.writeFileSync(csvFile, historyCsv([]), 'utf8');
+    fs.mkdirSync(dataDir);
+    const dbFile = path.join(dataDir, 'main.db');
+    const db = openDatabase(dbFile, 'main');
+    db.exec(
+      `INSERT INTO water_entries (id, food_day, ml, created_at, updated_at)
+       VALUES ('water:blank', '2026-12-20', 250, '', '')`,
+    );
+    db.close();
+    const saved = () => {
+      const open = openDatabase(dbFile, 'main');
+      try {
+        return open.prepare('SELECT eaten_at FROM water_entries').pluck().get();
+      } finally {
+        open.close();
+      }
+    };
+    const env = {...envWith(dataDir), CRUMB_TIMEZONE: 'Europe/Berlin'};
+
+    expect(runCommand(env, ['history', csvFile, '--dry-run']).status).toBe(0);
+    expect(saved()).toBeNull();
+    expect(runCommand(env, ['history', csvFile]).status).toBe(0);
+    expect(saved()).toBe('2026-12-20T12:00:00+01:00');
   });
 });

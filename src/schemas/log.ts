@@ -12,12 +12,17 @@ import {
   nutrientsSchema,
   repeatKeySchema,
   unitSchema,
+  versionInputSchema,
 } from './common.ts';
 import {foodCandidateSchema} from './foods.ts';
 import {ingredientInputSchema, nutritionSumSchema} from './recipes.ts';
 
 /** `entry:<id>` for food and `water:<id>` for water. */
 export const logIdSchema = z.string().regex(/^(entry|water):[a-z0-9]+$/);
+
+const timeAssumedSchema = z
+  .boolean()
+  .describe('True = eaten_at is the usual time of the meal, not a known time.');
 
 /** Schema of: log entry. */
 export const logEntrySchema = z.object({
@@ -37,6 +42,15 @@ export const logEntrySchema = z.object({
   exact_words: z.string().nullable(),
   flags: z.array(z.string()),
   images: z.array(imageRefSchema),
+  logged_from: foodKeySchema
+    .nullable()
+    .describe('The saved meal that this entry came from.'),
+  log_group: z
+    .string()
+    .nullable()
+    .describe('The same for all entries of one logged item.'),
+  time_assumed: timeAssumedSchema,
+  version: z.int(),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -49,6 +63,8 @@ export const waterEntrySchema = z.object({
   eaten_at: z.string().nullable(),
   ml: z.number(),
   exact_words: z.string().nullable(),
+  time_assumed: timeAssumedSchema,
+  version: z.int(),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -123,6 +139,9 @@ export const daySummarySchema = z.object({
   water_ml: z.number().nullable().describe('null = no water logged.'),
   goals: z.array(goalSchema).describe('The goals of this day.'),
   status: dayStatusSchema.nullable().describe('null = not stated.'),
+  status_version: z
+    .int()
+    .describe('Send it as version in set_day. 0 = no status was ever stored.'),
 });
 
 /** One meal subtotal of a food day. */
@@ -130,7 +149,10 @@ export const mealSubtotalSchema = z.object({
   meal: mealSchema,
   entry_count: z.int(),
   total: nutritionSumSchema,
-  first_eaten_at: z.string().nullable(),
+  first_eaten_at: z
+    .string()
+    .nullable()
+    .describe('The first known time. null = no time is known.'),
   last_eaten_at: z.string().nullable(),
 });
 
@@ -164,6 +186,12 @@ const whenShape = {
   meal: mealSchema.optional(),
 };
 
+const estimateSchema = z
+  .boolean()
+  .describe(
+    'True = the values are an estimate. It wins over the mark of the food.',
+  );
+
 const scaleToKcalSchema = z.number().positive().max(100_000);
 
 /** The fields of a log item, before the check for the food. */
@@ -186,6 +214,7 @@ export const logItemShape = {
     .describe(
       'The kcal that the user stated. With food_key or words: Crumb calculates the amount and scales all nutrients. Do not send amount, grams or nutrients. unit is optional.',
     ),
+  estimate: estimateSchema.optional(),
   changes: logChangesSchema
     .optional()
     .describe('Only for a recipe or saved meal: changes for this log.'),
@@ -287,6 +316,15 @@ export const updateEntryInputSchema = z.object({
     .optional()
     .describe('With food_key: remember this food for the words of the entry.'),
   image_ids: imageIdsSchema.optional(),
+  estimate: estimateSchema.optional(),
+  to_version: z
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Go back to this old version. Only id, version and repeat_key can go with it.',
+    ),
+  version: versionInputSchema.optional(),
   repeat_key: repeatKeySchema.optional(),
 });
 
@@ -337,12 +375,17 @@ export const setDayInputSchema = z.object({
     .describe(
       'fast: no food. incomplete: food is missing from the log. null clears.',
     ),
+  version: versionInputSchema
+    .optional()
+    .describe('The status_version of the day that you read.'),
+  repeat_key: repeatKeySchema.optional(),
 });
 
 /** Schema of: set day output. */
 export const setDayOutputSchema = z.object({
   food_day: foodDaySchema,
   status: dayStatusSchema.nullable().describe('The status that applies now.'),
+  version: z.int().describe('The new version of the status.'),
   entry_count: z.int(),
 });
 

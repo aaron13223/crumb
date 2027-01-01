@@ -25,6 +25,8 @@ Self-hosted food log for one user: food search, log, water, recipes, goals and i
 - Node 26 runs the TypeScript directly. Import with the `.ts` ending. Do not use enums, parameter properties or a build step.
 - `null` means "not known". Never turn it into 0.
 - better-sqlite3 is synchronous, so core functions are too. Several writes go in one transaction.
+- Change a food or water entry only with `writeEntry` (`src/core/log/entry_writes.ts`). It keeps the old version.
+- A new output field also goes into the stored answers of the repeat keys (`CONTRIBUTING.md`).
 - Throw `CrumbError` for a mistake that the client can correct. The message says how.
 - Google TypeScript style: file names in snake_case, a JSDoc comment on each export, `private` and not `#`. No default export, no `any`, no `!`.
 - Tests are next to the code (`x.test.ts`) and use invented data.

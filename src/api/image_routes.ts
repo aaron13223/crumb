@@ -1,12 +1,14 @@
 /** @fileoverview REST routes for images. */
+import {createHash} from 'node:crypto';
 import {createRoute, type OpenAPIHono} from '@hono/zod-openapi';
 import {bodyLimit} from 'hono/body-limit';
 import type {MiddlewareHandler} from 'hono';
 import {z, type ZodType} from 'zod';
 import type {Crumb} from '../core/contracts/crumb.ts';
 import {CrumbError} from '../core/contracts/errors.ts';
-import type {ImageFiles} from '../core/contracts/images.ts';
+import type {ImageFiles, ImageRepeat} from '../core/contracts/images.ts';
 import {cleanUpImages} from '../images/cleanup.ts';
+import {repeatKeySchema} from '../schemas/common.ts';
 import {
   imageIdSchema,
   imageSchema,
@@ -23,8 +25,10 @@ import {
   okResponse,
   runApi,
   useInputErrors,
+  withRepeatKey,
   writeGuard,
 } from './http_helpers.ts';
+import {versionQuerySchema} from './schemas.ts';
 
 const IMAGE_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const UPLOAD_LIMIT = 10 * 1024 * 1024;
@@ -59,6 +63,16 @@ function logCleanupError(error: unknown): void {
 
 function startCleanup(crumb: Crumb, files: ImageFiles, now: Date): void {
   void cleanUpImages({crumb, files, now}).catch(logCleanupError);
+}
+
+/** Removes files that no row uses. A failure does not change the answer. */
+async function removeUnused(files: ImageFiles, id: string): Promise<void> {
+  try {
+    await files.remove(id);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Could not remove unused image files: ${message}`);
+  }
 }
 
 /** Mounts the image routes and adds them to the OpenAPI document. */
@@ -121,6 +135,7 @@ export function mountImageRoutes(
     summary: 'Add an image',
     middleware: [writeGuard, imageBodyGuard, uploadBodyLimit],
     request: {
+      headers: z.object({'idempotency-key': repeatKeySchema.optional()}),
       body: {required: true, content: imageBodyContent},
     },
     responses: {
@@ -141,6 +156,22 @@ export function mountImageRoutes(
         ),
       );
     }
+    const key = c.req.valid('header')['idempotency-key'];
+    let repeat: ImageRepeat | undefined;
+    if (key !== undefined) {
+      repeat = {
+        repeat_key: key,
+        content_hash: createHash('sha256').update(bytes).digest('hex'),
+      };
+      // A repeat does not convert the image again. addImage checks the key
+      // one more time, because an equal upload can run at the same time.
+      try {
+        const earlier = options.crumb.repeatImage(repeat);
+        if (earlier !== null) return c.json(earlier, 200);
+      } catch (error) {
+        return crumbErrorResponse(c, error);
+      }
+    }
     let saved: {id: string; width: number; height: number; bytes: number};
     try {
       saved = await options.files.save(bytes);
@@ -148,32 +179,29 @@ export function mountImageRoutes(
       if (error instanceof CrumbError) return crumbErrorResponse(c, error);
       throw error;
     }
+    let imageRow: Image;
     try {
-      const imageRow = options.crumb.addImage({
-        id: saved.id,
-        width: saved.width,
-        height: saved.height,
-        bytes: saved.bytes,
-        caption: null,
-      });
+      imageRow = options.crumb.addImage(
+        {
+          id: saved.id,
+          width: saved.width,
+          height: saved.height,
+          bytes: saved.bytes,
+          caption: null,
+        },
+        repeat,
+      );
+    } catch (error) {
+      await removeUnused(options.files, saved.id);
+      return crumbErrorResponse(c, error);
+    }
+    if (imageRow.id !== saved.id) {
+      await removeUnused(options.files, saved.id);
+    } else {
       // The new row has the time of the clock that cleanup must use.
       startCleanup(options.crumb, options.files, new Date(imageRow.created_at));
-      return c.json(imageRow, 200);
-    } catch (error) {
-      try {
-        await options.files.remove(saved.id);
-      } catch (removeError) {
-        const message =
-          removeError instanceof Error
-            ? removeError.message
-            : String(removeError);
-        console.error(
-          `Could not remove image files after a row error: ${message}`,
-        );
-      }
-      if (error instanceof CrumbError) return crumbErrorResponse(c, error);
-      throw error;
     }
+    return c.json(imageRow, 200);
   });
 
   const getImageRoute = createRoute({
@@ -261,28 +289,36 @@ export function mountImageRoutes(
     path: '/api/images/{id}',
     summary: 'Delete an image',
     middleware: [writeGuard],
-    request: {params: imageIdParam},
+    request: {params: imageIdParam, query: versionQuerySchema},
     responses: {
       200: okResponse(remove, 'The image is deleted.'),
       ...writeErrors,
     },
   });
-  app.openapi(deleteImageRoute, c =>
-    runApi(c, () => options.crumb.deleteItem({id: c.req.valid('param').id})),
-  );
+  app.openapi(deleteImageRoute, c => {
+    const input = withRepeatKey(c, {
+      ...c.req.valid('query'),
+      id: c.req.valid('param').id,
+    });
+    return runApi(c, () => options.crumb.deleteItem(input));
+  });
 
   const restoreImageRoute = createRoute({
     method: 'post',
     path: '/api/images/{id}/restore',
     summary: 'Restore an image',
     middleware: [writeGuard],
-    request: {params: imageIdParam},
+    request: {params: imageIdParam, query: versionQuerySchema},
     responses: {
       200: okResponse(remove, 'The image is restored.'),
       ...writeErrors,
     },
   });
-  app.openapi(restoreImageRoute, c =>
-    runApi(c, () => options.crumb.restoreItem({id: c.req.valid('param').id})),
-  );
+  app.openapi(restoreImageRoute, c => {
+    const input = withRepeatKey(c, {
+      ...c.req.valid('query'),
+      id: c.req.valid('param').id,
+    });
+    return runApi(c, () => options.crumb.restoreItem(input));
+  });
 }

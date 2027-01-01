@@ -427,8 +427,8 @@ function seedMain(): Database.Database {
      VALUES ('token:one', 'phone', 'write', 'TOKEN_SECRET_HASH_VALUE', ?)`,
   ).run(NOW);
   db.prepare(
-    `INSERT INTO repeat_keys (key, request_hash, answer_json, created_at)
-     VALUES ('REPEAT_KEY_SECRET', 'hash', '{}', ?)`,
+    `INSERT INTO repeat_keys (key, call, request_hash, answer_json, created_at)
+     VALUES ('REPEAT_KEY_SECRET', 'log_food', 'hash', '{}', ?)`,
   ).run(NOW);
   return db;
 }
@@ -589,6 +589,7 @@ describe('exportAll', () => {
       'id',
       'eaten_at',
       'partial',
+      'time_assumed',
     ]);
     expect(food.rows.map(row => row['name'])).toEqual([
       'Dal Tadka',
@@ -683,6 +684,7 @@ describe('exportAll', () => {
     expect(Object.keys(crumb).sort()).toEqual([
       'day_status',
       'entries',
+      'entry_versions',
       'goals',
       'image_links',
       'images',
@@ -1057,8 +1059,8 @@ describe('exportAll', () => {
       fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
     ) as Record<string, unknown>;
     expect(crumb['day_status']).toEqual([
-      {food_day: '2026-12-23', status: 'complete', updated_at: NOW},
-      {food_day: '2026-12-27', status: 'fast', updated_at: NOW},
+      {food_day: '2026-12-23', status: 'complete', version: 1, updated_at: NOW},
+      {food_day: '2026-12-27', status: 'fast', version: 1, updated_at: NOW},
     ]);
     const goals = crumb['goals'] as Record<string, unknown>[];
     expect(goals.find(goal => goal['metric'] === 'fat_g')).toEqual({
@@ -1328,5 +1330,131 @@ describe('exportAll images', () => {
     const result = exportAll({main: db, dir: out});
     expect(result).toEqual({imagesWritten: 0, imagesMissing: 0});
     expect(fs.existsSync(path.join(out, 'images'))).toBe(false);
+  });
+});
+
+describe('exportAll with versions', () => {
+  /** A day with one changed entry, one changed water entry and two statuses. */
+  function changed() {
+    const context = setupFlow();
+    const {app} = context;
+    app.addImage({
+      id: 'image:testimage1',
+      width: 10,
+      height: 20,
+      bytes: 30,
+      caption: null,
+    });
+    const food = app.saveFood({
+      name: 'Test Laddoo',
+      basis: 'per_serving',
+      nutrients: {kcal: 95},
+    });
+    const logged = app.logFood(
+      logFoodInputSchema.parse({
+        items: [{food_key: food.food_key, image_ids: ['image:testimage1']}],
+      }),
+    );
+    const entry = logged.entries[0];
+    if (entry === undefined) throw new Error('No entry.');
+    app.updateEntry({id: entry.id, amount: 2, image_ids: []});
+    const water = app.logWater({amount: 250, unit: 'ml'}).entry;
+    app.updateEntry({id: water.id, amount: 300, unit: 'ml'});
+    app.setDay({food_day: '2026-12-26', status: 'incomplete'});
+    app.setDay({food_day: '2026-12-25', status: 'incomplete'});
+    app.setDay({food_day: '2026-12-25', status: null});
+    return {...context, food, entry, water};
+  }
+
+  it('writes versions, old versions and cleared statuses', () => {
+    const {main, food, entry, water} = changed();
+    const dir = makeDir();
+    exportAll({main, dir});
+    const data = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as Record<string, Record<string, unknown>[]>;
+
+    expect(data['entries']?.[0]).toMatchObject({
+      version: 2,
+      time_assumed: false,
+    });
+    expect(data['water']?.[0]).toMatchObject({
+      version: 2,
+      time_assumed: false,
+    });
+    expect(data['own_foods']?.[0]).toMatchObject({
+      id: food.food_key,
+      version: 1,
+    });
+    expect(data['day_status']).toEqual([
+      expect.objectContaining({
+        food_day: '2026-12-25',
+        status: null,
+        version: 2,
+      }),
+      expect.objectContaining({
+        food_day: '2026-12-26',
+        status: 'incomplete',
+        version: 1,
+      }),
+    ]);
+    const versions = data['entry_versions'] ?? [];
+    expect(versions.map(item => item['entry_id'])).toEqual([
+      entry.id,
+      water.id,
+    ]);
+    expect(versions[0]).toMatchObject({
+      version: 1,
+      image_ids: ['image:testimage1'],
+      entry: {id: entry.id, amount: entry.amount, version: 1, deleted: false},
+    });
+    expect(versions[1]).toMatchObject({
+      version: 1,
+      image_ids: [],
+      entry: {id: water.id, ml: 250, version: 1, time_assumed: false},
+    });
+    // An old version has the same fields as a present entry.
+    for (const [index, list] of [data['entries'], data['water']].entries()) {
+      expect(Object.keys(versions[index]?.['entry'] as object)).toEqual(
+        Object.keys(list?.[0] ?? {}),
+      );
+    }
+    // The settings of the server are not data of the user.
+    expect(Object.keys(data['settings'] as object)).toEqual([
+      'meal_times',
+      'day_start',
+    ]);
+  });
+
+  it('does not show a cleared status in daily.csv', () => {
+    const {main} = changed();
+    const dir = makeDir();
+    exportAll({main, dir});
+    const rows = readCsv(fs.readFileSync(path.join(dir, 'daily.csv'), 'utf8'));
+    expect(rows.map(row => [row[0], row.at(-1)])).toEqual([
+      ['food_day', 'status'],
+      ['2026-12-26', 'incomplete'],
+      ['2026-12-27', ''],
+    ]);
+  });
+
+  it('does not turn a usual time into a known time after a new import', () => {
+    const {main, clock} = changed();
+    const usual = '2026-12-27T11:11:00+05:30';
+    main
+      .prepare('UPDATE log_entries SET eaten_at = ?, time_assumed = 1')
+      .run(usual);
+    const dir = makeDir();
+    exportAll({main, dir});
+    const csv = fs.readFileSync(path.join(dir, 'food.csv'), 'utf8');
+    const [header, row] = readCsv(csv);
+    expect([header?.at(-1), row?.at(-1)]).toEqual(['time_assumed', 'true']);
+
+    const copy = memoryMain();
+    expect(importHistory({db: copy, csv, clock}).added).toBe(1);
+    expect(
+      copy.prepare('SELECT eaten_at FROM log_entries').pluck().get(),
+    ).not.toBe(usual);
+    copy.close();
   });
 });

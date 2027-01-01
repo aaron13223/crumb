@@ -355,3 +355,75 @@ describe('SqliteImageService expiration', () => {
     expect(() => service.purge([])).not.toThrow();
   });
 });
+
+describe('SqliteImageService upload keys and old versions', () => {
+  function addKey(
+    db: ReturnType<typeof memoryMain>,
+    key: string,
+    call: string,
+    imageId: string,
+  ): void {
+    db.prepare(
+      `INSERT INTO repeat_keys (key, call, request_hash, answer_json, created_at)
+       VALUES (?, ?, 'hash', ?, ?)`,
+    ).run(key, call, JSON.stringify({id: imageId}), NOW.toISOString());
+  }
+
+  function addOldVersion(
+    db: ReturnType<typeof memoryMain>,
+    imageId: string,
+  ): void {
+    db.prepare(
+      `INSERT INTO entry_versions (entry_id, version, row_json, created_at)
+       VALUES ('entry:old0000001', 1, '{}', ?)`,
+    ).run(NOW.toISOString());
+    db.prepare(
+      `INSERT INTO entry_version_images (entry_id, version, image_id, position)
+       VALUES ('entry:old0000001', 1, ?, 0)`,
+    ).run(imageId);
+  }
+
+  it('purges the upload key of a removed image only', () => {
+    const {db, service} = setup();
+    service.add(newImage('image:gone000001'));
+    service.add(newImage('image:stays00001'));
+    addKey(db, 'gone', 'add_image', 'image:gone000001');
+    addKey(db, 'stays', 'add_image', 'image:stays00001');
+    addKey(db, 'other', 'log_food', 'image:gone000001');
+
+    service.purge(['image:gone000001']);
+    const keys = db.prepare('SELECT key FROM repeat_keys ORDER BY key');
+    expect(keys.pluck().all()).toEqual(['other', 'stays']);
+  });
+
+  it('keeps an image of an old version, but not a deleted one after 30 days', () => {
+    const {db, clock, service} = setup();
+    service.add(newImage('image:old0000001'));
+    addOldVersion(db, 'image:old0000001');
+    expect(service.expired(new Date(NOW.getTime() + 40 * DAY))).toEqual([]);
+
+    clock.set(NOW.toISOString());
+    service.remove('image:old0000001');
+    const after = new Date(NOW.getTime() + 31 * DAY);
+    expect(service.expired(after)).toEqual(['image:old0000001']);
+    service.purge(service.expired(after));
+    const rows = db.prepare('SELECT image_id FROM entry_version_images');
+    expect(rows.pluck().all()).toEqual(['image:old0000001']);
+  });
+
+  it('starts the 24 hours again for a kept image, not for a deleted one', () => {
+    const {clock, service} = setup();
+    service.add(newImage('image:kept000001'));
+    service.add(newImage('image:gone000001'));
+    service.remove('image:gone000001');
+    clock.set(new Date(NOW.getTime() + 2 * DAY).toISOString());
+
+    service.keep('image:kept000001');
+    service.keep('image:gone000001');
+    expect(service.expired(new Date(NOW.getTime() + 2 * DAY))).toEqual([]);
+    expect(service.get('image:gone000001').updated_at).toBe(NOW.toISOString());
+    expect(service.expired(new Date(NOW.getTime() + 4 * DAY))).toEqual([
+      'image:kept000001',
+    ]);
+  });
+});

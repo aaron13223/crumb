@@ -9,8 +9,10 @@ import {
   nameSchema,
   nutrientsInputSchema,
   nutrientsSchema,
+  repeatKeySchema,
   servingWeightSchema,
   unitSchema,
+  versionInputSchema,
 } from './common.ts';
 
 /** One food of any kind, in the same shape for every source. */
@@ -85,7 +87,7 @@ export const pastFoodSchema = z.object({
   times_logged: z.int(),
   last_logged: z
     .string()
-    .describe('Time last eaten, or the food day if there is no time.'),
+    .describe('Time last eaten, or the food day if the time is not known.'),
   amount: z.number().nullable(),
   unit: z.string().nullable(),
   grams: z.number().nullable(),
@@ -135,11 +137,14 @@ export const saveFoodInputSchema = z.object({
   source_url: z.url().nullable().optional(),
   source_note: z.string().max(1000).nullable().optional(),
   image_ids: imageIdsSchema.optional(),
+  version: versionInputSchema.optional(),
+  repeat_key: repeatKeySchema.optional(),
 });
 
 /** Schema of: own food. */
 export const ownFoodSchema = foodItemSchema.extend({
   id: foodKeySchema,
+  version: z.int(),
   replaces: catalogKeySchema
     .nullable()
     .describe('Catalog food that this own food replaces.'),
@@ -149,7 +154,7 @@ export const ownFoodSchema = foodItemSchema.extend({
   last_logged: z
     .string()
     .nullable()
-    .describe('Time last eaten, or the food day if there is no time.'),
+    .describe('Time last eaten, or the food day if the time is not known.'),
   deleted: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),

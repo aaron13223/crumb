@@ -37,13 +37,13 @@ describe('SqliteRepeatKeys.run', () => {
     const db = memoryMain();
     const repeat = new SqliteRepeatKeys(db, new FixedClock());
     let calls = 0;
-    expect(repeat.run(undefined, {a: 1}, () => ++calls)).toBe(1);
-    expect(repeat.run(undefined, {a: 1}, () => ++calls)).toBe(2);
+    expect(repeat.run('log_food', undefined, {a: 1}, () => ++calls)).toBe(1);
+    expect(repeat.run('log_food', undefined, {a: 1}, () => ++calls)).toBe(2);
     expect(() =>
-      repeat.run(undefined, {a: 1}, () => {
+      repeat.run('log_food', undefined, {a: 1}, () => {
         db.prepare(
-          `INSERT INTO repeat_keys (key, request_hash, answer_json, created_at)
-           VALUES ('inside', 'x', '{}', '2026-12-27T00:00:00.000Z')`,
+          `INSERT INTO repeat_keys (key, call, request_hash, answer_json, created_at)
+           VALUES ('inside', 'log_food', 'x', '{}', '2026-12-27T00:00:00.000Z')`,
         ).run();
         throw new Error('boom');
       }),
@@ -57,12 +57,17 @@ describe('SqliteRepeatKeys.run', () => {
     const db = memoryMain();
     const repeat = new SqliteRepeatKeys(db, new FixedClock());
     let calls = 0;
-    const first = repeat.run('k1', {b: 2, a: {y: 1, x: 2}}, () => ({
+    const first = repeat.run('log_food', 'k1', {b: 2, a: {y: 1, x: 2}}, () => ({
       answer: ++calls,
     }));
-    const second = repeat.run('k1', {a: {x: 2, y: 1}, b: 2}, () => ({
-      answer: ++calls,
-    }));
+    const second = repeat.run(
+      'log_food',
+      'k1',
+      {a: {x: 2, y: 1}, b: 2},
+      () => ({
+        answer: ++calls,
+      }),
+    );
     expect(first).toEqual({answer: 1});
     expect(second).toEqual({answer: 1});
     expect(calls).toBe(1);
@@ -75,44 +80,40 @@ describe('SqliteRepeatKeys.run', () => {
   it('throws repeat_conflict for the same key with other content', () => {
     const repeat = new SqliteRepeatKeys(memoryMain(), new FixedClock());
     let calls = 0;
-    repeat.run('k1', {a: 1}, () => ++calls);
-    expect(codeOf(() => repeat.run('k1', {a: 2}, () => ++calls))).toBe(
-      'repeat_conflict',
-    );
+    repeat.run('log_food', 'k1', {a: 1}, () => ++calls);
+    expect(
+      codeOf(() => repeat.run('log_food', 'k1', {a: 2}, () => ++calls)),
+    ).toBe('repeat_conflict');
     expect(calls).toBe(1);
   });
 
-  it('keeps a key for 24 hours and frees and deletes it after that', () => {
+  it('throws repeat_conflict for the same key in a different call', () => {
+    const repeat = new SqliteRepeatKeys(memoryMain(), new FixedClock());
+    let calls = 0;
+    repeat.run('delete_item', 'k1', {id: 'entry:a'}, () => ++calls);
+    expect(
+      codeOf(() =>
+        repeat.run('restore_item', 'k1', {id: 'entry:a'}, () => ++calls),
+      ),
+    ).toBe('repeat_conflict');
+    expect(calls).toBe(1);
+  });
+
+  it('keeps a key without a time limit, also when other keys are used', () => {
     const db = memoryMain();
     const clock = new FixedClock();
     const repeat = new SqliteRepeatKeys(db, clock);
     let calls = 0;
-    expect(repeat.run('k1', {a: 1}, () => ++calls)).toBe(1);
-
-    clock.set('2026-12-28T13:04:00+05:30');
-    expect(repeat.run('k1', {a: 1}, () => ++calls)).toBe(1);
-    expect(calls).toBe(1);
-
-    clock.set('2026-12-28T13:05:00+05:30');
-    expect(repeat.run('k1', {a: 2}, () => ++calls)).toBe(2);
+    repeat.run('log_food', 'old', {a: 1}, () => ++calls);
+    clock.set('2027-12-27T13:05:00+05:30');
+    repeat.run('log_food', 'new', {a: 2}, () => ++calls);
+    expect(repeat.run('log_food', 'old', {a: 1}, () => ++calls)).toBe(1);
     expect(calls).toBe(2);
-    expect(db.prepare('SELECT count(*) FROM repeat_keys').pluck().get()).toBe(
-      1,
-    );
-  });
-
-  it('deletes expired keys when another key is used', () => {
-    const db = memoryMain();
-    const clock = new FixedClock();
-    const repeat = new SqliteRepeatKeys(db, clock);
-    repeat.run('old', {a: 1}, () => 1);
-    clock.set('2026-12-28T13:06:00+05:30');
-    repeat.run('new', {a: 2}, () => 2);
     const keys = db
       .prepare('SELECT key FROM repeat_keys ORDER BY key')
       .pluck()
       .all();
-    expect(keys).toEqual(['new']);
+    expect(keys).toEqual(['new', 'old']);
   });
 
   it('rolls back writes made by an action that throws, including nested transactions', () => {
@@ -121,7 +122,7 @@ describe('SqliteRepeatKeys.run', () => {
     const repeat = new SqliteRepeatKeys(db, clock);
     const log = new SqliteLogService(db, clock);
     expect(() =>
-      repeat.run('k1', {a: 1}, () => {
+      repeat.run('log_food', 'k1', {a: 1}, () => {
         log.add([sampleEntry()]);
         throw new Error('after write');
       }),
@@ -134,30 +135,14 @@ describe('SqliteRepeatKeys.run', () => {
     );
   });
 
-  it('deletes an expired key even when the new action throws', () => {
-    const db = memoryMain();
-    const clock = new FixedClock();
-    const repeat = new SqliteRepeatKeys(db, clock);
-    repeat.run('k1', {a: 1}, () => 1);
-    clock.set('2026-12-28T13:06:00+05:30');
-    expect(() =>
-      repeat.run('k1', {a: 2}, () => {
-        throw new Error('failed');
-      }),
-    ).toThrow('failed');
-    expect(db.prepare('SELECT count(*) FROM repeat_keys').pluck().get()).toBe(
-      0,
-    );
-  });
-
   it('rolls back direct writes with no key when the action throws', () => {
     const db = memoryMain();
     const repeat = new SqliteRepeatKeys(db, new FixedClock());
     expect(() =>
-      repeat.run(undefined, {a: 1}, () => {
+      repeat.run('log_food', undefined, {a: 1}, () => {
         db.prepare(
-          `INSERT INTO repeat_keys (key, request_hash, answer_json, created_at)
-           VALUES ('inside', 'x', '{}', '2026-12-27T00:00:00.000Z')`,
+          `INSERT INTO repeat_keys (key, call, request_hash, answer_json, created_at)
+           VALUES ('inside', 'log_food', 'x', '{}', '2026-12-27T00:00:00.000Z')`,
         ).run();
         throw new Error('rollback');
       }),

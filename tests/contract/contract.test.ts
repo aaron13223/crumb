@@ -22,7 +22,7 @@ import {
   saveRecipeOutputSchema,
 } from '../../src/schemas/recipes.ts';
 import {menuItemSchema} from '../../src/schemas/restaurants.ts';
-import {settingsSchema} from '../../src/schemas/settings.ts';
+import {settingsOutputSchema} from '../../src/schemas/settings.ts';
 import {DEFAULT_USER_SETTINGS} from '../../src/core/contracts/settings.ts';
 import {startCrumb, TRANSPORTS} from './clients.ts';
 
@@ -293,12 +293,25 @@ describe.each(TRANSPORTS)('Crumb over %s', transport => {
   });
 
   it('shows and saves the settings, and refuses a repeated start time', async () => {
-    const settings = await ok(settingsSchema, 'save_settings', {});
-    expect(settings).toEqual(DEFAULT_USER_SETTINGS);
-    const saved = await ok(settingsSchema, 'save_settings', {
+    const server = {
+      time_zone: 'Asia/Kolkata',
+      glass_ml: 250,
+      bottle_ml: 1000,
+    };
+    const settings = await ok(settingsOutputSchema, 'save_settings', {});
+    expect(settings).toEqual({...DEFAULT_USER_SETTINGS, ...server});
+    const saved = await ok(settingsOutputSchema, 'save_settings', {
       day_start: '04:00',
     });
-    expect(saved).toEqual({...DEFAULT_USER_SETTINGS, day_start: '04:00'});
+    expect(saved).toEqual({...settings, day_start: '04:00'});
+    // A client cannot change the values of the server.
+    for (const [key, value] of Object.entries(server)) {
+      const refused = await crumb.write.call('save_settings', {[key]: value});
+      expect([key, refused.ok]).toEqual([key, false]);
+      expect(refused.error).toContain(
+        transport === 'REST' ? 'invalid_input' : key,
+      );
+    }
     const answer = await crumb.write.call('save_settings', {
       meal_times: [
         {time: '08:00', meal: 'breakfast'},
@@ -307,11 +320,11 @@ describe.each(TRANSPORTS)('Crumb over %s', transport => {
     });
     expect(answer.ok).toBe(false);
     expect(answer.error).toContain('invalid_input');
-    expect(await ok(settingsSchema, 'save_settings', {})).toEqual(saved);
+    expect(await ok(settingsOutputSchema, 'save_settings', {})).toEqual(saved);
   });
 
   it('puts a snack at 01:30 on the day before when the food day starts at 04:00', async () => {
-    await ok(settingsSchema, 'save_settings', {day_start: '04:00'});
+    await ok(settingsOutputSchema, 'save_settings', {day_start: '04:00'});
     const food = {name: 'Test Toast', nutrients: {kcal: 100}};
     const logged = await ok(logFoodOutputSchema, 'log_food', {
       items: [

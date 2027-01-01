@@ -5,6 +5,7 @@ import type {ZodType} from 'zod';
 import {requireWrite} from '../auth/scope.ts';
 import type {TokenInfo} from '../core/contracts/access.ts';
 import {CrumbError, ERROR_STATUS} from '../core/contracts/errors.ts';
+import {repeatKeySchema} from '../schemas/common.ts';
 import type {AppEnv} from '../server/app.ts';
 
 interface ErrorBody {
@@ -57,6 +58,31 @@ export function runApi<T extends object>(
     return crumbErrorResponse(c, error);
   }
 }
+
+/** Puts the Idempotency-Key header in `repeat_key`. A body value wins. */
+export function withRepeatKey<T extends object>(
+  c: Context<AppEnv>,
+  input: T & {repeat_key?: string | undefined},
+): T & {repeat_key?: string | undefined} {
+  const header = c.req.header('idempotency-key');
+  if (input.repeat_key !== undefined || header === undefined) return input;
+  return {...input, repeat_key: header};
+}
+
+/** Refuses an Idempotency-Key header that is empty or too long. */
+export const repeatKeyGuard: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const header = c.req.header('idempotency-key');
+  if (header !== undefined && !repeatKeySchema.safeParse(header).success) {
+    return c.json(
+      errorBody(
+        'invalid_input',
+        'Send an Idempotency-Key header with 1 to 200 characters, or remove it.',
+      ),
+      400,
+    );
+  }
+  await next();
+};
 
 /** Refuses a token without write scope. */
 export const writeGuard: MiddlewareHandler<AppEnv> = async (c, next) => {

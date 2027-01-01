@@ -10,7 +10,7 @@ import type {
   ImportLogOutput,
 } from '../../schemas/import_log.ts';
 import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
-import type {NewImage} from './images.ts';
+import type {ImageRepeat, NewImage} from './images.ts';
 import type {Image, UpdateImageInput} from '../../schemas/images.ts';
 import type {
   DeleteItemInput,
@@ -42,7 +42,10 @@ import type {
   SaveRecipeOutput,
 } from '../../schemas/recipes.ts';
 import type {MenuItem, SaveMenuItemInput} from '../../schemas/restaurants.ts';
-import type {SaveSettingsInput, UserSettings} from '../../schemas/settings.ts';
+import type {
+  SaveSettingsInput,
+  SettingsOutput,
+} from '../../schemas/settings.ts';
 import type {ListSourcesOutput} from '../../schemas/sources.ts';
 
 /**
@@ -67,12 +70,18 @@ export interface Crumb {
   getGoals(): SetGoalOutput;
   setDay(input: SetDayInput): SetDayOutput;
   getMetrics(input: GetMetricsInput): GetMetricsOutput;
-  getSettings(): UserSettings;
-  saveSettings(input: SaveSettingsInput): UserSettings;
+  getSettings(): SettingsOutput;
+  saveSettings(input: SaveSettingsInput): SettingsOutput;
   deleteItem(input: DeleteItemInput): RemoveOutput;
   restoreItem(input: RestoreItemInput): RemoveOutput;
   listSources(): ListSourcesOutput;
-  addImage(image: NewImage): Image;
+  /**
+   * With a used repeat key it adds no row, and gives the present row of the
+   * first upload. Its ID is then not `image.id`.
+   */
+  addImage(image: NewImage, repeat?: ImageRepeat): Image;
+  /** The image of an earlier upload with this key, or null for a new key. */
+  repeatImage(repeat: ImageRepeat): Image | null;
   getImage(id: string): Image;
   updateImage(input: UpdateImageInput): Image;
   expiredImages(now: Date): string[];

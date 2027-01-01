@@ -10,6 +10,13 @@ export interface NewImage {
   readonly caption: string | null;
 }
 
+/** The repeat key of one upload. */
+export interface ImageRepeat {
+  readonly repeat_key: string;
+  /** SHA-256 hash of the uploaded bytes. The same key for other bytes is a conflict. */
+  readonly content_hash: string;
+}
+
 /** Rows and links of images. Synchronous. It does not touch files. */
 export interface ImageService {
   /** Adds one image row. */
@@ -24,13 +31,28 @@ export interface ImageService {
   restore(id: string): boolean;
   /** Replaces the full list of a target. Throws `not_found` or `deleted` for a bad image that is not already linked. */
   setLinks(targetId: string, imageIds: readonly string[]): void;
+  /**
+   * Replaces the full list of a target with an old list. Links also a deleted
+   * image, which stays hidden. Leaves out an image that is gone. Returns the
+   * IDs of both kinds.
+   */
+  relink(
+    targetId: string,
+    imageIds: readonly string[],
+  ): {deleted: string[]; gone: string[]};
   /** Links of each target in order, without deleted images. A target with no image has an empty list. */
   forTargets(targetIds: readonly string[]): Map<string, ImageRef[]>;
   /** Copies the links of one target to another target. */
   copyLinks(fromId: string, toId: string): void;
-  /** IDs that cleanup must remove at `now`: no link and older than 24 hours, or deleted more than 30 days ago. */
+  /** Starts the 24 hours of an image again. It does not change a deleted image. */
+  keep(id: string): void;
+  /**
+   * IDs that cleanup must remove at `now`. These are images with no use and no
+   * change for 24 hours, and images that were deleted more than 30 days ago.
+   * A link and an old version of an entry are each a use.
+   */
   expired(now: Date): string[];
-  /** Deletes rows and links. The caller deletes the files after this. */
+  /** Deletes rows, links and upload keys. The caller deletes the files after this. */
   purge(ids: readonly string[]): void;
   /** Every image ID that has a row, also a deleted one. */
   ids(): string[];

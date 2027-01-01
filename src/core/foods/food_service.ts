@@ -12,6 +12,7 @@ import type {
 import type {FoodService, ListQuery, Page} from '../contracts/items.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
+import {checkVersion} from '../db/versions.ts';
 import {SqliteUsage} from '../history/usage.ts';
 import {
   nutrientsFromJson,
@@ -34,6 +35,7 @@ interface OwnFoodRow {
   readonly source_note: string | null;
   readonly replaces: string | null;
   readonly flags_json: string;
+  readonly version: number;
   readonly created_at: string;
   readonly updated_at: string;
   readonly deleted_at: string | null;
@@ -56,7 +58,7 @@ interface CopySource {
 const SELECT_OWN_FOOD = `
   SELECT id, name, aliases_json, brand, basis, serving_grams, nutrients_json,
          serving_weights_json, estimate, source_url, source_note, replaces,
-         flags_json, created_at, updated_at, deleted_at
+         flags_json, version, created_at, updated_at, deleted_at
   FROM own_foods
 `;
 
@@ -128,6 +130,7 @@ function rowToOwnFood(row: OwnFoodRow): OwnFood {
     flags: uniqueStrings(parseStrings(row.flags_json)),
     source_note: row.source_note,
     id: row.id,
+    version: row.version,
     replaces: row.replaces,
     source_url: row.source_url,
     images: [],
@@ -233,7 +236,7 @@ export class SqliteFoodService implements FoodService {
     return this.usage.page(matching, query, 'food_key');
   }
 
-  remove(id: string): boolean {
+  remove(id: string, version?: number): boolean {
     requireOwnId(id, 'id');
     return this.db.transaction(() => {
       const row = this.getRow(id);
@@ -241,17 +244,18 @@ export class SqliteFoodService implements FoodService {
         throw new CrumbError('not_found', `Own food ${id} was not found.`);
       }
       if (row.deleted_at !== null) return false;
+      checkVersion(`Own food ${id}`, row.version, version);
       const now = this.now();
       this.db
         .prepare(
-          'UPDATE own_foods SET deleted_at = ?, updated_at = ? WHERE id = ?',
+          'UPDATE own_foods SET deleted_at = ?, version = version + 1, updated_at = ? WHERE id = ?',
         )
         .run(now, now, id);
       return true;
     })();
   }
 
-  restore(id: string): boolean {
+  restore(id: string, version?: number): boolean {
     requireOwnId(id, 'id');
     return this.db.transaction(() => {
       const row = this.getRow(id);
@@ -259,6 +263,7 @@ export class SqliteFoodService implements FoodService {
         throw new CrumbError('not_found', `Own food ${id} was not found.`);
       }
       if (row.deleted_at === null) return false;
+      checkVersion(`Own food ${id}`, row.version, version);
       if (row.replaces !== null) {
         const owner = this.deps.replacements.ownKeyFor(row.replaces);
         if (owner !== null && owner !== id) {
@@ -269,7 +274,7 @@ export class SqliteFoodService implements FoodService {
       this.writeWithReplacesGuard(row.replaces, id, () => {
         this.db
           .prepare(
-            'UPDATE own_foods SET deleted_at = NULL, updated_at = ? WHERE id = ?',
+            'UPDATE own_foods SET deleted_at = NULL, version = version + 1, updated_at = ? WHERE id = ?',
           )
           .run(now, id);
       });
@@ -303,6 +308,12 @@ export class SqliteFoodService implements FoodService {
       );
     }
     if (input.id !== undefined) return this.edit(input, input.id);
+    if (input.version !== undefined) {
+      throw new CrumbError(
+        'invalid_input',
+        'A new own food has no version. Remove version, or send the id of the food to edit.',
+      );
+    }
     if (input.copy_from !== undefined) return this.copy(input, input.copy_from);
     return this.create(input);
   }
@@ -365,6 +376,7 @@ export class SqliteFoodService implements FoodService {
         `Own food "${row.name}" is deleted. Restore it before editing.`,
       );
     }
+    checkVersion(`Own food ${id}`, row.version, input.version);
     const old = rowToOwnFood(row);
     const name = input.name === undefined ? old.name : input.name;
     requireName(name, 'An own food name cannot be empty.');
@@ -381,7 +393,7 @@ export class SqliteFoodService implements FoodService {
            SET name = ?, aliases_json = ?, brand = ?, basis = ?,
                serving_grams = ?, nutrients_json = ?, serving_weights_json = ?,
                estimate = ?, source_url = ?, source_note = ?, replaces = ?,
-               flags_json = ?, updated_at = ?
+               flags_json = ?, version = version + 1, updated_at = ?
            WHERE id = ?`,
         )
         .run(
