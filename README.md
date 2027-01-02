@@ -15,7 +15,7 @@ An AI agent or an app is the client. The client reads the message of the user, a
 - **Stated kcal.** If you know only the kcal of a food, Crumb calculates the amount and all other nutrients.
 - **Household units.** Crumb knows units such as katori, cup, piece and tablespoon.
 - **Safe repeats.** A client can send the same call again with a `repeat_key`, also days later. Crumb does the work only one time.
-- **Safe changes.** Entries and saved items have versions. If a call sends the version, it cannot remove a newer change, and you can go back to an old version of an entry.
+- **Safe changes.** Entries and saved items have versions. If a call sends the version, it cannot remove a newer change. You can go back to an old version of an entry, or copy it.
 - **History that does not change.** A log entry is a copy. A new catalog or a changed recipe does not change an old day.
 - **Two interfaces, one core.** The REST API and the 18 MCP tools use the same code. Only the REST API can upload images and add many old entries in one call.
 - **Your day.** You set the meal times and the start of the food day. A snack at 01:30 can be part of the day before.

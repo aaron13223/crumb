@@ -63,6 +63,7 @@ export const getMetricsInputSchema = z.object({
 
 const days = z.int().nonnegative();
 const value = z.number().nullable();
+const firstDay = foodDaySchema.nullable();
 
 /**
  * The results of one stored goal in the period. A minimum or maximum has `met`
@@ -151,6 +152,9 @@ export const foodBreakdownSchema = z.object({
 export const getMetricsOutputSchema = z.object({
   from: foodDaySchema,
   to: foodDaySchema,
+  log_start: z
+    .object({food: firstDay, water: firstDay})
+    .describe('First day with an entry, in the whole log.'),
   days: z.object({
     in_period: days,
     counted: days.describe('Days that count for the nutrients.'),

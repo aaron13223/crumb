@@ -17,6 +17,7 @@ import {CrumbError} from '../contracts/errors.ts';
 import type {DayRules, GoalService} from '../contracts/log.ts';
 import type {MetricsService} from '../contracts/metrics.ts';
 import {addDays, dayCount, eachDay, FIRST_DAY} from '../day/calendar.ts';
+import type {EntryTable} from '../log/entry_writes.ts';
 import {LOG_SELECT, toLogEntry} from '../log/log_rows.ts';
 import type {LogRow} from '../log/log_rows.ts';
 import {nutrientDays} from './coverage.ts';
@@ -277,6 +278,10 @@ export class SqliteMetricsService implements MetricsService {
     }
     return {
       ...period,
+      log_start: {
+        food: this.firstDay('log_entries'),
+        water: this.firstDay('water_entries'),
+      },
       days: {
         in_period: length,
         counted: selection.food_days.length,
@@ -292,6 +297,18 @@ export class SqliteMetricsService implements MetricsService {
           : groupsOf(groupBy, selection, names, valuesOf),
       foods,
     };
+  }
+
+  /** The first day with an entry that is not deleted. It uses the day index. */
+  private firstDay(table: EntryTable): string | null {
+    const day = this.db
+      .prepare(
+        `SELECT food_day FROM ${table} WHERE deleted_at IS NULL
+         ORDER BY food_day LIMIT 1`,
+      )
+      .pluck()
+      .get() as string | undefined;
+    return day ?? null;
   }
 
   /** The data of each day that has food, water or a status. */

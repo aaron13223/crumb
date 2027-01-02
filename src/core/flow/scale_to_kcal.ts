@@ -4,7 +4,7 @@ import type {FoodItem, Portion} from '../../schemas/foods.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {LearnedNames, PortionService} from '../contracts/food_lookup.ts';
 import {scaleNutrients} from '../nutrition/nutrients.ts';
-import {unknownUnitError} from './food_entries.ts';
+import {unknownUnitError} from '../portions/unknown_unit.ts';
 
 /** A food or an entry, scaled to a stated kcal. */
 export interface ScaledFood {

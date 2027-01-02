@@ -64,6 +64,9 @@ export interface DayRules {
   moveTime(eatenAt: string, fromDay: string, toDay: string): string;
 }
 
+/** The call that made an entry: its repeat key and the position in it. */
+export type MadeBy = NonNullable<LogEntry['made_by']>;
+
 /** A finished entry, ready to be written. */
 export interface NewLogEntry {
   readonly food_day: string;
@@ -82,22 +85,20 @@ export interface NewLogEntry {
   readonly flags: readonly string[];
   readonly logged_from?: string | null;
   readonly log_group?: string | null;
+  /** Default: null. No change of the entry changes it. */
+  readonly made_by?: MadeBy | null;
 }
 
 /** Fields of an entry that can change. Absent = stays the same. */
 export type LogEntryPatch = Partial<
-  Omit<NewLogEntry, 'logged_from' | 'log_group'>
+  Omit<NewLogEntry, 'logged_from' | 'log_group' | 'made_by'>
 >;
 
-/** What to copy. See `copyEntriesInputSchema`. */
-export interface CopyLogRequest {
-  readonly entry_id?: string;
-  readonly from_day?: string;
-  readonly from_meal?: Meal;
-  readonly to_day: string;
-  readonly to_meal?: Meal;
-  /** Gives the time of each copy. */
-  readonly time_of: (source: StoredTime, toMeal: Meal) => EntryTime;
+/** One exact version of a food entry, with its image IDs. */
+export interface LogVersion {
+  readonly entry: LogEntry;
+  /** In order. An image can be deleted or gone now. */
+  readonly image_ids: readonly string[];
 }
 
 /** The food log. */
@@ -119,8 +120,11 @@ export interface LogService {
    * present version and `not_found` for a version that does not exist.
    */
   goBack(id: string, toVersion: number, version?: number): readonly string[];
-  /** Copies stored values under new IDs. Skips deleted entries. */
-  copy(request: CopyLogRequest): LogEntry[];
+  /**
+   * Reads one exact version, present or old, to copy it. Throws `not_found`,
+   * then `deleted` if the entry was deleted in that version.
+   */
+  readVersion(id: string, version: number): LogVersion;
   /**
    * Returns false when it was already deleted, also with an old `version`.
    * Throws `version_conflict`.
@@ -175,6 +179,8 @@ export interface NewWaterEntry {
   readonly time_assumed?: boolean;
   readonly ml: number;
   readonly exact_words: string | null;
+  /** The same rules as `NewLogEntry.made_by`. */
+  readonly made_by?: MadeBy | null;
 }
 
 /** The water log. */
@@ -188,19 +194,13 @@ export interface WaterService {
   /** The same rules as `LogService.update`. */
   update(
     id: string,
-    patch: Partial<NewWaterEntry>,
+    patch: Partial<Omit<NewWaterEntry, 'made_by'>>,
     version?: number,
   ): WaterEntry;
   /** The same rules as `LogService.goBack`. Water has no images. */
   goBack(id: string, toVersion: number, version?: number): readonly string[];
-  /** Copies the water of a day. */
-  copyDay(
-    fromDay: string,
-    toDay: string,
-    timeOf: (source: StoredTime) => EntryTime,
-  ): WaterEntry[];
-  /** Copies one entry. */
-  copy(id: string, toDay: string, time: EntryTime): WaterEntry;
+  /** The same rules as `LogService.readVersion`. */
+  readVersion(id: string, version: number): WaterEntry;
   /** The same rules as `LogService.remove`. */
   remove(id: string, version?: number): boolean;
   /** The same rules as `LogService.restore`. */

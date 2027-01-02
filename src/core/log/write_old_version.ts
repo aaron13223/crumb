@@ -2,7 +2,11 @@
 import type Database from 'better-sqlite3';
 import {CrumbError} from '../contracts/errors.ts';
 import {checkVersion} from '../db/versions.ts';
-import {readOldEntry, writeEntry} from './entry_writes.ts';
+import {
+  missingVersionError,
+  readEntryVersion,
+  writeEntry,
+} from './entry_writes.ts';
 import type {ColumnValues, EntryTable} from './entry_writes.ts';
 
 const NUTRIENT_COLUMNS = [
@@ -18,8 +22,9 @@ const NUTRIENT_COLUMNS = [
 ] as const;
 
 /**
- * The columns that going back restores. All other columns keep their present
- * value.
+ * The columns that going back restores, and that a copy takes. All other columns
+ * keep their present value. The `made_by` columns are not here, because they
+ * say which call made the entry, and no change makes it again.
  */
 export const CONTENT_COLUMNS: Readonly<Record<EntryTable, readonly string[]>> =
   {
@@ -61,19 +66,6 @@ export interface OldVersionRequest {
   readonly now: string;
 }
 
-function missingVersionError(request: OldVersionRequest): CrumbError {
-  const {label, id, present, toVersion} = request;
-  const advice =
-    present === 1
-      ? 'It has no old version.'
-      : `Send a to_version from 1 to ${present - 1}.`;
-  return new CrumbError(
-    'not_found',
-    `${label} ${id} has no version ${toVersion}. It is at version ${present}. ${advice} ` +
-      'Changes made before the update to 0.10.0 have no old version.',
-  );
-}
-
 /**
  * Checks the version, then the old version, and writes the old content as a new
  * change. The caller first makes sure that the entry exists and is not deleted.
@@ -93,14 +85,16 @@ export function writeOldVersion(
         `${label} ${id} is already at version ${present}. Send an older to_version.`,
       );
     }
-    const old = readOldEntry(db, id, toVersion);
-    if (old === null) throw missingVersionError(request);
-    // A column from a later migration is not in an old row. It stays.
+    const old = readEntryVersion(db, table, id, toVersion);
+    if (old === null) {
+      const advice =
+        present === 1
+          ? 'It has no old version.'
+          : `Send a to_version from 1 to ${present - 1}.`;
+      throw missingVersionError(table, id, toVersion, present, advice);
+    }
     const set: ColumnValues = Object.fromEntries(
-      CONTENT_COLUMNS[table].flatMap(column => {
-        const value = old.row[column];
-        return value === undefined ? [] : [[column, value]];
-      }),
+      CONTENT_COLUMNS[table].map(column => [column, old.row[column] ?? null]),
     );
     writeEntry(db, {table, id, set, version, now});
     return old.image_ids;

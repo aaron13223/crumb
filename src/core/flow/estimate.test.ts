@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 import {saveFoodInputSchema} from '../../schemas/foods.ts';
 import {importLogInputSchema} from '../../schemas/import_log.ts';
+import {getItemInputSchema} from '../../schemas/items.ts';
 import {logFoodInputSchema, updateEntryInputSchema} from '../../schemas/log.ts';
 import type {LogEntry} from '../../schemas/log.ts';
 import {
@@ -105,6 +106,196 @@ describe('estimate in logFood', () => {
   });
 });
 
+describe('name and estimate of a line', () => {
+  function meal(flow: FlowTestContext, items: unknown[]) {
+    return flow.app.saveMeal(
+      saveMealInputSchema.parse({name: 'Invented plate', items}),
+    );
+  }
+
+  function recipe(flow: FlowTestContext, data: Record<string, unknown>) {
+    return flow.app.saveRecipe(saveRecipeInputSchema.parse(data)).recipe;
+  }
+
+  function pot(flow: FlowTestContext, estimate: boolean) {
+    return recipe(flow, {
+      name: 'Invented pot',
+      ingredients: [
+        {food_key: 'demo:2', amount: 1, unit: 'katori'},
+        {name: 'Invented spice', nutrients: {kcal: 10}, estimate},
+      ],
+      servings: 2,
+    });
+  }
+
+  function read(flow: FlowTestContext, data: Record<string, unknown>) {
+    return flow.app.getItem(getItemInputSchema.parse(data));
+  }
+
+  const PLAIN = {food_key: 'demo:5', amount: 2, unit: 'piece'};
+
+  it('saves, reads and logs the name and the mark of a linked line', () => {
+    const flow = setupFlow();
+    const saved = meal(flow, [
+      {food_key: 'demo:2', name: 'Invented dal', estimate: true},
+      PLAIN,
+    ]);
+    const [stored] = read(flow, {id: saved.id}).saved_meals ?? [];
+    expect(stored?.items[0]).toMatchObject({
+      food_key: 'demo:2',
+      name: 'Invented dal',
+      estimate: true,
+    });
+    expect(stored?.items[1]?.estimate).toBe(false);
+    const entries = log(flow, {food_key: saved.id});
+    expect(entries[0]?.name).toBe('Invented dal');
+    expect(entries.map(isEstimate)).toEqual([true, false]);
+  });
+
+  it('takes the name and the mark of the food when they are not sent', () => {
+    const flow = setupFlow();
+    const guess = guessFood(flow);
+    const saved = meal(flow, [
+      {food_key: guess},
+      {food_key: guess, estimate: false},
+      {name: 'Invented spice'},
+    ]);
+    expect(saved.items[0]?.name).toBe('Invented bar');
+    expect(saved.items.map(line => line.estimate)).toEqual([
+      true,
+      false,
+      false,
+    ]);
+  });
+
+  it('keeps or replaces the name and the mark in an edit', () => {
+    const flow = setupFlow();
+    const guess = guessFood(flow);
+    let saved = meal(flow, [{...PLAIN, name: 'Invented bread'}]);
+    const id = saved.items[0]?.id;
+    const edit = (line: Record<string, unknown>) => {
+      saved = flow.app.saveMeal(
+        saveMealInputSchema.parse({
+          id: saved.id,
+          version: saved.version,
+          items: [{id, ...line}],
+        }),
+      );
+      return saved.items[0];
+    };
+    expect(edit({estimate: true})).toMatchObject({
+      name: 'Invented bread',
+      estimate: true,
+    });
+    expect(edit({amount: 3})?.estimate).toBe(true);
+    const plain = edit({food_key: 'demo:2'});
+    expect(plain?.name).not.toBe('Invented bread');
+    expect(plain?.estimate).toBe(false);
+    expect(edit({food_key: guess, name: 'Invented snack'})).toMatchObject({
+      name: 'Invented snack',
+      estimate: true,
+    });
+  });
+
+  it('keeps the mark in copies and scaled lines', () => {
+    const flow = setupFlow();
+    const source = pot(flow, true);
+    const copy = recipe(flow, {copy_from: source.id, scale: {factor: 2}});
+    expect(copy.ingredients.map(line => line.estimate)).toEqual([false, true]);
+    const [view] =
+      read(flow, {id: source.id, scale: {factor: 3}}).recipes ?? [];
+    expect(view?.ingredients.map(line => line.estimate)).toEqual([false, true]);
+    const saved = meal(flow, [{...PLAIN, estimate: true}]);
+    const mealCopy = flow.app.saveMeal(
+      saveMealInputSchema.parse({copy_from: saved.id}),
+    );
+    expect(mealCopy.items[0]?.estimate).toBe(true);
+    expect(isEstimate(log(flow, {food_key: saved.id, amount: 2})[0])).toBe(
+      true,
+    );
+  });
+
+  it('takes the mark of the food in a refresh, and saves it', () => {
+    const flow = setupFlow();
+    const saved = recipe(flow, {
+      name: 'Invented pot',
+      ingredients: [
+        {food_key: 'demo:2', estimate: true},
+        {name: 'Invented spice', estimate: true},
+      ],
+    });
+    const result = flow.app.saveRecipe(
+      saveRecipeInputSchema.parse({
+        id: saved.id,
+        version: saved.version,
+        refresh_nutrients: true,
+      }),
+    );
+    // Only the mark of the first line changes, so no value is in the list.
+    expect(result.changes).toEqual([]);
+    const [stored] = read(flow, {id: saved.id}).recipes ?? [];
+    const marks = stored?.ingredients.map(line => line.estimate);
+    expect(marks).toEqual([false, true]);
+  });
+
+  it('marks a recipe entry from the lines after the changes', () => {
+    const flow = setupFlow();
+    const marked = pot(flow, true);
+    const spice = marked.ingredients[1]?.id;
+    const item = {food_key: marked.id};
+    expect(isEstimate(log(flow, item)[0])).toBe(true);
+    const removed = {...item, changes: {remove: [spice]}};
+    expect(isEstimate(log(flow, removed)[0])).toBe(false);
+    const cleared = {...item, changes: {set: [{id: spice, estimate: false}]}};
+    expect(isEstimate(log(flow, cleared)[0])).toBe(false);
+    const added = {
+      ...removed,
+      changes: {...removed.changes, add: [{name: 'Salt', estimate: true}]},
+    };
+    expect(isEstimate(log(flow, added)[0])).toBe(true);
+    expect(isEstimate(log(flow, {...item, estimate: false})[0])).toBe(false);
+  });
+
+  it('passes the mark on through recipes and other ways to log', () => {
+    const flow = setupFlow();
+    const inner = pot(flow, true);
+    const middle = recipe(flow, {
+      name: 'Invented middle',
+      ingredients: [{food_key: inner.id, amount: 1, unit: 'serving'}],
+      servings: 1,
+    });
+    const outer = recipe(flow, {
+      name: 'Invented outer',
+      ingredients: [{food_key: middle.id, amount: 1, unit: 'serving'}],
+      servings: 1,
+    });
+    expect(outer.ingredients[0]?.estimate).toBe(true);
+    expect(isEstimate(log(flow, {food_key: outer.id})[0])).toBe(true);
+    const scaled = {food_key: outer.id, scale_to_kcal: 100};
+    expect(isEstimate(log(flow, scaled)[0])).toBe(true);
+    const id = log(flow, {food_key: 'demo:2'})[0]?.id;
+    expect(isEstimate(update(flow, {id, food_key: outer.id}).entry)).toBe(true);
+  });
+
+  it('marks one entry that is a full saved meal', () => {
+    const flow = setupFlow();
+    const saved = meal(flow, [{...PLAIN, estimate: true}]);
+    const id = log(flow, {food_key: 'demo:2'})[0]?.id;
+    expect(isEstimate(update(flow, {id, food_key: saved.id}).entry)).toBe(true);
+  });
+
+  it('logs an own recipe or meal with an estimated line by its words', () => {
+    const flow = setupFlow();
+    pot(flow, true);
+    meal(flow, [{...PLAIN, estimate: true}]);
+    for (const words of ['Invented pot', 'Invented plate']) {
+      const entries = log(flow, {words});
+      expect(entries).toHaveLength(1);
+      expect(isEstimate(entries[0])).toBe(true);
+    }
+  });
+});
+
 describe('estimate in updateEntry', () => {
   it('sets and removes the mark when sent alone', () => {
     const flow = setupFlow();
@@ -155,7 +346,7 @@ describe('estimate in updateEntry', () => {
     ).toBe(false);
   });
 
-  it('lets a new food decide when only its grams scale the entry', () => {
+  it('lets a new food decide when the user states its kcal', () => {
     const flow = setupFlow();
     const noWeight = flow.app.saveFood(
       saveFoodInputSchema.parse({
@@ -166,7 +357,19 @@ describe('estimate in updateEntry', () => {
     ).food_key;
     const id =
       log(flow, {food_key: 'demo:2', grams: 100, estimate: true})[0]?.id ?? '';
-    const result = update(flow, {id, food_key: noWeight, grams: 200});
+    const refused = crumbError(() =>
+      update(flow, {id, food_key: noWeight, grams: 200}),
+    );
+    expect(refused?.code).toBe('unknown_unit');
+    const result = update(flow, {
+      id,
+      food_key: noWeight,
+      grams: 200,
+      nutrients: {kcal: 40},
+    });
+    expect(result.entry?.grams).toBe(200);
+    // The values of the old food do not stay.
+    expect(result.entry?.nutrients).toMatchObject({kcal: 40, protein_g: null});
     expect(isEstimate(result.entry)).toBe(false);
   });
 

@@ -9,6 +9,8 @@ import type {GetMetricsInput, GetMetricsOutput} from '../../schemas/metrics.ts';
  * - Without `nutrients`, it uses `NUTRIENT_KEYS`, `water_ml` and each metric
  *   with a goal in the period.
  * - It reads the goals one time.
+ * - `log_start` is the first day of the whole log with an entry that is not
+ *   deleted, for food and for water. The period does not change it.
  * - With `group_by`, `nutrients` is empty. Each group has only `mean` and
  *   `days_used`. With more than 62 groups, the error names week and month.
  * - `group_by` food takes exactly one nutrient, not water. `compare` does not

@@ -28,6 +28,7 @@ import {listTextMatches, matchItems} from '../text/match.ts';
 import {
   IngredientLines,
   cloneIngredient,
+  hasEstimate,
   ingredientFromRow,
   scaleIngredient,
 } from '../recipes/ingredient_lines.ts';
@@ -392,7 +393,7 @@ export class SqliteSavedMealService implements SavedMealService {
       serving_grams: null,
       nutrients: meal.total.nutrients,
       serving_weights: [],
-      estimate: false,
+      estimate: hasEstimate(meal.items),
       flags,
       source_note: meal.notes,
     };
@@ -432,8 +433,8 @@ export class SqliteSavedMealService implements SavedMealService {
     const insert = this.db.prepare(
       `INSERT INTO ingredient_lines
         (id, recipe_id, meal_id, position, food_key, name, amount, unit, grams,
-         state, note, group_name, nutrients_json)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         state, note, group_name, nutrients_json, estimate)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     items.forEach((item, position) => {
       insert.run(
@@ -449,6 +450,7 @@ export class SqliteSavedMealService implements SavedMealService {
         item.note,
         item.group,
         JSON.stringify(item.nutrients),
+        item.estimate ? 1 : 0,
       );
     });
   }
@@ -457,7 +459,7 @@ export class SqliteSavedMealService implements SavedMealService {
     const rows = this.db
       .prepare(
         `SELECT id, food_key, name, amount, unit, grams, state, note, group_name,
-                nutrients_json
+                nutrients_json, estimate
          FROM ingredient_lines
          WHERE meal_id = ?
          ORDER BY position ASC`,

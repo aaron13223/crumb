@@ -1,19 +1,18 @@
 /** @fileoverview SQLite food log entries. */
 import type Database from 'better-sqlite3';
-import type {Meal} from '../../schemas/common.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {
-  CopyLogRequest,
-  EntryTime,
   LogEntryPatch,
   LogService,
+  LogVersion,
   NewLogEntry,
 } from '../contracts/log.ts';
 import type {LogEntry} from '../../schemas/log.ts';
 import type {Clock} from '../contracts/platform.ts';
 import {newId} from '../db/ids.ts';
-import {writeEntry} from './entry_writes.ts';
+import {readCopySource, writeEntry} from './entry_writes.ts';
 import type {ColumnValues} from './entry_writes.ts';
+import {madeByValues} from './made_by.ts';
 import {writeOldVersion} from './write_old_version.ts';
 import {LOG_SELECT, compareLogRows, toLogEntry} from './log_rows.ts';
 import type {LogRow} from './log_rows.ts';
@@ -24,8 +23,9 @@ const INSERT_SQL = `
     id, food_day, eaten_at, meal, name, amount, unit, grams,
     kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
     micros_json, food_key, source, exact_words, flags_json, logged_from,
-    log_group, created_at, updated_at, partial_json, time_assumed
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    log_group, created_at, updated_at, partial_json, time_assumed, made_by_key,
+    made_by_item
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `;
 
 /** Food log entries stored in `main.db`. */
@@ -71,6 +71,7 @@ export class SqliteLogService implements LogService {
           now,
           JSON.stringify(entry.nutrients.partial ?? []),
           entry.time_assumed === true ? 1 : 0,
+          ...madeByValues(entry.made_by),
         );
       return this.get(id);
     };
@@ -159,75 +160,12 @@ export class SqliteLogService implements LogService {
     });
   }
 
-  copy(request: CopyLogRequest): LogEntry[] {
-    return this.db.transaction(() => {
-      const now = this.clock.now().toISOString();
-      const groups = new Map<string, string>();
-      const newGroup = (group: string | null): string => {
-        if (group === null) return newId('group');
-        const made = groups.get(group);
-        if (made !== undefined) return made;
-        const id = newId('group');
-        groups.set(group, id);
-        return id;
-      };
-      const copyOf = (row: LogRow): LogEntry => {
-        const meal = request.to_meal ?? row.meal;
-        const time = request.time_of(
-          {eaten_at: row.eaten_at, time_assumed: row.time_assumed !== 0},
-          meal,
-        );
-        return this.copyRow(
-          row,
-          request.to_day,
-          meal,
-          time,
-          now,
-          newGroup(row.log_group),
-        );
-      };
-      if (request.entry_id !== undefined) {
-        const row = this.findRow(request.entry_id);
-        if (row === undefined) {
-          throw new CrumbError(
-            'not_found',
-            `Log entry ${request.entry_id} was not found. Check the ID and try again.`,
-          );
-        }
-        if (row.deleted_at !== null) {
-          throw new CrumbError(
-            'deleted',
-            `Log entry ${request.entry_id} is deleted. Restore it before copying it.`,
-          );
-        }
-        return [copyOf(row)];
-      }
-      if (request.from_day === undefined) {
-        throw new CrumbError(
-          'invalid_input',
-          'Send entry_id or from_day to choose what to copy.',
-        );
-      }
-      const mealClause = request.from_meal === undefined ? '' : ' AND meal = ?';
-      const params: unknown[] = [request.from_day];
-      if (request.from_meal !== undefined) params.push(request.from_meal);
-      const rows = this.db
-        .prepare(
-          `SELECT ${LOG_SELECT}
-           FROM log_entries
-           WHERE food_day = ?${mealClause} AND deleted_at IS NULL`,
-        )
-        .all(...params) as LogRow[];
-      if (rows.length === 0) {
-        const mealText =
-          request.from_meal === undefined ? '' : ` for ${request.from_meal}`;
-        throw new CrumbError(
-          'not_found',
-          `No live entries to copy from ${request.from_day}${mealText}. Choose another day or meal.`,
-        );
-      }
-      return rows.sort(compareLogRows).map(copyOf);
-    })();
+  readVersion(id: string, version: number): LogVersion {
+    const found = readCopySource(this.db, 'log_entries', id, version);
+    return {
+      entry: toLogEntry(found.row as unknown as LogRow),
+      image_ids: found.image_ids,
+    };
   }
 
   remove(id: string, version?: number): boolean {
@@ -289,47 +227,5 @@ export class SqliteLogService implements LogService {
     return this.db
       .prepare(`SELECT ${LOG_SELECT} FROM log_entries WHERE id = ?`)
       .get(id) as LogRow | undefined;
-  }
-
-  private copyRow(
-    row: LogRow,
-    toDay: string,
-    toMeal: Meal,
-    time: EntryTime,
-    now: string,
-    logGroup: string,
-  ): LogEntry {
-    const id = newId('entry');
-    this.db
-      .prepare(INSERT_SQL)
-      .run(
-        id,
-        toDay,
-        time.eaten_at,
-        toMeal,
-        row.name,
-        row.amount,
-        row.unit,
-        row.grams,
-        row.kcal,
-        row.protein_g,
-        row.carbs_g,
-        row.fat_g,
-        row.fibre_g,
-        row.sugar_g,
-        row.sodium_mg,
-        row.micros_json,
-        row.food_key,
-        row.source,
-        row.exact_words,
-        row.flags_json,
-        row.logged_from,
-        logGroup,
-        now,
-        now,
-        row.partial_json,
-        time.time_assumed ? 1 : 0,
-      );
-    return this.get(id);
   }
 }

@@ -40,10 +40,13 @@ Run these commands in the project folder.
 | `npm run token -- revoke <id>`                          | Stop a token                              |
 | `npm run catalog:build`                                 | Build the [food catalog](food-sources.md) |
 | `npm run menu:import -- <file>`                         | Import a restaurant menu                  |
+| `npm run recipes:check`                                 | List lines with grams that do not fit     |
 | `node src/transfer/transfer_command.ts history <csv>`   | Import old food entries                   |
 | `node src/transfer/transfer_command.ts learned <json>`  | Import learned names                      |
 | `node src/transfer/transfer_command.ts export <folder>` | Export all data to CSV and JSON           |
 
 [Import and export](transfer.md) describes the files of the last three commands.
+
+The command `npm run recipes:check` reads recipes and saved meals. It lists each line with grams that do not fit its amount and unit. A difference of 1% or less is rounding. Some weights can be set on purpose, and the command corrects nothing. Use `-- --dir <folder>` for a different data folder.
 
 The files `data/portions.yaml` and `data/synonyms.yaml` contain the household units and the other names of foods. You can change them. Start the server again after a change.

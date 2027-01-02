@@ -12,6 +12,8 @@ const KEPT = [
   'import_key',
   'logged_from',
   'log_group',
+  'made_by_key',
+  'made_by_item',
 ];
 
 describe('CONTENT_COLUMNS', () => {

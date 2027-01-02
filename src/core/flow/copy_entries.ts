@@ -1,36 +1,36 @@
-/** @fileoverview `copyEntries`: copy one entry, a meal or a whole day. */
+/** @fileoverview `copyEntries`: copy entries, exact versions, a meal or a day. */
 import type {
   CopyEntriesInput,
   CopyEntriesOutput,
   LogEntry,
+  WaterEntry,
 } from '../../schemas/log.ts';
 import type {Meal} from '../../schemas/common.ts';
+import {CrumbError} from '../contracts/errors.ts';
 import type {EntryTime, StoredTime} from '../contracts/log.ts';
+import {newId} from '../db/ids.ts';
+import {madeBy} from '../log/made_by.ts';
 import {duplicateNote} from './food_entries.ts';
 import type {CrumbDeps} from './flow_types.ts';
+import {imageNotes} from './go_back.ts';
 import {fillImages} from './image_links.ts';
-
-function kindOfId(id: string): string {
-  const colon = id.indexOf(':');
-  return colon < 0 ? '' : id.slice(0, colon);
-}
-
-function copyLinksToCopies(
-  deps: CrumbDeps,
-  sources: readonly LogEntry[],
-  copies: readonly LogEntry[],
-): void {
-  const count = Math.min(sources.length, copies.length);
-  for (let index = 0; index < count; index += 1) {
-    const source = sources[index];
-    const target = copies[index];
-    if (source === undefined || target === undefined) continue;
-    deps.images.copyLinks(source.id, target.id);
-  }
-}
+import {withItemPosition} from './item_position.ts';
 
 /** Gives the time of each copy. `meal` is `null` for water. */
 type TimeOf = (source: StoredTime, meal: Meal | null) => EntryTime;
+
+/** One exact version that the call copies. */
+interface Source {
+  readonly id: string;
+  readonly version: number;
+  /** The `item` of `made_by` of its copy. */
+  readonly item: number | null;
+  readonly timeOf: TimeOf;
+}
+
+function isWater(id: string): boolean {
+  return id.startsWith('water:');
+}
 
 function usualTime(
   deps: CrumbDeps,
@@ -44,7 +44,7 @@ function usualTime(
 }
 
 /**
- * The times of one entry or one meal without a sent time. A copy to today is
+ * The times of entries or one meal without a sent time. A copy to today is
  * logged now. A copy to a different day gets the usual time.
  */
 function newTimes(deps: CrumbDeps, toDay: string): TimeOf {
@@ -73,89 +73,153 @@ function sentTimes(eatenAt: string): TimeOf {
   return () => ({eaten_at: eatenAt, time_assumed: false});
 }
 
-function copySingle(
+/** The sent time, else the times of new entries. */
+function entryTimes(
   deps: CrumbDeps,
   input: CopyEntriesInput,
   toDay: string,
-): CopyEntriesOutput {
-  const id = input.entry_id ?? '';
-  const timeOf =
-    input.eaten_at === undefined
-      ? newTimes(deps, toDay)
-      : sentTimes(input.eaten_at);
-  if (kindOfId(id) === 'water') {
-    const source = deps.water.get(id);
-    const copied = deps.water.copy(id, toDay, timeOf(source, null));
-    return {
-      entries: [],
-      water: [copied],
-      notes: [],
-      day: deps.history.day(toDay),
-    };
-  }
-  const source = deps.log.get(id);
-  const targetMeal = input.to_meal ?? source.meal;
-  const entries = deps.log.copy({
-    entry_id: id,
-    to_day: toDay,
-    ...(input.to_meal === undefined ? {} : {to_meal: input.to_meal}),
-    time_of: timeOf,
-  });
-  copyLinksToCopies(deps, [source], entries);
-  const notes =
-    input.repeat_key === undefined &&
-    toDay === source.food_day &&
-    targetMeal === source.meal
-      ? [duplicateNote(source.id)]
-      : [];
-  return {entries, water: [], notes, day: deps.history.day(toDay)};
+): TimeOf {
+  return input.eaten_at === undefined
+    ? newTimes(deps, toDay)
+    : sentTimes(input.eaten_at);
 }
 
-function copyWholeOrMeal(
+/** The present versions of the live entries of a meal or a day, in order. */
+function sourcesOfDay(
+  deps: CrumbDeps,
+  input: CopyEntriesInput,
+  fromDay: string,
+  toDay: string,
+): Source[] {
+  const meal = input.from_meal;
+  const wholeDay = meal === undefined;
+  const food = deps.log
+    .day(fromDay)
+    .filter(entry => wholeDay || entry.meal === meal);
+  const water = input.include_water && wholeDay ? deps.water.day(fromDay) : [];
+  if (food.length === 0 && water.length === 0) {
+    const mealText = wholeDay ? '' : ` for ${meal}`;
+    throw new CrumbError(
+      'not_found',
+      `No live entries to copy from ${fromDay}${mealText}. Choose another day or meal.`,
+    );
+  }
+  const moved = movedTimes(deps, fromDay, toDay);
+  // In a full day copy, a sent time is for the food. The water moves.
+  const foodTimes =
+    wholeDay && input.eaten_at === undefined
+      ? moved
+      : entryTimes(deps, input, toDay);
+  const source =
+    (timeOf: TimeOf) =>
+    ({id, version}: LogEntry | WaterEntry): Source => ({
+      id,
+      version,
+      item: null,
+      timeOf,
+    });
+  return [...food.map(source(foodTimes)), ...water.map(source(moved))];
+}
+
+/** Turns the choice of the call into a list of exact versions. */
+function sourcesOf(
   deps: CrumbDeps,
   input: CopyEntriesInput,
   toDay: string,
-): CopyEntriesOutput {
-  const fromDay = input.from_day ?? '';
-  const wholeDay = input.from_meal === undefined;
-  const sourceEntries = deps.log
-    .day(fromDay)
-    .filter(
-      entry => input.from_meal === undefined || entry.meal === input.from_meal,
-    );
-  const waterSource =
-    input.include_water && wholeDay ? deps.water.day(fromDay) : [];
-  const moved = movedTimes(deps, fromDay, toDay);
-  let entries: LogEntry[];
-  if (sourceEntries.length === 0 && waterSource.length > 0) {
-    entries = [];
-  } else {
-    let timeOf = wholeDay ? moved : newTimes(deps, toDay);
-    if (input.eaten_at !== undefined) timeOf = sentTimes(input.eaten_at);
-    entries = deps.log.copy({
-      from_day: fromDay,
-      ...(input.from_meal === undefined ? {} : {from_meal: input.from_meal}),
-      to_day: toDay,
-      ...(input.to_meal === undefined ? {} : {to_meal: input.to_meal}),
-      time_of: timeOf,
-    });
-    copyLinksToCopies(deps, sourceEntries, entries);
+): Source[] {
+  if (input.from_day !== undefined) {
+    return sourcesOfDay(deps, input, input.from_day, toDay);
   }
-  // In a full day copy, a sent time is for the food. The water moves.
-  const water =
-    waterSource.length > 0
-      ? deps.water.copyDay(fromDay, toDay, source => moved(source, null))
-      : [];
-  const notes: string[] = [];
-  if (input.repeat_key === undefined) {
-    for (const source of sourceEntries) {
-      const targetMeal = input.to_meal ?? source.meal;
-      if (toDay === source.food_day && targetMeal === source.meal) {
-        notes.push(duplicateNote(source.id));
+  const timeOf = entryTimes(deps, input, toDay);
+  if (input.entries !== undefined) {
+    return input.entries.map(({id, version}, item) => ({
+      id,
+      version,
+      item,
+      timeOf,
+    }));
+  }
+  // The schema makes sure that entry_id is here.
+  const id = input.entry_id ?? '';
+  const {version} = isWater(id) ? deps.water.get(id) : deps.log.get(id);
+  return [{id, version, item: 0, timeOf}];
+}
+
+/**
+ * Writes a copy of each exact version. This is the only code that copies
+ * entries.
+ */
+function copyVersions(
+  deps: CrumbDeps,
+  input: CopyEntriesInput,
+  toDay: string,
+  sources: readonly Source[],
+): Omit<CopyEntriesOutput, 'day'> {
+  const entries: LogEntry[] = [];
+  const water: WaterEntry[] = [];
+  const notes = new Set<string>();
+  // Entries of one old group get one new group.
+  const groups = new Map<string, string>();
+  const newGroup = (old: string | null): string => {
+    const known = old === null ? undefined : groups.get(old);
+    const group = known ?? newId('group');
+    if (old !== null) groups.set(old, group);
+    return group;
+  };
+
+  const copyWater = ({id, version, item, timeOf}: Source): void => {
+    const source = deps.water.readVersion(id, version);
+    water.push(
+      deps.water.add({
+        ...source,
+        ...timeOf(source, null),
+        food_day: toDay,
+        made_by: madeBy(input.repeat_key, item),
+      }),
+    );
+  };
+
+  const copyFood = ({id, version, item, timeOf}: Source): void => {
+    const {entry, image_ids} = deps.log.readVersion(id, version);
+    const meal = input.to_meal ?? entry.meal;
+    const added = deps.log.add([
+      {
+        ...entry,
+        ...timeOf(entry, meal),
+        food_day: toDay,
+        meal,
+        log_group: newGroup(entry.log_group),
+        made_by: madeBy(input.repeat_key, item),
+      },
+    ]);
+    for (const copy of added) {
+      for (const note of imageNotes(
+        copy.id,
+        deps.images.relink(copy.id, image_ids),
+      )) {
+        notes.add(note);
       }
     }
-  }
-  return {entries, water, notes, day: deps.history.day(toDay)};
+    entries.push(...added);
+    // A copy onto the day and meal of its live original can be a mistake.
+    const present = deps.log.get(id);
+    if (
+      input.repeat_key === undefined &&
+      !present.deleted &&
+      present.food_day === toDay &&
+      present.meal === meal
+    ) {
+      notes.add(duplicateNote(id));
+    }
+  };
+
+  sources.forEach((source, index) => {
+    const copy = (): void =>
+      isWater(source.id) ? copyWater(source) : copyFood(source);
+    if (input.entries === undefined) copy();
+    else withItemPosition(index, copy, 'entries');
+  });
+  return {entries, water, notes: [...notes]};
 }
 
 /** Copies stored values to another day, using RepeatKeys when asked. */
@@ -166,11 +230,14 @@ export function copyEntries(
   return deps.repeatKeys.run('copy_entries', input.repeat_key, input, () =>
     deps.atomic(() => {
       const toDay = input.to_day ?? deps.rules.today();
-      const output =
-        input.entry_id === undefined
-          ? copyWholeOrMeal(deps, input, toDay)
-          : copySingle(deps, input, toDay);
-      return {...output, entries: fillImages(deps, output.entries)};
+      const sources = sourcesOf(deps, input, toDay);
+      const {entries, water, notes} = copyVersions(deps, input, toDay, sources);
+      return {
+        entries: fillImages(deps, entries),
+        water,
+        notes,
+        day: deps.history.day(toDay),
+      };
     }),
   );
 }

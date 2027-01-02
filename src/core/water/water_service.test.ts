@@ -2,7 +2,6 @@ import {describe, expect, it} from 'vitest';
 import {DEFAULT_SETTINGS, type Settings} from '../contracts/platform.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import {FixedClock, memoryMain} from '../../../tests/fixtures/core.ts';
-import type {StoredTime} from '../contracts/log.ts';
 import {SqliteWaterService} from './water_service.ts';
 
 const DAY = '2026-12-27';
@@ -167,9 +166,6 @@ describe('SqliteWaterService writes', () => {
     expect(errorCode(() => service.update(entry.id, {ml: 300}))).toBe(
       'deleted',
     );
-    expect(errorCode(() => service.copy(entry.id, NEXT_DAY, USUAL))).toBe(
-      'deleted',
-    );
   });
 });
 
@@ -201,109 +197,26 @@ describe('SqliteWaterService delete and restore', () => {
   });
 });
 
-const USUAL = {eaten_at: '2026-12-28T12:00:00+05:30', time_assumed: true};
-const SAME = (source: StoredTime) => ({
-  eaten_at: source.eaten_at ?? USUAL.eaten_at,
-  time_assumed: source.time_assumed,
-});
-
-describe('SqliteWaterService copies', () => {
-  it('copies one entry with a new ID and the requested day and time', () => {
+describe('SqliteWaterService.readVersion', () => {
+  it('reads an old and the present version, and refuses a deleted one', () => {
     const {service} = makeService();
     const entry = service.add({
       food_day: DAY,
       eaten_at: '2026-12-27T08:00:00+05:30',
       ml: 400,
       exact_words: '2 glasses',
+      made_by: {repeat_key: 'water-key', item: 0},
     });
-    const copy = service.copy(entry.id, NEXT_DAY, {
-      eaten_at: '2026-12-28T09:00:00+05:30',
-      time_assumed: false,
-    });
-    expect(copy.id).not.toBe(entry.id);
-    expect(copy).toMatchObject({
-      food_day: NEXT_DAY,
-      eaten_at: '2026-12-28T09:00:00+05:30',
-      ml: 400,
-      exact_words: '2 glasses',
-      deleted: false,
-    });
-    expect(service.day(DAY)).toEqual([entry]);
-    expect(service.day(NEXT_DAY)).toEqual([copy]);
-    expect(errorCode(() => service.copy('water:missing000', DAY, USUAL))).toBe(
+    const updated = service.update(entry.id, {ml: 300});
+
+    expect(service.readVersion(entry.id, 1)).toEqual(entry);
+    expect(service.readVersion(entry.id, 2)).toEqual(updated);
+    expect(updated.made_by).toEqual({repeat_key: 'water-key', item: 0});
+    service.remove(entry.id);
+    expect(errorCode(() => service.readVersion(entry.id, 3))).toBe('deleted');
+    expect(errorCode(() => service.readVersion(entry.id, 4))).toBe('not_found');
+    expect(errorCode(() => service.readVersion('water:missing000', 1))).toBe(
       'not_found',
     );
-  });
-
-  it('copies a day, skipping deleted entries and giving new IDs', () => {
-    const {service} = makeService();
-    const first = service.add({
-      food_day: DAY,
-      eaten_at: '2026-12-27T08:00:00+05:30',
-      ml: 250,
-      exact_words: 'glass one',
-    });
-    const deleted = service.add({
-      food_day: DAY,
-      eaten_at: null,
-      ml: 500,
-      exact_words: 'bottle',
-    });
-    const third = service.add({
-      food_day: DAY,
-      eaten_at: '2026-12-27T09:00:00+05:30',
-      ml: 300,
-      exact_words: 'glass two',
-    });
-    service.remove(deleted.id);
-    const copies = service.copyDay(DAY, NEXT_DAY, SAME);
-    expect(copies).toHaveLength(2);
-    const originalIds = new Set([first.id, third.id, deleted.id]);
-    expect(copies.every(copy => !originalIds.has(copy.id))).toBe(true);
-    expect(new Set(copies.map(copy => copy.id)).size).toBe(2);
-    expect(copies).toMatchObject([
-      {
-        food_day: NEXT_DAY,
-        eaten_at: first.eaten_at,
-        ml: first.ml,
-        exact_words: first.exact_words,
-        deleted: false,
-      },
-      {
-        food_day: NEXT_DAY,
-        eaten_at: third.eaten_at,
-        ml: third.ml,
-        exact_words: third.exact_words,
-        deleted: false,
-      },
-    ]);
-    expect(service.day(DAY)).toEqual([first, third]);
-    expect(service.day(NEXT_DAY)).toEqual(copies);
-    expect(service.total(NEXT_DAY)).toBe(550);
-    expect(service.copyDay('2026-12-01', NEXT_DAY, SAME)).toEqual([]);
-  });
-
-  it('writes the time and the mark that the callback gives', () => {
-    const {service} = makeService();
-    service.add({
-      food_day: DAY,
-      eaten_at: '2026-12-27T08:00:00+05:30',
-      ml: 250,
-      exact_words: 'glass one',
-    });
-    service.add({
-      food_day: DAY,
-      eaten_at: '2026-12-27T12:00:00+05:30',
-      time_assumed: true,
-      ml: 200,
-      exact_words: 'glass two',
-    });
-    const copies = service.copyDay(DAY, NEXT_DAY, source =>
-      source.time_assumed ? USUAL : SAME(source),
-    );
-    expect(copies).toMatchObject([
-      {eaten_at: '2026-12-27T08:00:00+05:30', time_assumed: false},
-      {eaten_at: USUAL.eaten_at, time_assumed: true},
-    ]);
   });
 });

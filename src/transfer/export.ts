@@ -4,6 +4,8 @@ import path from 'node:path';
 import type Database from 'better-sqlite3';
 import type {Meal, Nutrients} from '../schemas/common.ts';
 import type {DayStatus} from '../schemas/log.ts';
+import {madeByOfRow} from '../core/log/made_by.ts';
+import type {MadeByRow} from '../core/log/made_by.ts';
 import {readSettings} from '../core/settings/settings_service.ts';
 import {
   partialFrom,
@@ -13,6 +15,8 @@ import {
   withNutrients,
   withPartial,
 } from '../core/nutrition/nutrients.ts';
+import {WATER_COLUMNS, toWaterEntry} from '../core/water/water_rows.ts';
+import type {WaterRow} from '../core/water/water_rows.ts';
 import {writeCsv} from './csv.ts';
 import type {CsvValue} from './csv.ts';
 
@@ -85,7 +89,7 @@ export interface ExportResult {
   readonly imagesMissing: number;
 }
 
-interface LogRow {
+interface LogRow extends MadeByRow {
   readonly id: string;
   readonly food_day: string;
   readonly eaten_at: string | null;
@@ -110,19 +114,6 @@ interface LogRow {
   readonly logged_from: string | null;
   readonly log_group: string | null;
   readonly import_key: string | null;
-  readonly time_assumed: number;
-  readonly version: number;
-  readonly created_at: string;
-  readonly updated_at: string;
-  readonly deleted_at: string | null;
-}
-
-interface WaterRow {
-  readonly id: string;
-  readonly food_day: string;
-  readonly eaten_at: string | null;
-  readonly ml: number;
-  readonly exact_words: string | null;
   readonly time_assumed: number;
   readonly version: number;
   readonly created_at: string;
@@ -189,6 +180,7 @@ interface LineRow {
   readonly note: string | null;
   readonly group_name: string | null;
   readonly nutrients_json: string;
+  readonly estimate: number;
 }
 
 interface RecipeRow {
@@ -409,6 +401,7 @@ interface ExportLine {
   readonly note: string | null;
   readonly group: string | null;
   readonly nutrients: Nutrients;
+  readonly estimate: boolean;
 }
 
 function lineFromRow(row: LineRow): ExportLine {
@@ -424,6 +417,7 @@ function lineFromRow(row: LineRow): ExportLine {
     note: row.note,
     group: row.group_name,
     nutrients: decodeStoredNutrients(row.nutrients_json),
+    estimate: row.estimate === 1,
   };
 }
 
@@ -554,6 +548,7 @@ function logEntryJson(row: LogRow): Record<string, unknown> {
     logged_from: row.logged_from,
     log_group: row.log_group,
     import_key: row.import_key,
+    made_by: madeByOfRow(row),
     time_assumed: row.time_assumed !== 0,
     version: row.version,
     deleted: row.deleted_at !== null,
@@ -564,27 +559,13 @@ function logEntryJson(row: LogRow): Record<string, unknown> {
 }
 
 function waterJson(row: WaterRow): Record<string, unknown> {
-  return {
-    id: row.id,
-    food_day: row.food_day,
-    eaten_at: row.eaten_at,
-    ml: row.ml,
-    exact_words: row.exact_words,
-    time_assumed: row.time_assumed !== 0,
-    version: row.version,
-    deleted: row.deleted_at !== null,
-    deleted_at: row.deleted_at,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-  };
+  return {...toWaterEntry(row), deleted_at: row.deleted_at};
 }
 
 function selectWaterRows(main: Database.Database): WaterRow[] {
   return main
     .prepare(
-      `SELECT id, food_day, eaten_at, ml, exact_words, time_assumed, version,
-         created_at, updated_at, deleted_at
-       FROM water_entries
+      `SELECT ${WATER_COLUMNS} FROM water_entries
        ORDER BY food_day,
          CASE WHEN eaten_at IS NULL THEN 1 ELSE 0 END,
          eaten_at, rowid`,
@@ -598,8 +579,8 @@ function selectMainRows(main: Database.Database): LogRow[] {
       `SELECT id, food_day, eaten_at, meal, name, amount, unit, grams,
          kcal, protein_g, carbs_g, fat_g, fibre_g, sugar_g, sodium_mg,
          micros_json, partial_json, food_key, source, exact_words, flags_json,
-         logged_from, log_group, import_key, time_assumed, version, created_at,
-         updated_at, deleted_at
+         logged_from, log_group, import_key, made_by_key, made_by_item,
+         time_assumed, version, created_at, updated_at, deleted_at
        FROM log_entries ${LOG_ORDER}`,
     )
     .all() as LogRow[];
@@ -840,7 +821,7 @@ function crumbJson(
   const lineRows = main
     .prepare(
       `SELECT id, recipe_id, meal_id, position, food_key, name, amount, unit,
-         grams, state, note, group_name, nutrients_json
+         grams, state, note, group_name, nutrients_json, estimate
        FROM ingredient_lines ORDER BY position, rowid`,
     )
     .all() as LineRow[];

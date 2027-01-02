@@ -5,6 +5,7 @@ import {
   nutrients,
 } from '../../../tests/fixtures/core.ts';
 import type {FoodItem} from '../../schemas/foods.ts';
+import type {IngredientInput} from '../../schemas/recipes.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {FoodLookup, Replacements} from '../contracts/food_lookup.ts';
 import {IngredientLines} from './ingredient_lines.ts';
@@ -54,48 +55,46 @@ function setup(
 
 describe('IngredientLines.build', () => {
   it('keeps an existing line exactly when only its id is sent', () => {
-    const {resolver} = setup();
+    const {lookups, resolver} = setup();
     const old = resolver.build(
       [{food_key: 'own:testfood01', amount: 100, unit: 'g', state: 'raw'}],
       [],
     );
     const first = at(old, 0);
+    const before = lookups();
     const kept = resolver.build([{id: first.id}], old);
+    expect(lookups()).toBe(before);
     expect(at(kept, 0)).toEqual(first);
   });
 
-  it('rescales by amount when the unit is the same without a lookup', () => {
-    const {foods, lookups, resolver} = setup();
+  it('rescales by amount when the unit is the same', () => {
+    const {foods, resolver} = setup();
     const old = resolver.build(
       [{food_key: 'own:testfood01', amount: 100, unit: 'g'}],
       [],
     );
     const first = at(old, 0);
     foods[0] = foodItem({nutrients: nutrients({kcal: 999})});
-    const before = lookups();
     const changed = at(
       resolver.build([{id: first.id, amount: 200, unit: 'g'}], old),
       0,
     );
-    expect(lookups()).toBe(before);
     expect(changed.amount).toBe(200);
     expect(changed.grams).toBe(200);
     expect(changed.nutrients.kcal).toBe(200);
     expect(changed.name).toBe('Test Food');
   });
 
-  it('rescales by grams and does not look up new values', () => {
-    const {foods, lookups, resolver} = setup();
+  it('rescales by grams and keeps the stored values', () => {
+    const {foods, resolver} = setup();
     const old = resolver.build(
       [{food_key: 'own:testfood01', amount: 100, unit: 'g'}],
       [],
     );
     const first = at(old, 0);
     foods[0] = foodItem({nutrients: nutrients({kcal: 999})});
-    const before = lookups();
     const changed = at(resolver.build([{id: first.id, grams: 50}], old), 0);
-    expect(lookups()).toBe(before);
-    expect(changed.amount).toBe(100);
+    expect(changed.amount).toBe(50);
     expect(changed.grams).toBe(50);
     expect(changed.nutrients.kcal).toBe(50);
   });
@@ -267,6 +266,103 @@ describe('IngredientLines.build', () => {
     );
     expect(meal.code).toBe('invalid_input');
     expect(meal.message).toContain('Usual breakfast');
+  });
+});
+
+describe('IngredientLines.build with a new quantity', () => {
+  const KEY = 'own:grain00001';
+
+  function grain(changes: Partial<FoodItem> = {}): FoodItem {
+    return foodItem({
+      food_key: KEY,
+      name: 'Test Grain',
+      serving_weights: [{unit: 'katori', grams: 150}],
+      ...changes,
+    });
+  }
+
+  /** One line of 2 katori: 300 g and 300 kcal. */
+  function twoKatori(nutrients: {kcal?: number} = {}) {
+    const context = setup([grain()]);
+    const old = context.resolver.build(
+      [{food_key: KEY, amount: 2, unit: 'katori', nutrients}],
+      [],
+    );
+    const id = at(old, 0).id;
+    const change = (input: IngredientInput) =>
+      at(context.resolver.build([{...input, id}], old), 0);
+    return {...context, change};
+  }
+
+  it('gives the values of a new line for a new amount and unit', () => {
+    const {change, resolver} = twoKatori();
+    const input = {amount: 100, unit: 'g'};
+    const added = at(resolver.build([{food_key: KEY, ...input}], []), 0);
+    const changed = change(input);
+    expect(changed.grams).toBe(added.grams);
+    expect(changed.nutrients).toEqual(added.nutrients);
+    expect(changed.grams).toBe(100);
+  });
+
+  it('calculates a new unit without a new amount', () => {
+    const changed = twoKatori().change({unit: 'g'});
+    expect(changed).toMatchObject({amount: 2, unit: 'g', grams: 2});
+    expect(changed.nutrients.kcal).toBe(2);
+  });
+
+  it('scales a new amount in the same unit', () => {
+    const changed = twoKatori().change({amount: 3});
+    expect(changed).toMatchObject({amount: 3, unit: 'katori', grams: 450});
+    expect(changed.nutrients.kcal).toBe(450);
+  });
+
+  it('scales a new amount when the grams are unknown', () => {
+    const {resolver} = setup();
+    const old = resolver.build(
+      [{name: 'Mystery dal', amount: 1, unit: 'bowl', nutrients: {kcal: 80}}],
+      [],
+    );
+    const changed = at(
+      resolver.build([{id: at(old, 0).id, amount: 2}], old),
+      0,
+    );
+    expect(changed).toMatchObject({amount: 2, unit: 'bowl', grams: null});
+    expect(changed.nutrients.kcal).toBe(160);
+  });
+
+  it('keeps the amount when grams correct the weight of another unit', () => {
+    const changed = twoKatori().change({grams: 100});
+    expect(changed).toMatchObject({amount: 2, unit: 'katori', grams: 100});
+    expect(changed.nutrients.kcal).toBe(100);
+  });
+
+  it('scales typed kcal when the unit changes', () => {
+    const changed = twoKatori({kcal: 400}).change({amount: 100, unit: 'g'});
+    expect(changed.nutrients.kcal).toBeCloseTo(133.333, 3);
+    expect(changed.nutrients.protein_g).toBe(10);
+  });
+
+  it('changes a line of a deleted food from its stored values', () => {
+    const {change, foods} = twoKatori();
+    foods[1] = grain({flags: ['deleted']});
+    expect(change({amount: 1}).nutrients.kcal).toBe(150);
+  });
+
+  it('refuses a unit that it cannot calculate', () => {
+    const {change} = twoKatori();
+    const error = getError(() => change({unit: 'handful'}));
+    expect(error.code).toBe('unknown_unit');
+    expect(error.message).toContain('Test Grain');
+  });
+
+  it('saves sent nutrients without grams for such a unit', () => {
+    const changed = twoKatori().change({
+      unit: 'handful',
+      nutrients: {kcal: 90},
+    });
+    expect(changed).toMatchObject({amount: 2, unit: 'handful', grams: null});
+    expect(changed.nutrients.kcal).toBe(90);
+    expect(changed.nutrients.protein_g).toBeNull();
   });
 });
 

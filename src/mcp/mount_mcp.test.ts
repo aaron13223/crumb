@@ -91,6 +91,7 @@ function logEntry(changes: Partial<LogEntry> = {}): LogEntry {
     images: [],
     logged_from: null,
     log_group: null,
+    made_by: null,
     time_assumed: false,
     version: 1,
     deleted: false,
@@ -107,6 +108,7 @@ function waterEntry(changes: Partial<WaterEntry> = {}): WaterEntry {
     eaten_at: '2026-12-27T13:05:00+05:30',
     ml: 250,
     exact_words: 'one glass',
+    made_by: null,
     time_assumed: false,
     version: 1,
     deleted: false,
@@ -149,6 +151,7 @@ function ingredient(): Ingredient {
     note: null,
     group: null,
     nutrients: nutrients({kcal: 110}),
+    estimate: false,
   };
 }
 
@@ -364,6 +367,7 @@ const DEFAULT_OUTPUTS: CrumbOutputs = {
   getMetrics: {
     from: '2026-12-20',
     to: '2026-12-26',
+    log_start: {food: null, water: null},
     days: {
       in_period: 7,
       counted: 0,

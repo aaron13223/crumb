@@ -19,6 +19,7 @@ import type {
   Replacements,
 } from '../contracts/food_lookup.ts';
 import {newId} from '../db/ids.ts';
+import {isEstimateFood} from '../nutrition/estimate.ts';
 import {
   nutrientsForPortion,
   nutrientsFromJson,
@@ -26,6 +27,7 @@ import {
   unknownNutrients,
   withNutrients,
 } from '../nutrition/nutrients.ts';
+import {amountAfter, changeQuantity} from '../portions/change_quantity.ts';
 
 /** The services that resolve and refresh ingredient lines. */
 export interface IngredientLineDeps {
@@ -54,6 +56,7 @@ export interface IngredientRow {
   readonly note: string | null;
   readonly group_name: string | null;
   readonly nutrients_json: string;
+  readonly estimate: number;
 }
 
 /** Builds an ingredient from one stored row. */
@@ -69,6 +72,7 @@ export function ingredientFromRow(row: IngredientRow): Ingredient {
     note: row.note,
     group: row.group_name,
     nutrients: nutrientsFromJson(row.nutrients_json),
+    estimate: row.estimate === 1,
   };
 }
 
@@ -86,6 +90,14 @@ export function scaleIngredient(line: Ingredient, factor: number): Ingredient {
     grams: line.grams === null ? null : line.grams * factor,
     nutrients: scaleNutrients(line.nutrients, factor),
   };
+}
+
+/**
+ * True if one of the lines is an estimate. Then the recipe or the saved meal,
+ * as one food, is an estimate.
+ */
+export function hasEstimate(lines: readonly Ingredient[]): boolean {
+  return lines.some(line => line.estimate);
 }
 
 function lineLabel(input: IngredientInput, fallback?: Ingredient): string {
@@ -276,7 +288,14 @@ export class IngredientLines {
         ? nutrientsForPortion(food, portion)
         : unknownNutrients();
       changes.push(...nutrientChanges(line.name, line.nutrients, nutrients));
-      nextLines.push({...cloneIngredient(line), grams, nutrients});
+      // New values come with the mark of their food. `changes` lists only
+      // values, but the caller saves all lines.
+      nextLines.push({
+        ...cloneIngredient(line),
+        grams,
+        nutrients,
+        estimate: isEstimateFood(food),
+      });
     }
     return {lines: nextLines, changes, not_refreshed: notRefreshed};
   }
@@ -307,7 +326,7 @@ export class IngredientLines {
       return {
         id,
         food_key: foodKey,
-        name: food.name,
+        name: input.name ?? food.name,
         amount: input.amount ?? null,
         unit: input.unit ?? null,
         grams,
@@ -315,6 +334,7 @@ export class IngredientLines {
         note: input.note ?? null,
         group: input.group ?? null,
         nutrients: withNutrients(base, input.nutrients ?? {}),
+        estimate: input.estimate ?? isEstimateFood(food),
       };
     }
     if (input.name === undefined || input.name.trim() === '') {
@@ -335,6 +355,7 @@ export class IngredientLines {
       note: input.note ?? null,
       group: input.group ?? null,
       nutrients: withNutrients(unknownNutrients(), input.nutrients ?? {}),
+      estimate: input.estimate ?? false,
     };
   }
 
@@ -359,7 +380,7 @@ export class IngredientLines {
     label: string,
   ): Ingredient {
     const food = this.lookupFood(foodKey, label);
-    const amount = input.amount === undefined ? old.amount : input.amount;
+    const amount = amountAfter(old, input);
     const unit = input.unit === undefined ? old.unit : input.unit;
     let gramsForPortion: number | undefined;
     if (input.grams !== undefined) {
@@ -380,7 +401,7 @@ export class IngredientLines {
     return {
       id,
       food_key: foodKey,
-      name: food.name,
+      name: input.name ?? food.name,
       amount,
       unit,
       grams,
@@ -388,6 +409,7 @@ export class IngredientLines {
       note: input.note === undefined ? old.note : input.note,
       group: input.group === undefined ? old.group : input.group,
       nutrients: withNutrients(base, input.nutrients ?? {}),
+      estimate: input.estimate ?? isEstimateFood(food),
     };
   }
 
@@ -396,61 +418,32 @@ export class IngredientLines {
     old: Ingredient,
     id: string,
   ): Ingredient {
-    const amount = input.amount === undefined ? old.amount : input.amount;
-    const unit = input.unit === undefined ? old.unit : input.unit;
-    let grams = input.grams === undefined ? old.grams : input.grams;
-    let nutrients = withNutrients(old.nutrients, {});
-
-    const amountProvided = input.amount !== undefined;
-    const gramsProvided = input.grams !== undefined;
-    const sameUnit = unit === old.unit;
-    let factor: number | null = null;
-
-    if (gramsProvided) {
-      if (
-        input.grams !== null &&
-        input.grams !== undefined &&
-        old.grams !== null &&
-        old.grams > 0
-      ) {
-        factor = input.grams / old.grams;
-      } else if (
-        amountProvided &&
-        input.amount !== null &&
-        input.amount !== undefined &&
-        sameUnit &&
-        old.amount !== null &&
-        old.amount > 0
-      ) {
-        factor = input.amount / old.amount;
-      }
-    } else if (
-      amountProvided &&
-      input.amount !== null &&
-      input.amount !== undefined &&
-      sameUnit &&
-      old.amount !== null &&
-      old.amount > 0
-    ) {
-      factor = input.amount / old.amount;
-      if (old.grams !== null) grams = old.grams * factor;
-    }
-
-    if (factor !== null && factor !== 1) {
-      nutrients = scaleNutrients(old.nutrients, factor);
-    }
-    nutrients = withNutrients(nutrients, input.nutrients ?? {});
+    const name = input.name ?? old.name;
+    // Without a sent quantity, the food is not necessary.
+    const hasQuantity =
+      input.amount !== undefined ||
+      input.unit !== undefined ||
+      input.grams !== undefined;
+    const food =
+      hasQuantity && old.food_key !== null
+        ? this.foods.get(old.food_key)
+        : null;
+    const quantity = changeQuantity({
+      portions: this.portions,
+      food,
+      name,
+      old,
+      change: input,
+    });
     return {
       id,
       food_key: old.food_key,
-      name: input.name ?? old.name,
-      amount,
-      unit,
-      grams,
+      name,
+      ...quantity,
       state: input.state === undefined ? old.state : input.state,
       note: input.note === undefined ? old.note : input.note,
       group: input.group === undefined ? old.group : input.group,
-      nutrients,
+      estimate: input.estimate ?? old.estimate,
     };
   }
 

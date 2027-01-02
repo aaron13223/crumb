@@ -77,6 +77,25 @@ function countQueries(db: ReturnType<typeof memoryMain>): () => number {
 }
 
 describe('SqliteMetricsService', () => {
+  it('gives the first day of the log, whatever the period is', () => {
+    const {db, eat, read} = setup();
+    const start = () => read({from: YESTERDAY, to: YESTERDAY}).log_start;
+    expect(start()).toEqual({food: null, water: null});
+    const first = eat('2026-01-02', {kcal: 100});
+    eat('2026-03-04', {kcal: 100});
+    db.prepare(
+      `INSERT INTO water_entries (id, food_day, ml, created_at, updated_at)
+       VALUES ('water:first', '2026-02-03', 250, '', '')`,
+    ).run();
+    expect(start()).toEqual({food: '2026-01-02', water: '2026-02-03'});
+    // A deleted entry does not start the log.
+    db.prepare("UPDATE log_entries SET deleted_at = '' WHERE id = ?").run(
+      first,
+    );
+    db.prepare("UPDATE water_entries SET deleted_at = ''").run();
+    expect(start()).toEqual({food: '2026-03-04', water: null});
+  });
+
   it('does the same number of queries for 1 day and for 366 days', () => {
     const {db, days, eat, read} = setup();
     for (let i = 0; i < 30; i += 1) {
@@ -88,10 +107,10 @@ describe('SqliteMetricsService', () => {
     read({...args, from: YESTERDAY, to: YESTERDAY});
     const short = count();
     read({...args, from: addDays(YESTERDAY, -365), to: YESTERDAY});
-    // Entries, water, statuses and goals. The long period has a fast day, so
-    // it also looks for the unknown name.
-    expect(short).toBe(4);
-    expect(count() - short).toBe(5);
+    // The start of the log (2), entries, water, statuses and goals. The long
+    // period has a fast day, so it also looks for the unknown name.
+    expect(short).toBe(6);
+    expect(count() - short).toBe(7);
   });
 
   it('reads today one time', () => {

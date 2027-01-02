@@ -1,5 +1,6 @@
 /** @fileoverview `logWater`: resolve the day, add water and return day totals. */
 import type {LogWaterInput, LogWaterOutput} from '../../schemas/log.ts';
+import {madeBy} from '../log/made_by.ts';
 import type {CrumbDeps} from './flow_types.ts';
 
 /** Adds one water entry through RepeatKeys and returns the day totals. */
@@ -17,6 +18,7 @@ export function logWater(
       time_assumed: usual,
       ml,
       exact_words: input.exact_words ?? null,
+      made_by: madeBy(input.repeat_key, 0),
     });
     return {
       entry,

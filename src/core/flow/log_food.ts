@@ -20,7 +20,10 @@ import {CrumbError} from '../contracts/errors.ts';
 import type {SearchResult} from '../contracts/food_lookup.ts';
 import {nutrientsForPortion, unknownNutrients} from '../nutrition/nutrients.ts';
 import {newId} from '../db/ids.ts';
+import {madeBy} from '../log/made_by.ts';
+import {withItemPosition} from './item_position.ts';
 import {normalizeText} from '../text/normalize.ts';
+import {unknownUnitError} from '../portions/unknown_unit.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {fillImages, mergeImageIds} from './image_links.ts';
 import type {EntryWhen} from './food_entries.ts';
@@ -39,7 +42,6 @@ import {
   loggedFromOf,
   overlayStated,
   requireFood,
-  unknownUnitError,
   withEstimateFlag,
 } from './food_entries.ts';
 
@@ -111,19 +113,6 @@ function ownWhenKey(item: LogItem): string {
     item.eaten_at ?? null,
     item.meal ?? null,
   ]);
-}
-
-function withItemPosition<T>(index: number, action: () => T): T {
-  try {
-    return action();
-  } catch (error) {
-    if (!(error instanceof CrumbError)) throw error;
-    throw new CrumbError(
-      error.code,
-      `items[${index}]: ${error.message}`,
-      error.details,
-    );
-  }
 }
 
 function resolveOwnWhen(
@@ -392,7 +381,12 @@ function recipePlan(
         food_key: food.food_key,
         source: food.kind,
         exact_words: exactWordsOf(item),
-        flags: foodFlags(food, item.nutrients !== undefined, nutrients),
+        flags: foodFlags(
+          // The changes can remove or add an estimated line.
+          {...food, estimate: result.estimate},
+          item.nutrients !== undefined,
+          nutrients,
+        ),
         logged_from: loggedFromOf(food),
       },
     ],
@@ -433,7 +427,12 @@ function mealPlan(
       food_key: line.food_key,
       source: food.kind,
       exact_words: exactWordsOf(item),
-      flags: foodFlags(food, false, line.nutrients),
+      // Each entry has the mark of its own line, not of the full meal.
+      flags: foodFlags(
+        {...food, estimate: line.estimate},
+        false,
+        line.nutrients,
+      ),
       logged_from: loggedFromOf(food),
     })),
     learn: learnIfNamed(item, food.food_key, corrected),
@@ -918,13 +917,25 @@ function writePlans(
   };
 }
 
-function withLogGroups(plans: readonly ItemPlan[]): ItemPlan[] {
-  return plans.map(plan => {
+/**
+ * The fields that the call gives: one log group for each item, and `made_by`
+ * with the position of the item.
+ */
+function withCallFields(
+  plans: readonly ItemPlan[],
+  repeatKey: string | undefined,
+): ItemPlan[] {
+  return plans.map((plan, index) => {
     if (plan.entries.length === 0) return plan;
     const logGroup = newId('group');
+    const made = madeBy(repeatKey, index);
     return {
       ...plan,
-      entries: plan.entries.map(entry => ({...entry, log_group: logGroup})),
+      entries: plan.entries.map(entry => ({
+        ...entry,
+        log_group: logGroup,
+        made_by: made,
+      })),
     };
   });
 }
@@ -986,7 +997,7 @@ export function logFood(deps: CrumbDeps, input: LogFoodInput): LogFoodOutput {
         day: null,
       };
     }
-    const grouped = withLogGroups(plans);
+    const grouped = withCallFields(plans, input.repeat_key);
     const written = deps.atomic(() => {
       const result = writePlans(deps, grouped, input.repeat_key === undefined);
       linkImages(deps, grouped, result.entries, imageIds);

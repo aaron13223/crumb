@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import {describe, expect, it} from 'vitest';
 import {
   FIXED_NOW,
@@ -34,10 +35,15 @@ function entry(changes: Partial<NewLogEntry> = {}): NewLogEntry {
   };
 }
 
-const USUAL = () => ({
-  eaten_at: '2026-12-28T13:30:00+05:30',
-  time_assumed: true,
-});
+function link(db: Database.Database, id: string, imageId: string): void {
+  db.prepare(
+    `INSERT INTO images (id, width, height, bytes, created_at, updated_at)
+     VALUES (?, 1, 1, 1, ?, ?)`,
+  ).run(imageId, FIXED_NOW, FIXED_NOW);
+  db.prepare(
+    'INSERT INTO image_links (target_id, image_id, position) VALUES (?, ?, 0)',
+  ).run(id, imageId);
+}
 
 function codeOf(action: () => unknown): string | undefined {
   try {
@@ -76,7 +82,7 @@ describe('SqliteLogService.add and get', () => {
     expect(service.get(saved?.['id'] ?? '')).toEqual(saved);
   });
 
-  it('writes logged_from and log_group, and gives copies a new log_group', () => {
+  it('writes logged_from and log_group', () => {
     const db = memoryMain();
     const service = new SqliteLogService(db, new FixedClock());
     const [saved] = service.add([
@@ -99,21 +105,6 @@ describe('SqliteLogService.add and get', () => {
       log_group: string | null;
     };
     expect(plainRow).toEqual({logged_from: null, log_group: null});
-
-    const [copied] = service.copy({
-      entry_id: id,
-      to_day: '2026-12-28',
-      time_of: USUAL,
-    });
-    const copiedRow = db
-      .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
-      .get(copied?.['id'] ?? '') as {
-      logged_from: string | null;
-      log_group: string | null;
-    };
-    expect(copiedRow.logged_from).toBe('meal:testmeal01');
-    expect(copiedRow.log_group).toMatch(/^group:[a-z0-9]{10}$/);
-    expect(copiedRow.log_group).not.toBe('group12345');
   });
 
   it('keeps a sent food day for a time after midnight', () => {
@@ -208,187 +199,67 @@ describe('SqliteLogService.update', () => {
   });
 });
 
-describe('SqliteLogService.copy', () => {
-  it('copies one entry with stored values and a new ID', () => {
-    const service = new SqliteLogService(memoryMain(), new FixedClock());
-    const [saved] = service.add([entry()]);
-    const [copied] = service.copy({
-      entry_id: saved?.['id'],
-      to_day: '2026-12-28',
-      to_meal: 'dinner',
-      time_of: () => ({
-        eaten_at: '2026-12-28T20:00:00+05:30',
-        time_assumed: false,
-      }),
-    });
-
-    expect(copied?.['id']).not.toBe(saved?.['id']);
-    const [keptMeal] = service.copy({
-      entry_id: saved?.['id'],
-      to_day: '2026-12-29',
-      time_of: USUAL,
-    });
-    expect(keptMeal?.meal).toBe('lunch');
-
-    expect(copied).toMatchObject({
-      food_day: '2026-12-28',
-      meal: 'dinner',
-      eaten_at: '2026-12-28T20:00:00+05:30',
-      name: 'Dal Tadka',
-      amount: 1,
-      unit: 'katori',
-      grams: 150,
-      nutrients: saved?.['nutrients'],
-      food_key: 'demo:2',
-      source: 'catalog',
-      exact_words: 'dal tadka',
-      flags: ['estimate'],
-      deleted: false,
-    });
-  });
-
-  it('keeps logged_from and maps source groups to new groups', () => {
+describe('SqliteLogService.readVersion', () => {
+  it('reads the present version and an old version with their images', () => {
     const db = memoryMain();
     const service = new SqliteLogService(db, new FixedClock());
-    service.add([
-      entry({
-        name: 'A',
-        log_group: 'groupA',
-        logged_from: 'meal:testmeal01',
-      }),
-      entry({
-        name: 'B',
-        log_group: 'groupA',
-        logged_from: 'meal:testmeal01',
-      }),
-      entry({name: 'C'}),
-      entry({name: 'D'}),
+    const [saved] = service.add([
+      entry({made_by: {repeat_key: 'first', item: 0}}),
     ]);
-    const rowOf = (id: string) =>
-      db
-        .prepare('SELECT logged_from, log_group FROM log_entries WHERE id = ?')
-        .get(id) as {logged_from: string | null; log_group: string | null};
-    const copied = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-28',
-      time_of: USUAL,
-    });
-    const byName = new Map(copied.map(item => [item.name, item.id]));
-    const a = rowOf(byName.get('A') ?? '');
-    const b = rowOf(byName.get('B') ?? '');
-    const c = rowOf(byName.get('C') ?? '');
-    const d = rowOf(byName.get('D') ?? '');
-    expect(a.logged_from).toBe('meal:testmeal01');
-    expect(b.logged_from).toBe('meal:testmeal01');
-    expect(a.log_group).not.toBeNull();
-    expect(a.log_group).not.toBe('groupA');
-    expect(b.log_group).toBe(a.log_group);
-    expect(c.log_group).not.toBeNull();
-    expect(c.log_group).not.toBe(a.log_group);
-    expect(d.log_group).not.toBeNull();
-    expect(d.log_group).not.toBe(a.log_group);
-    expect(d.log_group).not.toBe(c.log_group);
-    expect(c.logged_from).toBeNull();
+    const id = saved?.['id'] ?? '';
+    link(db, id, 'image:before0001');
+    service.update(id, {name: 'Dal', amount: 2});
+    db.prepare('DELETE FROM image_links WHERE target_id = ?').run(id);
 
-    const next = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-29',
-      time_of: USUAL,
+    expect(service.readVersion(id, 1)).toMatchObject({
+      entry: {
+        id,
+        version: 1,
+        name: 'Dal Tadka',
+        amount: 1,
+        made_by: {repeat_key: 'first', item: 0},
+      },
+      image_ids: ['image:before0001'],
     });
-    const nextA = rowOf(next.find(item => item.name === 'A')?.id ?? '');
-    expect(nextA.log_group).not.toBe(a.log_group);
+    expect(service.readVersion(id, 2)).toEqual({
+      entry: service.get(id),
+      image_ids: [],
+    });
   });
 
-  it('writes the time and the mark that time_of gives for each source', () => {
-    const service = new SqliteLogService(memoryMain(), new FixedClock());
-    service.add([
-      entry({name: 'Exact', eaten_at: '2026-12-27T08:00:00+05:30'}),
-      entry({
-        name: 'Guess',
-        eaten_at: '2026-12-27T13:30:00+05:30',
-        time_assumed: true,
-      }),
-    ]);
-    const copied = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-28',
-      to_meal: 'dinner',
-      time_of: (source, meal) => ({
-        eaten_at: `${source.eaten_at?.replace('12-27', '12-28')}`,
-        time_assumed: source.time_assumed && meal === 'dinner',
-      }),
+  it('gives a column that an old row does not have its present value', () => {
+    const db = memoryMain();
+    const service = new SqliteLogService(db, new FixedClock());
+    const [saved] = service.add([entry({time_assumed: true})]);
+    const id = saved?.['id'] ?? '';
+    service.update(id, {name: 'Dal'});
+    db.prepare(
+      `UPDATE entry_versions
+       SET row_json = json_remove(row_json, '$.time_assumed', '$.partial_json')`,
+    ).run();
+
+    expect(service.readVersion(id, 1).entry).toMatchObject({
+      name: 'Dal Tadka',
+      time_assumed: true,
     });
-    expect(
-      copied.map(item => [item.name, item.eaten_at, item.time_assumed]),
-    ).toEqual([
-      ['Exact', '2026-12-28T08:00:00+05:30', false],
-      ['Guess', '2026-12-28T13:30:00+05:30', true],
-    ]);
   });
 
-  it('copies a meal or a day, keeps old meals, skips deleted rows, and handles a day copied onto itself', () => {
-    const service = new SqliteLogService(memoryMain(), new FixedClock());
-    const [breakfast] = service.add([
-      entry({name: 'Eggs', meal: 'breakfast', eaten_at: null}),
-      entry({name: 'Dal', meal: 'lunch'}),
-      entry({name: 'Tea', meal: 'snack'}),
-    ]);
-    service.remove(breakfast?.['id'] ?? '');
-
-    const mealCopy = service.copy({
-      from_day: '2026-12-27',
-      from_meal: 'lunch',
-      to_day: '2026-12-28',
-      time_of: USUAL,
-    });
-    expect(mealCopy.map(item => item.name)).toEqual(['Dal']);
-    expect(mealCopy[0]?.meal).toBe('lunch');
-
-    const dayCopy = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-28',
-      time_of: USUAL,
-    });
-    expect(dayCopy.map(item => item.name).sort()).toEqual(['Dal', 'Tea']);
-    expect(service.day('2026-12-28')).toHaveLength(3);
-
-    const sameDayCopy = service.copy({
-      from_day: '2026-12-27',
-      to_day: '2026-12-27',
-      time_of: USUAL,
-    });
-    expect(sameDayCopy).toHaveLength(2);
-    expect(service.day('2026-12-27')).toHaveLength(4);
-  });
-
-  it('throws deleted for a deleted entry and not_found when nothing is copied', () => {
+  it('refuses a missing entry, a missing version and a deleted version', () => {
     const service = new SqliteLogService(memoryMain(), new FixedClock());
     const [saved] = service.add([entry()]);
     const id = saved?.['id'] ?? '';
     service.remove(id);
-    expect(
-      codeOf(() =>
-        service.copy({entry_id: id, to_day: '2026-12-28', time_of: USUAL}),
-      ),
-    ).toBe('deleted');
-    expect(
-      codeOf(() =>
-        service.copy({
-          from_day: '2026-12-27',
-          to_day: '2026-12-28',
-          time_of: USUAL,
-        }),
-      ),
-    ).toBe('not_found');
-    expect(
-      codeOf(() =>
-        service.copy({
-          entry_id: 'entry:missing00',
-          to_day: '2026-12-28',
-          time_of: USUAL,
-        }),
-      ),
-    ).toBe('not_found');
+
+    expect(codeOf(() => service.readVersion('entry:missing00', 1))).toBe(
+      'not_found',
+    );
+    expect(codeOf(() => service.readVersion(id, 3))).toBe('not_found');
+    expect(() => service.readVersion(id, 3)).toThrow(
+      /It is at version 2\..*0\.10\.0/,
+    );
+    expect(codeOf(() => service.readVersion(id, 2))).toBe('deleted');
+    expect(() => service.readVersion(id, 2)).toThrow(/before the delete/);
+    expect(service.readVersion(id, 1).entry.deleted).toBe(false);
   });
 });
 

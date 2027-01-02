@@ -10,6 +10,7 @@ Self-hosted food log for one user: food search, log, water, recipes, goals and i
 - `src/core/metrics/`: which days and values count. `get_log` and `get_metrics` use it. `src/core/days/`: the day status.
 - `src/sources/`: one importer for each type of food database. `src/catalog/`: the build and the reader of `catalog.db`.
 - `src/images/`: the image files. Only this folder uses `sharp`.
+- `src/core/portions/`: units and weights. `changeQuantity` is the one rule for a new amount, unit or weight of the same food.
 - `src/core/text`, `nutrition`, `day`, `db`: shared helpers. Use them. Do not write your own.
 - `skills/food-log/`: the starter skill for AI agents. Change it if the behavior of a tool changes.
 - `migrations/`: plain SQL for main.db, restaurants.db and catalog.db.
@@ -25,7 +26,7 @@ Self-hosted food log for one user: food search, log, water, recipes, goals and i
 - Node 26 runs the TypeScript directly. Import with the `.ts` ending. Do not use enums, parameter properties or a build step.
 - `null` means "not known". Never turn it into 0.
 - better-sqlite3 is synchronous, so core functions are too. Several writes go in one transaction.
-- Change a food or water entry only with `writeEntry` (`src/core/log/entry_writes.ts`). It keeps the old version.
+- Change a food or water entry only with `writeEntry` (`src/core/log/entry_writes.ts`). It keeps the old version. Read a version with `readEntryVersion` in the same file.
 - A new output field also goes into the stored answers of the repeat keys (`CONTRIBUTING.md`).
 - Throw `CrumbError` for a mistake that the client can correct. The message says how.
 - Google TypeScript style: file names in snake_case, a JSDoc comment on each export, `private` and not `#`. No default export, no `any`, no `!`.

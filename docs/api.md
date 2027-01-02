@@ -32,7 +32,7 @@ The URL is `/mcp`. The server uses the Streamable HTTP transport. This example s
 | (none)           | `POST /api/log/import`                         | Add up to 500 old entries                |
 | `log_water`      | `POST /api/log/water`                          | Log water                                |
 | `update_entry`   | `PATCH /api/log/{id}`                          | Correct or move an entry                 |
-| `copy_entries`   | `POST /api/log/copy`                           | Copy an entry, a meal or a day           |
+| `copy_entries`   | `POST /api/log/copy`                           | Copy entries, a meal or a day            |
 | `get_log`        | `GET /api/log`                                 | Read days, totals, goals and averages    |
 | `get_metrics`    | `GET /api/metrics`                             | Read the figures of a period             |
 | `set_day`        | `PUT /api/days/{food_day}`                     | Set or clear the status of a day         |
@@ -115,18 +115,58 @@ Send `estimate: true` in an item if the values are an estimate. The entry then h
 
 - The value that you send wins over the mark of the food. Without it, the food decides.
 - For a saved meal, it applies to each entry.
+- The lines of recipes and saved meals have [their own mark](data-rules.md#name-and-estimate-of-a-line).
 - `update_entry` and the import also accept `estimate`. An edit keeps the flag, but if it changes the food, the new food decides.
 - Water has no estimate mark.
+
+### Change a quantity
+
+`update_entry`, an edit with `save_recipe` or `save_meal`, and `changes.set` use [one rule](data-rules.md#a-new-quantity-of-the-same-food) for a new quantity. With a `food_key`, `update_entry` calculates from that food. In a line, only a different `food_key` does this.
 
 ### Entries of one item
 
 `log_group` is the same for all entries of one logged item, for example the foods of a saved meal. `logged_from` is the ID of that saved meal, or `null`.
 
-## Copy a day
+### The call that made an entry
+
+Each food and water entry has `made_by`: `{"repeat_key": "...", "item": 0}`, or `null`.
+
+- `repeat_key` is the [repeat key](#repeated-calls) of the call that made the entry.
+- `item` is the position in `items` or `entries`, from 0. It is 0 for `log_water` and for a copy with `entry_id`. It is `null` for a copy of a day or a meal.
+- `made_by` is `null` without a repeat key, for an import, and for an entry from before version 0.11.0.
+- An edit and `to_version` do not change it. A copy gets the key of its own call.
+
+## Copy entries
+
+`copy_entries` and `POST /api/log/copy` take one of `entry_id`, `from_day` or `entries`. `entry_id` copies the present version of one entry.
+
+### Copy exact versions
+
+`entries` is a list of 1 to 50 versions of food and water entries:
+
+```json
+{
+  "entries": [
+    {"id": "<id of an entry>", "version": 2},
+    {"id": "<id of a water entry>", "version": 1}
+  ],
+  "to_day": "2026-01-31"
+}
+```
+
+- Each `id` can be in the list only one time. `to_day`, `to_meal`, `eaten_at` and `repeat_key` can go with it.
+- Crumb copies exactly that version, also if the entry changed, moved or was deleted later.
+- Crumb refuses a version that is deleted. Send the version before it.
+- A version that does not exist gives `not_found`. Crumb has no [old versions](#go-back-to-an-old-version) of changes before version 0.10.0.
+- A copy has the images of its version. Deleted and removed images give the same `notes` as `to_version`.
+- A copy keeps `logged_from` and the flags. Entries of one old `log_group` get one new group.
+- If one entry has an error, Crumb copies nothing.
+
+### Times of copies
 
 A copy of a full day keeps the clock time of each food and water entry. If this time is later than now on the present day, the copy gets the present time. If you send `eaten_at`, each food gets that time. An entry with a [usual time](data-rules.md#the-usual-time) gets the usual time of the new day and meal.
 
-A copy of one entry or one meal to the present day gets the present time. For a different day, it gets the usual time.
+A copy with `entry_id` or `entries`, or a copy of one meal, to the present day gets the present time. For a different day, it gets the usual time.
 
 ## Meal subtotals
 
@@ -172,6 +212,7 @@ curl -H "Authorization: Bearer <token>" \
 - For each nutrient, the answer has `days_used`, `mean`, `median`, `sd`, `at_least` and the goal results.
 - A name that no entry of the log has gives `null`, also on a fast day. Examine the spelling.
 - It can also have `energy_percent` (protein, carbs, fat and saturated fat) or `per_1000_kcal` (fibre).
+- `log_start` has `food` and `water`: the first day with an entry that is not deleted, or `null`. It does not depend on the period.
 - `days` shows the number of days that count, the days that do not count with the reason, and `check_days`.
 - `compare=previous` compares with the same number of days directly before `from`. `too_few_days` is `true` if one period has fewer than 14 days in the average of that nutrient.
 
@@ -342,7 +383,8 @@ A client can keep changes and send them days later. Obey these rules:
 3. If the item has a version, send it with each edit, delete and restore. Send the `status_version` with a day status.
 4. Send the calls in the order of the actions.
 5. If you get `version_conflict`, read the item again. Then ask the user.
-6. Upload a photo directly before the entry that uses it. Crumb removes an image that no item uses after 24 hours.
+6. If you lose an answer, you can find your entries in the log with [`made_by`](#the-call-that-made-an-entry).
+7. Upload a photo directly before the entry that uses it. Crumb removes an image that no item uses after 24 hours.
 
 `GET /api/settings` gives `time_zone`, `glass_ml` and `bottle_ml` with the meal times. These three are read only, because the server configuration sets them.
 

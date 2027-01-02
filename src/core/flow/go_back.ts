@@ -27,14 +27,18 @@ function daySummaries(
   return days.map(day => deps.history.day(day));
 }
 
-function imageNotes(links: {deleted: string[]; gone: string[]}): string[] {
+/** The notes about the images that `relink` linked to an entry. */
+export function imageNotes(
+  entryId: string,
+  links: {deleted: string[]; gone: string[]},
+): string[] {
   return [
     ...links.deleted.map(
       id =>
-        `${id} is deleted. It is linked to the entry again, and it stays hidden until you restore it.`,
+        `${id} is deleted. It is linked to ${entryId}, and it stays hidden until you restore it.`,
     ),
     ...links.gone.map(
-      id => `${id} is gone. The entry does not have this image now.`,
+      id => `${id} is gone. ${entryId} does not have this image.`,
     ),
   ];
 }
@@ -68,7 +72,7 @@ export function goBack(
   return {
     entry,
     water: null,
-    notes: imageNotes(links),
+    notes: imageNotes(id, links),
     days: daySummaries(deps, oldDay, entry.food_day),
   };
 }

@@ -85,6 +85,8 @@ node src/transfer/transfer_command.ts export <folder>
 
 In `crumb.json`, a recipe has `links` and `import_key`, an ingredient has `group`, and `partial` names the values that are only a minimum. `daily.csv` shows a day with a partial value in the column for missing values. `food.csv` has them in the column `partial`.
 
+In `crumb.json`, each food and water entry has [`made_by`](api.md#the-call-that-made-an-entry). Each ingredient and each food of a saved meal has [`estimate`](data-rules.md#name-and-estimate-of-a-line).
+
 `entry_versions` in `crumb.json` has the old versions of each food and water entry, with their image IDs. `food.csv` has the column `time_assumed` at the end.
 
 An export contains your full food history. Keep it in a safe location. An export is not a backup. To restore a server, use a [backup](../deploy/README.md#backup).

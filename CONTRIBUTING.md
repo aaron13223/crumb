@@ -39,8 +39,8 @@ The Git hook runs `npm run check` before each commit. One test measures the sear
 
 Crumb stores the answer of each call with a repeat key and gives it again at any time. Thus a stored answer must always match the present output schema.
 
-- If you add an output field, also add it to the stored answers in the same migration. `migrations/main/008_versions.sql` shows how.
-- `src/mcp/stored_answers.test.ts` repeats the calls of an old release. Do not change the old fixture in `tests/fixtures/`.
+- If you add an output field, also add it to the stored answers in the same migration. `migrations/main/009_made_by_and_line_estimate.sql` shows how.
+- `src/mcp/stored_answers.test.ts` repeats the calls of old releases. Do not change the old fixtures in `tests/fixtures/`.
 - If you add a column to the food or water entries, decide if it comes back in `src/core/log/write_old_version.ts`.
 
 ## Food sources

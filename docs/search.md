@@ -40,7 +40,7 @@ A match is sure only if all these conditions are true:
 3. If a food from the catalog or a menu has a brand, the request contains the brand.
 4. No other near match has a different kcal value.
 5. The kcal value and the portion are known.
-6. The food has no flag. An estimate, a repaired match or a word-beginning match is never sure.
+6. The food has no flag. An estimate, a repaired match or a word-beginning match is never sure. But your own recipe or saved meal with an estimated line can be sure.
 7. No own food replaces the food. This applies only if the request does not permit own foods.
 
 Condition 4 has an exception for a first food that has the exact name, a rank and no brand. Crumb then ignores the catalog foods from later sources in `sources.yaml`. The exception does not apply if the request is the main name of the near match, but only another name of the first food.

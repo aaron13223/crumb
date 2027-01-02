@@ -24,6 +24,11 @@ const timeAssumedSchema = z
   .boolean()
   .describe('True = eaten_at is the usual time of the meal, not a known time.');
 
+const madeBySchema = z
+  .object({repeat_key: z.string(), item: z.int().nullable()})
+  .nullable()
+  .describe('The call that made the entry.');
+
 /** Schema of: log entry. */
 export const logEntrySchema = z.object({
   id: logIdSchema,
@@ -49,6 +54,7 @@ export const logEntrySchema = z.object({
     .string()
     .nullable()
     .describe('The same for all entries of one logged item.'),
+  made_by: madeBySchema,
   time_assumed: timeAssumedSchema,
   version: z.int(),
   deleted: z.boolean(),
@@ -63,6 +69,7 @@ export const waterEntrySchema = z.object({
   eaten_at: z.string().nullable(),
   ml: z.number(),
   exact_words: z.string().nullable(),
+  made_by: madeBySchema,
   time_assumed: timeAssumedSchema,
   version: z.int(),
   deleted: z.boolean(),
@@ -300,8 +307,13 @@ export const updateEntryInputSchema = z.object({
   amount: amountSchema
     .optional()
     .describe('A new amount scales the nutrients. For water: with unit.'),
-  unit: unitSchema.optional(),
-  grams: z.number().positive().nullable().optional(),
+  unit: unitSchema.optional().describe('Send amount with a new unit.'),
+  grams: z
+    .number()
+    .positive()
+    .nullable()
+    .optional()
+    .describe('New grams scale the nutrients.'),
   nutrients: nutrientsInputSchema
     .optional()
     .describe('Replaces only the values that are given.'),
@@ -336,12 +348,25 @@ export const updateEntryOutputSchema = z.object({
   days: z.array(daySummarySchema).describe('Each day that changed.'),
 });
 
-/** Copy one entry, one meal of a day, or a whole day. */
+const ONE_TO_50 = 'Send 1 to 50 entries.';
+
+const entryVersionSchema = z.strictObject({
+  id: logIdSchema,
+  version: z.int().positive(),
+});
+
+/** Copy one entry, exact versions, one meal of a day, or a whole day. */
 export const copyEntriesInputSchema = z
   .object({
     entry_id: logIdSchema.optional(),
     from_day: foodDaySchema.optional(),
     from_meal: mealSchema.optional(),
+    entries: z
+      .array(entryVersionSchema)
+      .min(1, ONE_TO_50)
+      .max(50, ONE_TO_50)
+      .optional()
+      .describe('Exact versions, present or old.'),
     to_day: foodDaySchema.optional().describe('Default: today.'),
     to_meal: mealSchema.optional().describe('Default: the same meal.'),
     eaten_at: eatenAtSchema.optional(),
@@ -351,8 +376,24 @@ export const copyEntriesInputSchema = z
       .describe('With a whole day: copy its water too.'),
     repeat_key: repeatKeySchema.optional(),
   })
-  .refine(i => (i.entry_id === undefined) !== (i.from_day === undefined), {
-    message: 'Give entry_id or from_day, not both.',
+  .refine(
+    i =>
+      [i.entry_id, i.from_day, i.entries].filter(value => value !== undefined)
+        .length === 1,
+    {message: 'Give exactly one of entry_id, from_day or entries.'},
+  )
+  .superRefine((input, context) => {
+    const seen = new Set<string>();
+    input.entries?.forEach(({id}, index) => {
+      if (seen.has(id)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['entries', index],
+          message: `${id} is in entries two times. Send each ID one time.`,
+        });
+      }
+      seen.add(id);
+    });
   });
 
 /** Schema of: copy entries output. */

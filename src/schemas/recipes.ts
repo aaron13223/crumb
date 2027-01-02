@@ -30,9 +30,11 @@ export const recipeLinkInputSchema = recipeLinkSchema.extend({
  * whole list in the new order. A line with only `id` keeps the old line.
  */
 export const ingredientInputSchema = z.object({
-  id: z.string().optional().describe('Line ID of an existing ingredient.'),
+  id: z.string().optional().describe('ID of an existing line.'),
   food_key: foodKeySchema.optional(),
-  name: nameSchema.optional().describe('Required when there is no food_key.'),
+  name: nameSchema
+    .optional()
+    .describe('Wins over the food name. Required without food_key.'),
   amount: amountSchema.nullable().optional(),
   unit: unitSchema.nullable().optional(),
   grams: z.number().positive().nullable().optional(),
@@ -40,10 +42,11 @@ export const ingredientInputSchema = z.object({
   note: z.string().max(500).nullable().optional(),
   group: groupSchema
     .optional()
-    .describe('Part of the recipe, for example "Filling". null = no group.'),
+    .describe('For example "Filling". null = no group.'),
   nutrients: nutrientsInputSchema
     .optional()
-    .describe('Values for this amount. They win over the values of the food.'),
+    .describe('For this amount. They win over the food.'),
+  estimate: z.boolean().optional(),
 });
 
 /** Schema of: ingredient. */
@@ -58,6 +61,7 @@ export const ingredientSchema = z.object({
   note: z.string().nullable(),
   group: z.string().nullable(),
   nutrients: nutrientsSchema.describe('A stored copy, for this amount.'),
+  estimate: z.boolean(),
 });
 
 /** Nutrients with the names of the lines that have no value for them. */

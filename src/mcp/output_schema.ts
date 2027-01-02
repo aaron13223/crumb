@@ -148,7 +148,13 @@ export function advertisedOutputSchema(
   };
 }
 
-/** Removes what each client knows: the JSON Schema version and the integer limits. */
+/** Formats that say all that their long pattern says. */
+const CLEAR_FORMATS = new Set<Json>(['date', 'date-time']);
+
+/**
+ * Removes what each client knows: the JSON Schema version, the integer limits
+ * and the pattern of a date or a time.
+ */
 function withoutDefaults(node: Json): Json {
   if (Array.isArray(node)) return node.map(withoutDefaults);
   if (!isObject(node)) return node;
@@ -157,6 +163,9 @@ function withoutDefaults(node: Json): Json {
     if (key === '$schema') continue;
     if (key === 'maximum' && value === Number.MAX_SAFE_INTEGER) continue;
     if (key === 'minimum' && value === Number.MIN_SAFE_INTEGER) continue;
+    if (key === 'pattern' && CLEAR_FORMATS.has(node['format'] ?? null)) {
+      continue;
+    }
     out[key] = withoutDefaults(value);
   }
   return out;

@@ -113,6 +113,9 @@ Save a recipe with `save_recipe`. Send a name, the ingredients and, if you know 
 - Send the main source in `source_url` and other links in `links`.
 - For an import, send a stable ID in `import_key`. If the answer has `already_there: true`, Crumb wrote nothing.
 - If you do not know the kcal of an ingredient, do not send 0. The kcal of the recipe is then `partial`.
+- To change the quantity of a line, send its `id` with `amount` and `unit`, or `grams`. This also applies to saved meals.
+- If you estimate the values of a line, send `estimate: true` in the line. This also applies to saved meals.
+- A `name` in a line replaces the name of the food. With a `food_key`, send `name` only for a different name.
 
 ## Water
 
@@ -122,6 +125,9 @@ Log plain water with `log_water`. The units are `ml`, `l`, `glass` and `bottle`.
 
 1. Find the entry with `get_log`, if you do not have its ID.
 2. Change it with `update_entry`. Do not log the food again.
+   - For a new quantity, send `amount` and `unit`, or `grams`. Do not send `food_key`, so that typed values stay correct.
+   - With a new `unit`, always send `amount` too.
+   - Send `food_key` only if the food was incorrect, or to calculate again from the food.
 3. To delete an entry, use `delete_item`. If two entries can be the correct one, ask the user first.
 4. To bring back a deleted entry, use `restore_item`.
 
@@ -130,6 +136,8 @@ To undo an edit, use `update_entry` with `to_version`. For the version before th
 If Crumb gives `version_conflict`, a different client changed the item. Read it again before you change it.
 
 If the user eats the same meal again, use `copy_entries`. A copy of a full day keeps the known clock times.
+
+To copy an entry as it was before a change or a delete, send `entries` with its `id` and the old `version`. For a deleted entry, that is the present version minus 1.
 
 For the total of one meal, read `meals` in the answer of `get_log`.
 
@@ -149,6 +157,7 @@ Set goals with `set_goal`, only as the user tells you. An empty call reads them.
 
 Use `get_metrics` for questions about a week, a month, a trend, a goal or the sources of a nutrient. Do not calculate averages from `get_log`.
 
+- `log_start` has the first day of the food log and of the water log.
 - Today and incomplete days do not count. The default is the last 7 finished days.
 - To compare with the period before, send `compare: "previous"` and at least 14 days.
 - For the largest sources, send one nutrient and `group_by: "food"`.

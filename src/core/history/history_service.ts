@@ -29,24 +29,15 @@ import {
 } from '../log/log_rows.ts';
 import type {LogRow, OrderKey} from '../log/log_rows.ts';
 import {normalizeText} from '../text/normalize.ts';
+import {WATER_COLUMNS, toWaterEntry} from '../water/water_rows.ts';
+import type {WaterRow} from '../water/water_rows.ts';
 import {mealSubtotals} from './meal_subtotals.ts';
 import {dayAverage, periodAverages} from './period_averages.ts';
 
 const UNDERSCORE_TOKEN = 'qzxjunderscoreqzxj';
 
-interface WaterRow {
-  readonly seq: number;
-  readonly id: string;
-  readonly food_day: string;
-  readonly eaten_at: string | null;
-  readonly ml: number;
-  readonly exact_words: string | null;
-  readonly time_assumed: number;
-  readonly version: number;
-  readonly deleted_at: string | null;
-  readonly created_at: string;
-  readonly updated_at: string;
-}
+/** A water row with its row number, which decides the order. */
+type OrderedWaterRow = WaterRow & {readonly seq: number};
 
 interface FoodQuery {
   readonly meal?: Meal;
@@ -54,22 +45,9 @@ interface FoodQuery {
   readonly includeDeleted?: boolean;
 }
 
-const WATER_COLUMNS = [
-  'id',
-  'food_day',
-  'eaten_at',
-  'ml',
-  'exact_words',
-  'time_assumed',
-  'version',
-  'deleted_at',
-  'created_at',
-  'updated_at',
-].join(', ');
-
 const WATER_SELECT = `rowid AS seq, ${WATER_COLUMNS}`;
 
-function compareWaterRows(a: WaterRow, b: WaterRow): number {
+function compareWaterRows(a: OrderedWaterRow, b: OrderedWaterRow): number {
   const day = compareText(a.food_day, b.food_day);
   if (day !== 0) return day;
   const time = compareTimes(a.eaten_at, b.eaten_at);
@@ -161,21 +139,6 @@ function decodeCursor(cursor: string): OrderKey {
     eaten_at: eatenAt,
     created_at: createdAt,
     seq,
-  };
-}
-
-function toWaterEntry(row: WaterRow): WaterEntry {
-  return {
-    id: row.id,
-    food_day: row.food_day,
-    eaten_at: row.eaten_at,
-    ml: row.ml,
-    exact_words: row.exact_words,
-    time_assumed: row.time_assumed !== 0,
-    version: row.version,
-    deleted: row.deleted_at !== null,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
   };
 }
 
@@ -387,7 +350,7 @@ export class SqliteHistoryService implements HistoryService {
         `SELECT ${WATER_SELECT} FROM water_entries
          WHERE food_day >= ? AND food_day <= ? AND deleted_at IS NULL`,
       )
-      .all(from, to) as WaterRow[]) {
+      .all(from, to) as OrderedWaterRow[]) {
       const list = waterByDay.get(row.food_day) ?? [];
       list.push(row.ml);
       waterByDay.set(row.food_day, list);
@@ -497,7 +460,7 @@ export class SqliteHistoryService implements HistoryService {
   private waterRowsForDays(
     days: readonly string[],
     includeDeleted: boolean,
-  ): WaterRow[] {
+  ): OrderedWaterRow[] {
     if (days.length === 0) return [];
     const placeholders = days.map(() => '?').join(', ');
     const deletedClause = includeDeleted ? '' : ' AND deleted_at IS NULL';
@@ -506,7 +469,7 @@ export class SqliteHistoryService implements HistoryService {
         `SELECT ${WATER_SELECT} FROM water_entries
          WHERE food_day IN (${placeholders})${deletedClause}`,
       )
-      .all(...days) as WaterRow[];
+      .all(...days) as OrderedWaterRow[];
   }
 
   private liveWaterTotal(foodDay: string): number | null {

@@ -10,6 +10,7 @@ import type {
   QueryAmount,
 } from '../contracts/food_lookup.ts';
 import {normalizeText, singular, wordsOf} from '../text/normalize.ts';
+import {UNIT_ALIASES, canonicalUnit, gramsOfWeightUnit} from './units.ts';
 
 const PORTIONS_FILE = path.resolve(
   import.meta.dirname,
@@ -27,28 +28,6 @@ const LARGER_USUAL_UNITS: readonly string[] = [
   'handful',
 ];
 const SMALL_PIECE_GRAMS = 20;
-const UNIT_ALIASES: Readonly<Record<string, string>> = {
-  g: 'g',
-  gm: 'g',
-  gms: 'g',
-  gram: 'g',
-  kg: 'kg',
-  kilogram: 'kg',
-  ml: 'ml',
-  millilitre: 'ml',
-  milliliter: 'ml',
-  l: 'l',
-  litre: 'l',
-  liter: 'l',
-  tsp: 'tsp',
-  teaspoon: 'tsp',
-  tbsp: 'tbsp',
-  tablespoon: 'tbsp',
-  pc: 'piece',
-  pcs: 'piece',
-  piece: 'piece',
-  serve: 'serving',
-};
 
 const QUERY_NUMBER_WORDS: Readonly<Record<string, number>> = {
   one: 1,
@@ -113,15 +92,6 @@ function unique(values: readonly string[]): string[] {
 
 function withoutUnitNote(unit: string): string {
   return unit.replace(/\(.*$/, '').trim();
-}
-
-function canonicalUnit(unit: string): string {
-  return wordsOf(normalizeText(unit))
-    .map(word => {
-      const plain = singular(word);
-      return UNIT_ALIASES[plain] ?? plain;
-    })
-    .join(' ');
 }
 
 function unitLabel(unit: string): string {
@@ -459,9 +429,9 @@ export class RulePortionService implements PortionService {
       return this.fromGrams(food, request.grams, null);
     }
 
-    if (unitKey === 'g' || unitKey === 'kg') {
-      const grams = (amount ?? 1) * (unitKey === 'kg' ? 1000 : 1);
-      return this.fromGrams(food, grams, null);
+    const unitGrams = gramsOfWeightUnit(request.unit ?? null);
+    if (unitGrams !== null) {
+      return this.fromGrams(food, (amount ?? 1) * unitGrams, null);
     }
     if (unitKey === 'ml' || unitKey === 'l') {
       if (food.basis !== 'per_100g') return unknownPortion();

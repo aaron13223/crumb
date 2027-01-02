@@ -101,6 +101,7 @@ const LOG_ENTRY = {
   images: [],
   logged_from: null,
   log_group: null,
+  made_by: null,
   time_assumed: false,
   version: 1,
   deleted: false,
@@ -114,6 +115,7 @@ const WATER_ENTRY = {
   eaten_at: '2026-12-27T13:05:00+05:30',
   ml: 250,
   exact_words: null,
+  made_by: null,
   time_assumed: false,
   version: 1,
   deleted: false,
@@ -168,6 +170,7 @@ const INGREDIENT = {
   note: null,
   group: null,
   nutrients: nutrients({kcal: 100}),
+  estimate: false,
 } satisfies ReturnType<Crumb['saveRecipe']>['recipe']['ingredients'][number];
 
 const RECIPE = {
@@ -341,6 +344,7 @@ const SET_GOAL_OUTPUT = {
 const METRICS_OUTPUT = {
   from: '2026-12-20',
   to: '2026-12-26',
+  log_start: {food: null, water: null},
   days: {
     in_period: 7,
     counted: 0,

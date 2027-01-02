@@ -87,11 +87,6 @@ export function foodFlags(
   return withKcalFlag(flags, nutrients);
 }
 
-/** True if a log of this food gets the estimate mark. */
-export function isEstimateFood(food: FoodItem): boolean {
-  return food.estimate || food.flags.includes('estimate');
-}
-
 /** Sets or removes the estimate mark. The other flags stay. */
 export function withEstimateFlag(
   flags: readonly string[],
@@ -122,48 +117,6 @@ export function overlayStated(
 /** The note added when a write can be a duplicate of an entry. */
 export function duplicateNote(id: string): string {
   return `Possible duplicate of ${id}`;
-}
-
-/** Units that make sense for a food, for an unknown_unit message. */
-export function knownUnits(food: FoodItem): string[] {
-  const units: string[] = [];
-  const add = (unit: string): void => {
-    if (!units.includes(unit)) units.push(unit);
-  };
-  if (food.basis === 'per_100g') add('g');
-  for (const weight of food.serving_weights) add(weight.unit);
-  if (food.serving_grams !== null) add('serving');
-  if (
-    food.basis === 'per_serving' ||
-    food.kind === 'recipe' ||
-    food.kind === 'meal'
-  ) {
-    add('serving');
-  }
-  if (units.length === 0) add('serving');
-  return units;
-}
-
-/** The unknown_unit error shared by logFood and updateEntry. */
-export function unknownUnitError(
-  food: FoodItem | null,
-  unit: string | null,
-  action: 'log' | 'update',
-): CrumbError {
-  const units = food === null ? [] : knownUnits(food);
-  const wanted = unit === null ? 'the amount' : `the unit "${unit}"`;
-  const label = food === null ? 'this food' : `"${food.name}"`;
-  const known =
-    units.length === 0 ? '' : ` Known units for ${label}: ${units.join(', ')}.`;
-  const advice =
-    action === 'update'
-      ? ' Send grams or nutrients to calculate the entry.'
-      : ' Send a known unit, grams, or nutrients.';
-  return new CrumbError(
-    'unknown_unit',
-    `Cannot resolve ${wanted} for ${label}.${known}${advice}`,
-    {known_units: units},
-  );
 }
 
 /** True for absent, serving or portion units. */

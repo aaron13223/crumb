@@ -52,6 +52,7 @@ function ingredient() {
     state: null,
     note: null,
     group: null,
+    estimate: false,
     nutrients: nutrients({kcal: 100}),
   };
 }
@@ -254,6 +255,7 @@ describe('image fields in outputs', () => {
       images: [IMAGE_REF],
       logged_from: null,
       log_group: null,
+      made_by: null,
       time_assumed: false,
       version: 1,
       deleted: false,

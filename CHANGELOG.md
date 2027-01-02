@@ -4,6 +4,37 @@ This file shows the important changes in each version. The format is [Keep a Cha
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-02
+
+A new amount, unit or weight gives correct values in recipes, saved meals and the log. A client can copy an entry exactly as it was, and can see which call made it.
+
+**Make a backup before you update.** This version changes `main.db`, and 0.10.0 cannot open it after that. Use the command in [Backup](deploy/README.md#backup). You do not have to build a new catalog.
+
+### Added
+
+- `copy_entries` accepts `entries` with `id` and `version`. It [copies exact versions](docs/api.md#copy-exact-versions) of food and water entries.
+- Food and water entries show `made_by`: the [call and the item that made them](docs/api.md#the-call-that-made-an-entry).
+- The lines of recipes and saved meals have [`estimate`](docs/data-rules.md#name-and-estimate-of-a-line).
+- `get_metrics` has `log_start`, the first day of the food log and of the water log.
+- `crumb.json` has `made_by` and the `estimate` of lines.
+- `npm run recipes:check` lists the lines of recipes and saved meals whose grams do not fit the amount and the unit. It only reads and corrects nothing.
+
+### Changed
+
+- Recipe lines, saved meal lines, `changes.set` and `update_entry` without `food_key` use [one rule for a new quantity](docs/data-rules.md#a-new-quantity-of-the-same-food). It scales the values that the entry or the line has.
+- Typed values also scale with a new unit. For example, 400 typed kcal for 300 g become 133 kcal at 100 g, and do not come from the food again.
+- An edit that only adds a first weight or a first amount keeps the typed values, if Crumb cannot compare the quantities. Before, `update_entry` calculated them from the food or refused the edit.
+- `copy_entries` also gives a note if an image of the entry is deleted.
+- If Crumb cannot calculate a new quantity of a line with known values and you send no nutrients, it gives `unknown_unit`.
+- A `name` that you send with a `food_key` in a new or replaced line now applies. Before, Crumb ignored it.
+- One estimated line now marks the full entry of a logged recipe. Each entry of a saved meal gets the mark of its line.
+
+### Fixed
+
+- A new quantity of a recipe line or a saved meal line could keep the nutrients or the grams of the old quantity. Now they fit the new quantity.
+- `update_entry` with a new `food_key` could keep the nutrients of the old food, if the new food has no values for the sent grams. Now it gives `unknown_unit`, or saves only the sent nutrients.
+- With a new food and new grams, the amount in `g` or `kg` follows the grams.
+
 ## [0.10.0] - 2027-01-01
 
 An app without a connection can send its changes days later, or send them again. Crumb then makes no duplicate and does not remove a newer change.
@@ -236,7 +267,8 @@ The first public version.
 - Docker image, Compose file, nightly backup, and restore.
 - `npm run check:text`, which examines the text for ASD-STE100 rules.
 
-[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/aaron13223/crumb/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/aaron13223/crumb/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/aaron13223/crumb/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/aaron13223/crumb/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/aaron13223/crumb/compare/v0.7.0...v0.8.0

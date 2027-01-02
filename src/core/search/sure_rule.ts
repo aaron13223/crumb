@@ -342,7 +342,10 @@ export function sureRule(check: SureCheck): string[] {
   if (!candidate.portion.known) {
     add('The portion is not known.');
   }
-  if (candidate.food.estimate) {
+  // A recipe or a saved meal is the choice of the user. An estimate on one of
+  // its lines marks the log, but it does not make the food less sure.
+  const {kind} = candidate.food;
+  if (candidate.food.estimate && kind !== 'recipe' && kind !== 'meal') {
     add('The values for this food are an estimate.');
   }
   if (!corrected && candidate.match === 'typo') {

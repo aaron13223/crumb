@@ -42,6 +42,14 @@ export function nutrientValue(
     : (nutrients.micros[name] ?? null);
 }
 
+/** True if at least one value is known. */
+export function hasKnownValue(nutrients: Nutrients): boolean {
+  return (
+    NUTRIENT_KEYS.some(key => nutrients[key] !== null) ||
+    Object.keys(nutrients.micros).length > 0
+  );
+}
+
 /** True if the value is not known, or if it is only a minimum. */
 export function isIncompleteValue(nutrients: Nutrients, name: string): boolean {
   return (

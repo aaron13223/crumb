@@ -194,6 +194,40 @@ describe('SqliteSavedMealService create and edits', () => {
   });
 });
 
+describe('SqliteSavedMealService new quantity of a line', () => {
+  /** A meal with one line of 2 katori: 300 g. */
+  function katoriMeal(typed: {kcal?: number} = {}) {
+    const {service} = setup([
+      foodItem({serving_weights: [{unit: 'katori', grams: 150}]}),
+    ]);
+    const meal = service.save({
+      name: 'Breakfast',
+      items: [{...item(FOOD_KEY, 2, 'katori'), nutrients: typed}],
+    });
+    const id = at(meal.items, 0).id;
+    const edit = (line: {amount?: number; unit?: string}) =>
+      service.save({id: meal.id, version: 1, items: [{...line, id}]});
+    return {service, meal, edit};
+  }
+
+  it('calculates the new amount and unit, and the total', () => {
+    const edited = katoriMeal().edit({amount: 100, unit: 'g'});
+    expect(at(edited.items, 0).grams).toBe(100);
+    expect(edited.total.nutrients.kcal).toBe(100);
+  });
+
+  it('scales typed kcal with a unit change', () => {
+    const edited = katoriMeal({kcal: 400}).edit({amount: 100, unit: 'g'});
+    expect(edited.total.nutrients.kcal).toBeCloseTo(133.333, 3);
+  });
+
+  it('writes nothing for a unit that it cannot calculate', () => {
+    const {service, meal, edit} = katoriMeal();
+    expect(getError(() => edit({unit: 'handful'})).code).toBe('unknown_unit');
+    expect(service.view(meal.id)).toEqual(meal);
+  });
+});
+
 describe('SqliteSavedMealService forLog and provider', () => {
   it('applies log changes only to the returned lines and scales by factor', () => {
     const {service} = setup([

@@ -275,6 +275,55 @@ describe('SqliteRecipeService edits and versions', () => {
   });
 });
 
+describe('SqliteRecipeService new quantity of a line', () => {
+  /** A recipe with one line of 2 katori: 300 g. */
+  function katoriRecipe(typed: {kcal?: number} = {}) {
+    const {service} = setup([
+      foodItem({serving_weights: [{unit: 'katori', grams: 150}]}),
+    ]);
+    const recipe = service.save({
+      name: 'Dal',
+      ingredients: [{...ingredient(FOOD_KEY, 2, 'katori'), nutrients: typed}],
+    }).recipe;
+    const id = at(recipe.ingredients, 0).id;
+    const edit = (line: {amount?: number; unit?: string}) =>
+      service.save({
+        id: recipe.id,
+        version: 1,
+        ingredients: [{...line, id}],
+      }).recipe;
+    return {service, recipe, edit};
+  }
+
+  it('calculates the new amount and unit, and the total', () => {
+    const edited = katoriRecipe().edit({amount: 100, unit: 'g'});
+    expect(at(edited.ingredients, 0).grams).toBe(100);
+    expect(edited.total.nutrients.kcal).toBe(100);
+  });
+
+  it('scales typed kcal with a unit change', () => {
+    const edited = katoriRecipe({kcal: 400}).edit({amount: 100, unit: 'g'});
+    expect(edited.total.nutrients.kcal).toBeCloseTo(133.333, 3);
+  });
+
+  it('writes nothing for a unit that it cannot calculate', () => {
+    const {service, recipe, edit} = katoriRecipe();
+    expect(getError(() => edit({unit: 'handful'})).code).toBe('unknown_unit');
+    expect(service.view(recipe.id)).toEqual(recipe);
+  });
+
+  it('takes a new line with an unknown unit and names it as missing', () => {
+    const {service} = setup();
+    const recipe = service.save({
+      name: 'Dal',
+      ingredients: [ingredient(FOOD_KEY, 1, 'handful')],
+    }).recipe;
+    expect(at(recipe.ingredients, 0).grams).toBeNull();
+    const missing = recipe.total.missing.find(item => item.nutrient === 'kcal');
+    expect(missing?.names).toEqual(['Test Food']);
+  });
+});
+
 describe('SqliteRecipeService copies and scale', () => {
   it('copies with a default name, new line IDs and independent values', () => {
     const {clock, service} = setup();

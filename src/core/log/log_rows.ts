@@ -3,9 +3,11 @@ import {MEALS} from '../../schemas/common.ts';
 import type {Meal, Nutrients} from '../../schemas/common.ts';
 import type {LogEntry} from '../../schemas/log.ts';
 import {partialFrom, withPartial} from '../nutrition/nutrients.ts';
+import {madeByOfRow} from './made_by.ts';
+import type {MadeByRow} from './made_by.ts';
 
 /** One row, as `LOG_SELECT` reads it. */
-export interface LogRow {
+export interface LogRow extends MadeByRow {
   readonly seq: number;
   readonly id: string;
   readonly food_day: string;
@@ -70,6 +72,8 @@ const LOG_COLUMNS = [
   'flags_json',
   'logged_from',
   'log_group',
+  'made_by_key',
+  'made_by_item',
   'time_assumed',
   'version',
   'deleted_at',
@@ -184,6 +188,7 @@ export function toLogEntry(row: LogRow): LogEntry {
     images: [],
     logged_from: row.logged_from,
     log_group: row.log_group,
+    made_by: madeByOfRow(row),
     time_assumed: row.time_assumed !== 0,
     version: row.version,
     deleted: row.deleted_at !== null,

@@ -54,7 +54,7 @@ describe('updateEntry food amounts, units and grams', () => {
     expect(result.days[0]?.total.nutrients.kcal).toBe(390);
   });
 
-  it('recalculates from the food key for a new unit and for grams', () => {
+  it('gives new values for a new unit and for grams', () => {
     const {app} = setupFlow();
     const logged = logFood(app, [
       {food_key: 'demo:2', amount: 1, unit: 'katori'},
@@ -182,6 +182,127 @@ describe('updateEntry food amounts, units and grams', () => {
     });
     expect(result.entry?.grams).toBeNull();
     expect(result.entry?.nutrients.kcal).toBe(195);
+  });
+});
+
+describe('updateEntry new quantity of the same food', () => {
+  function logged(items: unknown[]) {
+    const {app} = setupFlow();
+    return {app, id: logFood(app, items).entries[0]?.id ?? ''};
+  }
+
+  const typed = {
+    food_key: 'demo:2',
+    amount: 300,
+    unit: 'g',
+    nutrients: {kcal: 400},
+  };
+
+  it('scales a typed kcal for a new amount with its unit', () => {
+    const {app, id} = logged([typed]);
+    const result = update(app, {id, unit: 'g', amount: 100});
+    expect(result.entry).toMatchObject({amount: 100, unit: 'g', grams: 100});
+    expect(result.entry?.nutrients.kcal).toBe(133.333);
+    expect(result.entry?.flags).toContain('stated');
+  });
+
+  it('calculates from the food when the food_key is sent again', () => {
+    const {app, id} = logged([typed]);
+    const result = update(app, {id, food_key: 'demo:2', amount: 100});
+    expect(result.entry?.nutrients.kcal).toBe(130);
+    expect(result.entry?.flags).not.toContain('stated');
+  });
+
+  it('makes the amount of a g entry follow new grams', () => {
+    const {app, id} = logged([typed]);
+    const result = update(app, {id, grams: 150});
+    expect(result.entry).toMatchObject({amount: 150, unit: 'g', grams: 150});
+    expect(result.entry?.nutrients.kcal).toBe(200);
+  });
+
+  it('keeps the amount of a katori entry for new grams', () => {
+    const {app, id} = logged([{food_key: 'demo:2', amount: 2, unit: 'katori'}]);
+    const result = update(app, {id, grams: 100});
+    expect(result.entry).toMatchObject({
+      amount: 2,
+      unit: 'katori',
+      grams: 100,
+    });
+    expect(result.entry?.nutrients.kcal).toBe(130);
+  });
+
+  it('gives the grams and the nutrients of a new unit', () => {
+    const {app, id} = logged([{food_key: 'demo:1', amount: 1, unit: 'katori'}]);
+    const result = update(app, {id, unit: 'bowl'});
+    expect(result.entry).toMatchObject({amount: 1, unit: 'bowl', grams: 250});
+    expect(result.entry?.nutrients.kcal).toBe(275);
+  });
+
+  it('changes a weight of an entry without a food', () => {
+    const {app, id} = logged([
+      {name: 'Soup', amount: 300, unit: 'g', nutrients: {kcal: 300}},
+    ]);
+    const inGrams = update(app, {id, amount: 100});
+    expect(inGrams.entry?.nutrients.kcal).toBe(100);
+    const inKilograms = update(app, {id, amount: 0.1, unit: 'kg'});
+    expect(inKilograms.entry).toMatchObject({
+      amount: 0.1,
+      unit: 'kg',
+      grams: 100,
+    });
+    expect(inKilograms.entry?.nutrients.kcal).toBe(100);
+  });
+
+  it('saves only the sent nutrients for a unit without a calculation', () => {
+    const {app, id} = logged([{food_key: 'demo:2', amount: 1, unit: 'katori'}]);
+    expect(errorCode(() => update(app, {id, unit: 'spaceship'}))).toBe(
+      'unknown_unit',
+    );
+    const result = update(app, {
+      id,
+      unit: 'spaceship',
+      nutrients: {kcal: 90},
+    });
+    expect(result.entry).toMatchObject({unit: 'spaceship', grams: null});
+    expect(result.entry?.nutrients.kcal).toBe(90);
+    expect(result.entry?.nutrients.protein_g).toBeNull();
+  });
+
+  it('keeps the proportion of a recipe that was logged with changes', () => {
+    const {app} = setupFlow();
+    const {recipe} = app.saveRecipe({
+      name: 'My Dal',
+      servings: 2,
+      cooked_grams: 300,
+      ingredients: [
+        {food_key: 'demo:1', amount: 150, unit: 'g'},
+        {food_key: 'demo:2', amount: 150, unit: 'g'},
+      ],
+    });
+    const entry = logFood(app, [
+      {
+        food_key: recipe.id,
+        amount: 1,
+        unit: 'serving',
+        changes: {remove: [recipe.ingredients[1]?.id ?? '']},
+      },
+    ]).entries[0];
+    const result = update(app, {id: entry?.id ?? '', grams: 75});
+    expect(entry?.grams).toBe(150);
+    expect(result.entry?.nutrients.kcal).toBe(41.25);
+  });
+
+  it('does not change the values for an edit of other fields', () => {
+    const {app, id} = logged([typed]);
+    const before = getItem(app, id).entry;
+    const result = update(app, {id, name: 'Dinner dal'});
+    expect(result.entry).toMatchObject({
+      amount: 300,
+      unit: 'g',
+      grams: 300,
+      nutrients: before?.nutrients,
+      flags: before?.flags,
+    });
   });
 });
 
@@ -354,5 +475,18 @@ describe('updateEntry water', () => {
     expect(
       errorCode(() => update(app, {id: 'water:missing00', amount: 2})),
     ).toBe('not_found');
+  });
+});
+
+describe('updateEntry of an entry without an amount', () => {
+  it('reads the missing amount as one usual portion', () => {
+    const {app} = setupFlow();
+    const entry = logFood(app, [{food_key: 'demo:2'}]).entries[0];
+    expect(entry).toMatchObject({amount: null, grams: 150});
+    const id = entry?.id ?? '';
+    const two = update(app, {id, amount: 2}).entry;
+    expect(two).toMatchObject({grams: 300, nutrients: {kcal: 390}});
+    const three = update(app, {id, amount: 3}).entry;
+    expect(three).toMatchObject({grams: 450, nutrients: {kcal: 585}});
   });
 });

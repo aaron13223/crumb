@@ -68,6 +68,8 @@ export interface RecipeLogRequest {
 export interface RecipeLogResult {
   readonly name: string;
   readonly grams: number | null;
+  /** True if a line, after the changes, is an estimate. */
+  readonly estimate: boolean;
   readonly nutrition: NutritionSum;
 }
 

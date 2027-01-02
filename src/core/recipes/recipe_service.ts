@@ -43,6 +43,7 @@ import {listTextMatches, matchItems} from '../text/match.ts';
 import {
   IngredientLines,
   cloneIngredient,
+  hasEstimate,
   ingredientFromRow,
   scaleIngredient,
 } from './ingredient_lines.ts';
@@ -305,6 +306,7 @@ export class SqliteRecipeService implements RecipeService {
     return {
       name: recipe.name,
       grams,
+      estimate: hasEstimate(lines),
       nutrition: {
         nutrients: scaleNutrients(sum.nutrients, factor),
         missing: sum.missing,
@@ -829,7 +831,7 @@ export class SqliteRecipeService implements RecipeService {
           : null,
       nutrients,
       serving_weights: [],
-      estimate: false,
+      estimate: hasEstimate(recipe.ingredients),
       flags,
       source_note: recipe.notes,
     };
@@ -888,8 +890,8 @@ export class SqliteRecipeService implements RecipeService {
     const insert = this.db.prepare(
       `INSERT INTO ingredient_lines
         (id, recipe_id, meal_id, position, food_key, name, amount, unit, grams,
-         state, note, group_name, nutrients_json)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         state, note, group_name, nutrients_json, estimate)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     lines.forEach((line, position) => {
       insert.run(
@@ -905,6 +907,7 @@ export class SqliteRecipeService implements RecipeService {
         line.note,
         line.group,
         JSON.stringify(line.nutrients),
+        line.estimate ? 1 : 0,
       );
     });
   }
@@ -913,7 +916,7 @@ export class SqliteRecipeService implements RecipeService {
     const rows = this.db
       .prepare(
         `SELECT id, food_key, name, amount, unit, grams, state, note, group_name,
-                nutrients_json
+                nutrients_json, estimate
          FROM ingredient_lines
          WHERE recipe_id = ?
          ORDER BY position ASC`,
@@ -931,7 +934,7 @@ export class SqliteRecipeService implements RecipeService {
     const rows = this.db
       .prepare(
         `SELECT recipe_id, id, food_key, name, amount, unit, grams, state, note, group_name,
-                nutrients_json
+                nutrients_json, estimate
          FROM ingredient_lines
          WHERE recipe_id IN (${marks})
          ORDER BY recipe_id ASC, position ASC`,

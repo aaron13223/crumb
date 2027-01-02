@@ -577,6 +577,68 @@ describe('logFood recipes and saved meals', () => {
   });
 });
 
+describe('logFood new quantity in changes.set', () => {
+  /** A recipe and a saved meal, each with one line of 2 katori: 300 g. */
+  function saved(typed: {kcal?: number} = {}) {
+    const flow = setupFlow();
+    const line = {
+      food_key: 'demo:1',
+      amount: 2,
+      unit: 'katori',
+      nutrients: typed,
+    };
+    const recipe = flow.app.saveRecipe({
+      name: 'My Dal',
+      servings: 1,
+      ingredients: [line],
+    }).recipe;
+    const meal = flow.app.saveMeal({name: 'Usual Dal', items: [line]});
+    const sources = [
+      {key: recipe.id, line: recipe.ingredients[0]?.id ?? ''},
+      {key: meal.id, line: meal.items[0]?.id ?? ''},
+    ];
+    return {...flow, sources};
+  }
+
+  function logChanged(
+    app: ReturnType<typeof setupFlow>['app'],
+    source: {key: string; line: string},
+    change: Record<string, unknown>,
+  ) {
+    return app.logFood(
+      input([
+        {food_key: source.key, changes: {set: [{...change, id: source.line}]}},
+      ]),
+    ).entries[0];
+  }
+
+  it('calculates the new amount and unit for a recipe and a saved meal', () => {
+    const {app, sources} = saved();
+    for (const source of sources) {
+      const entry = logChanged(app, source, {amount: 100, unit: 'g'});
+      expect(entry?.nutrients.kcal).toBe(110);
+    }
+  });
+
+  it('scales typed kcal with a unit change', () => {
+    const {app, sources} = saved({kcal: 400});
+    for (const source of sources) {
+      const entry = logChanged(app, source, {amount: 100, unit: 'g'});
+      expect(entry?.nutrients.kcal).toBeCloseTo(133.333, 3);
+    }
+  });
+
+  it('writes nothing for a unit that it cannot calculate', () => {
+    const {app, main, sources} = saved();
+    for (const source of sources) {
+      expect(errorCode(() => logChanged(app, source, {unit: 'blorp'}))).toBe(
+        'unknown_unit',
+      );
+    }
+    expect(rowCount(main, 'log_entries')).toBe(0);
+  });
+});
+
 describe('logFood learning and duplicates', () => {
   it('learns names after words and marks a chosen food_key as corrected', () => {
     const {app, main} = setupFlow();

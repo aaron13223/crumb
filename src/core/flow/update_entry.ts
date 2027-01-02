@@ -9,20 +9,17 @@ import type {
 } from '../../schemas/log.ts';
 import {CrumbError} from '../contracts/errors.ts';
 import type {LogEntryPatch} from '../contracts/log.ts';
-import {
-  nutrientsForPortion,
-  scaleNutrients,
-  withNutrients,
-} from '../nutrition/nutrients.ts';
+import {nutrientsForPortion, unknownNutrients} from '../nutrition/nutrients.ts';
+import {isEstimateFood} from '../nutrition/estimate.ts';
 import {normalizeText} from '../text/normalize.ts';
+import {amountAfter, changeQuantity} from '../portions/change_quantity.ts';
+import {unknownUnitError} from '../portions/unknown_unit.ts';
 import type {CrumbDeps} from './flow_types.ts';
 import {fillImageItem, setImageIds} from './image_links.ts';
 import {
   foodFlags,
-  isEstimateFood,
   overlayStated,
   requireFood,
-  unknownUnitError,
   withKcalFlag,
   withStatedFlag,
   withEstimateFlag,
@@ -37,65 +34,11 @@ import {
   usualAmount,
 } from './scale_to_kcal.ts';
 
-interface Calculated {
-  readonly grams: number | null;
-  readonly nutrients: Nutrients;
-}
-
-function nutrientsPossible(
-  food: FoodItem,
-  grams: number | null,
-  servings: number | null,
-): boolean {
-  if (food.basis === 'per_100g') return grams !== null;
-  if (servings !== null) return true;
-  return grams !== null && food.serving_grams !== null;
-}
-
-function tryFoodCalculation(
-  deps: CrumbDeps,
-  food: FoodItem,
-  amount: number | null,
-  unit: string | null,
-  grams: number | null,
-  words: string | undefined,
-): Calculated | null {
-  const portion = deps.portions.resolve({
-    food,
-    ...(words === undefined ? {} : {words}),
-    ...(amount === null ? {} : {amount}),
-    ...(unit === null ? {} : {unit}),
-    ...(grams === null ? {} : {grams}),
-  });
-  if (!portion.known) return null;
-  if (!nutrientsPossible(food, portion.grams, portion.servings)) return null;
-  return {
-    grams: portion.grams,
-    nutrients: nutrientsForPortion(food, portion),
-  };
-}
-
-function calculateFoodUpdate(
-  deps: CrumbDeps,
-  food: FoodItem | null,
-  amount: number | null,
-  unit: string | null,
-  newGrams: number | null | undefined,
-  oldGrams: number | null,
-  words: string | undefined,
-  canKeepGrams: boolean,
-): Calculated | null {
-  if (food === null) return null;
-  if (newGrams !== undefined && newGrams !== null) {
-    return tryFoodCalculation(deps, food, amount, unit, newGrams, words);
-  }
-  const direct = tryFoodCalculation(deps, food, amount, unit, null, words);
-  if (direct !== null) return direct;
-  if (canKeepGrams && newGrams === undefined && oldGrams !== null) {
-    return tryFoodCalculation(deps, food, amount, unit, oldGrams, words);
-  }
-  return null;
-}
+/** The values that an edit changes. An absent value stays. */
+type NewValues = Pick<
+  LogEntryPatch,
+  'amount' | 'unit' | 'grams' | 'nutrients' | 'flags' | 'source'
+>;
 
 function uniqueDays(oldDay: string, newDay: string): string[] {
   return oldDay === newDay ? [oldDay] : [oldDay, newDay];
@@ -199,18 +142,13 @@ function estimateAfterEdit(
 }
 
 /** The amount and the nutrients of an entry for a stated kcal. */
-function scaledValues(
+function valuesForKcal(
   deps: CrumbDeps,
   input: UpdateEntryInput,
   existing: LogEntry,
   newFood: FoodItem | null,
   kcal: number,
-): {
-  amount: number | null;
-  unit: string | null;
-  grams: number | null;
-  nutrients: Nutrients;
-} {
+): NewValues {
   if (
     input.amount !== undefined ||
     input.grams !== undefined ||
@@ -228,7 +166,7 @@ function scaledValues(
         'an entry cannot become a saved meal with a stated kcal',
       );
     }
-    return scaleFoodToKcal({
+    const scaled = scaleFoodToKcal({
       portions: deps.portions,
       food: newFood,
       kcal,
@@ -236,6 +174,11 @@ function scaledValues(
       words: existing.exact_words ?? undefined,
       action: 'update',
     });
+    return {
+      ...scaled,
+      flags: foodFlags(newFood, true, scaled.nutrients),
+      source: newFood.kind,
+    };
   }
   if (input.unit !== undefined) {
     throw new CrumbError(
@@ -249,6 +192,104 @@ function scaledValues(
     unit: existing.unit,
     grams: scaleAmount(existing.grams, factor),
     nutrients: scaleNutrientsToKcal(existing.nutrients, factor, kcal),
+    flags: withStatedFlag(existing.flags, true),
+  };
+}
+
+/**
+ * The values of an entry for the food of a sent `food_key`. Crumb calculates
+ * them from that food, also if the key is the same.
+ */
+function valuesFromFood(
+  deps: CrumbDeps,
+  input: UpdateEntryInput,
+  existing: LogEntry,
+  food: FoodItem,
+): NewValues {
+  const amount = amountAfter(existing, input);
+  const unit = input.unit ?? existing.unit;
+  // The old grams help only if the amount and the unit stay.
+  const keepsQuantity =
+    input.amount === undefined &&
+    (input.unit === undefined || input.unit === existing.unit);
+  const gramsToTry =
+    input.grams === undefined && keepsQuantity
+      ? [null, existing.grams]
+      : [input.grams ?? null];
+  const stated = input.nutrients !== undefined;
+  const fromFood = (grams: number | null, nutrients: Nutrients): NewValues => ({
+    amount,
+    unit,
+    grams,
+    nutrients,
+    flags: foodFlags(food, stated, nutrients),
+    source: food.kind,
+  });
+
+  for (const grams of gramsToTry) {
+    const portion = deps.portions.resolve({
+      food,
+      words: existing.exact_words ?? undefined,
+      amount: amount ?? undefined,
+      unit: unit ?? undefined,
+      grams: grams ?? undefined,
+    });
+    // Values for one serving also apply without servings, if both weights exist.
+    const isPossible =
+      food.basis === 'per_100g'
+        ? portion.grams !== null
+        : portion.servings !== null ||
+          (portion.grams !== null && food.serving_grams !== null);
+    if (portion.known && isPossible) {
+      return fromFood(
+        portion.grams,
+        overlayStated(nutrientsForPortion(food, portion), input.nutrients),
+      );
+    }
+  }
+  // The values of the old food do not apply to this food.
+  if (stated) {
+    return fromFood(
+      input.grams ?? null,
+      overlayStated(unknownNutrients(), input.nutrients),
+    );
+  }
+  throw unknownUnitError(food, unit, 'update');
+}
+
+/** The new values of the quantity, the nutrients and the flags of an entry. */
+function newValues(
+  deps: CrumbDeps,
+  input: UpdateEntryInput,
+  existing: LogEntry,
+  newFood: FoodItem | null,
+): NewValues {
+  if (input.scale_to_kcal !== undefined) {
+    return valuesForKcal(deps, input, existing, newFood, input.scale_to_kcal);
+  }
+  if (newFood !== null) {
+    return valuesFromFood(deps, input, existing, newFood);
+  }
+  if (
+    input.amount === undefined &&
+    input.unit === undefined &&
+    input.grams === undefined &&
+    input.nutrients === undefined
+  ) {
+    return {};
+  }
+  const quantity = changeQuantity({
+    portions: deps.portions,
+    food:
+      existing.food_key === null ? null : deps.lookup.get(existing.food_key),
+    name: existing.name,
+    words: existing.exact_words ?? undefined,
+    old: existing,
+    change: input,
+  });
+  return {
+    ...quantity,
+    flags: withStatedFlag(existing.flags, input.nutrients !== undefined),
   };
 }
 
@@ -263,126 +304,11 @@ function updateFood(
       `Log entry ${input.id} is deleted. Restore it before changing it.`,
     );
   }
-  const stated = input.nutrients !== undefined;
   const newFood =
     input.food_key === undefined
       ? null
       : requireFood(deps.lookup, input.food_key);
-  const words = existing.exact_words ?? undefined;
-  const unitChanged = input.unit !== undefined && input.unit !== existing.unit;
-  const calculationChanged =
-    input.amount !== undefined ||
-    unitChanged ||
-    input.grams !== undefined ||
-    input.food_key !== undefined;
-  let nextGrams: number | null | undefined;
-  let nextNutrients: Nutrients | undefined;
-  let nextFlags: string[] | undefined;
-  let nextSource: string | undefined;
-  let nextAmount: number | null | undefined = input.amount;
-  let nextUnit: string | null | undefined = input.unit;
-
-  if (input.scale_to_kcal !== undefined) {
-    const scaled = scaledValues(
-      deps,
-      input,
-      existing,
-      newFood,
-      input.scale_to_kcal,
-    );
-    nextAmount = scaled.amount;
-    nextUnit = scaled.unit;
-    nextGrams = scaled.grams;
-    nextNutrients = scaled.nutrients;
-    nextFlags =
-      newFood === null
-        ? withStatedFlag(existing.flags, true)
-        : foodFlags(newFood, true, nextNutrients);
-    if (newFood !== null) nextSource = newFood.kind;
-  } else if (!calculationChanged) {
-    if (input.nutrients !== undefined) {
-      nextNutrients = withNutrients(existing.nutrients, input.nutrients);
-      nextFlags = withStatedFlag(existing.flags, true);
-    }
-  } else if (
-    input.grams === null &&
-    input.amount === undefined &&
-    !unitChanged &&
-    input.food_key === undefined
-  ) {
-    nextGrams = null;
-    if (input.nutrients !== undefined) {
-      nextNutrients = withNutrients(existing.nutrients, input.nutrients);
-      nextFlags = withStatedFlag(existing.flags, true);
-    }
-  } else if (
-    input.amount !== undefined &&
-    input.grams === undefined &&
-    input.food_key === undefined &&
-    !unitChanged &&
-    existing.amount !== null &&
-    existing.amount > 0
-  ) {
-    const ratio = input.amount / existing.amount;
-    nextGrams = existing.grams === null ? null : existing.grams * ratio;
-    const scaled = scaleNutrients(existing.nutrients, ratio);
-    nextNutrients = overlayStated(scaled, input.nutrients);
-    nextFlags = withStatedFlag(existing.flags, stated);
-  } else {
-    const effectiveAmount = input.amount ?? existing.amount;
-    const effectiveUnit = input.unit ?? existing.unit;
-    const effectiveFood =
-      newFood ??
-      (existing.food_key === null ? null : deps.lookup.get(existing.food_key));
-    const calculated = calculateFoodUpdate(
-      deps,
-      effectiveFood,
-      effectiveAmount,
-      effectiveUnit,
-      input.grams,
-      existing.grams,
-      words,
-      input.amount === undefined && !unitChanged,
-    );
-    if (calculated !== null) {
-      nextGrams = calculated.grams;
-      nextNutrients = overlayStated(calculated.nutrients, input.nutrients);
-      if (newFood !== null) {
-        nextSource = newFood.kind;
-        nextFlags = foodFlags(newFood, stated, nextNutrients);
-      } else {
-        nextFlags = withStatedFlag(existing.flags, stated);
-      }
-    } else if (
-      input.grams !== undefined &&
-      input.grams !== null &&
-      existing.grams !== null &&
-      existing.grams > 0
-    ) {
-      const ratio = input.grams / existing.grams;
-      nextGrams = input.grams;
-      nextNutrients = overlayStated(
-        scaleNutrients(existing.nutrients, ratio),
-        input.nutrients,
-      );
-      nextFlags = withStatedFlag(existing.flags, stated);
-    } else if (stated) {
-      nextGrams = input.grams === undefined ? undefined : input.grams;
-      nextNutrients = withNutrients(existing.nutrients, input.nutrients ?? {});
-      if (newFood !== null) {
-        nextSource = newFood.kind;
-        nextFlags = foodFlags(newFood, true, nextNutrients);
-      } else {
-        nextFlags = withStatedFlag(existing.flags, true);
-      }
-    } else {
-      throw unknownUnitError(
-        effectiveFood,
-        input.unit ?? effectiveUnit,
-        'update',
-      );
-    }
-  }
+  const values = newValues(deps, input, existing, newFood);
 
   const exactWords =
     input.exact_words === undefined ? existing.exact_words : input.exact_words;
@@ -410,19 +336,15 @@ function updateFood(
   } else if (newFood !== null) {
     patch.name = newFood.name;
   }
-  if (nextAmount !== undefined) patch.amount = nextAmount;
-  if (nextUnit !== undefined) patch.unit = nextUnit;
   if (input.exact_words !== undefined) patch.exact_words = input.exact_words;
   if (input.food_key !== undefined) patch.food_key = input.food_key;
-  if (nextGrams !== undefined) patch.grams = nextGrams;
-  if (nextNutrients !== undefined) patch.nutrients = nextNutrients;
-  if (nextSource !== undefined) patch.source = nextSource;
-  if (nextFlags !== undefined || input.estimate !== undefined) {
+  Object.assign(patch, values);
+  if (values.flags !== undefined || input.estimate !== undefined) {
     const flags = withEstimateFlag(
-      nextFlags ?? existing.flags,
+      values.flags ?? existing.flags,
       input.estimate ?? estimateAfterEdit(existing, newFood),
     );
-    patch.flags = withKcalFlag(flags, nextNutrients ?? existing.nutrients);
+    patch.flags = withKcalFlag(flags, values.nutrients ?? existing.nutrients);
   }
 
   const updated = deps.log.update(input.id, patch, input.version);

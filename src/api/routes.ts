@@ -265,7 +265,7 @@ export function mountApi(app: OpenAPIHono<AppEnv>, crumb: Crumb): void {
   const copyLogRoute = createRoute({
     method: 'post',
     path: '/api/log/copy',
-    summary: 'Copy an entry, a meal or a whole day',
+    summary: 'Copy entries, exact versions, a meal or a whole day',
     middleware: [writeGuard, jsonBodyGuard],
     request: {body: jsonBody(body.copyEntries)},
     responses: {

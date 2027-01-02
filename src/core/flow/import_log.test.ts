@@ -539,6 +539,25 @@ describe('importLog time, water and nutrient values', () => {
 });
 
 describe('importLog writes and learning', () => {
+  it('gives made_by null to imported food and water', () => {
+    const {app} = setupFlow();
+    app.importLog(
+      input([
+        food('made-food'),
+        {
+          client_id: 'made-water',
+          water: {amount: 1, unit: 'glass'},
+          food_day: PAST_DAY,
+        },
+      ]),
+    );
+    const log = app.getLog(getLogInputSchema.parse({from: PAST_DAY}));
+    expect([...log.entries, ...log.water].map(entry => entry.made_by)).toEqual([
+      null,
+      null,
+    ]);
+  });
+
   it('scales a food to a stated kcal', () => {
     const {app} = setupFlow();
     const entry = {

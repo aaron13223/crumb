@@ -202,11 +202,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: 'copy_entries',
     title: 'Copy entries',
     description:
-      'Copy one entry (entry_id), or one meal or a full day (from_day, with or without from_meal). The default for to_day is today. You can also send to_meal or eaten_at. ' +
-      'The copies keep the stored values and get new IDs. For a full day, set include_water to true to copy the water. Without to_meal, a copy keeps its meal. ' +
+      'Copy one entry (entry_id), exact versions (entries), or a meal or day (from_day, optional from_meal). ' +
+      'entries can name an old version. For a deleted entry, send the version before the delete. ' +
+      'The default for to_day is today. You can also send to_meal or eaten_at. ' +
+      'The copies keep the stored values and get new IDs. For a full day, include_water copies the water. Without to_meal, a copy keeps its meal. ' +
       'Send the same repeat_key when you try again, to prevent duplicates. ' +
       'To move an entry, use update_entry. To log a new food, use log_food. ' +
-      'The result has the new entries, the water and the summary of the new day.',
+      'The result has the new entries, water and day summary.',
     inputSchema: strictSchema(copyEntriesInputSchema),
     outputSchema: copyEntriesOutputSchema,
     annotations: {

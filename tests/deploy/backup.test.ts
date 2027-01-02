@@ -7,6 +7,7 @@ import type {
   BackupDatabase,
   BackupManifest,
 } from '../../deploy/backup_manifest.ts';
+import {newestVersion} from '../../src/core/db/migrate.ts';
 import {openDatabase} from '../../src/core/db/open.ts';
 import {FIXED_NOW} from '../fixtures/core.ts';
 import {
@@ -73,7 +74,7 @@ describe('backup', () => {
           throw new Error('main.db is missing from manifest.');
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(8);
+        expect(info.user_version).toBe(newestVersion('main'));
         expect(info.tables).toEqual(expectedTableCounts(copy));
         expect(info.tables['log_entries']).toBe(2);
         expect(fs.statSync(copy).mode & 0o777).toBe(0o600);
@@ -113,7 +114,9 @@ describe('backup', () => {
           throw new Error(`Missing manifest entry ${name}.`);
         expect(info.size).toBe(fs.statSync(copy).size);
         expect(info.sha256).toBe(fileHash(copy));
-        expect(info.user_version).toBe(name === 'main.db' ? 8 : 1);
+        expect(info.user_version).toBe(
+          newestVersion(name === 'main.db' ? 'main' : 'restaurants'),
+        );
         expect(info.tables).toEqual(expectedTableCounts(copy));
       }
       expect(manifest.databases['restaurants.db']?.tables['menu_items']).toBe(

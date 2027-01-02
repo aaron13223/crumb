@@ -18,6 +18,25 @@ For example, a recipe has an ingredient without a kcal value. Then the kcal of t
 - Each entry has a version number. Each change adds 1, also a delete and a restore. Crumb keeps the old versions of food and water entries, and you can [go back](api.md#go-back-to-an-old-version) to them.
 - `main.db` grows slowly, because Crumb keeps old versions and repeat keys.
 
+## A new quantity of the same food
+
+A quantity is the `amount`, the `unit` and the `grams`. This rule applies to the lines of a recipe or a saved meal, also in `changes.set`. It also applies to a log entry, if `update_entry` has no `food_key`.
+
+Crumb keeps the nutrients in proportion to the quantity. Thus values that the user typed stay correct. For example, 400 typed kcal for 300 g become 133 kcal at 100 g. The first case that applies counts:
+
+1. **You only fill in fields that were `null`:** the values stay. For example, you add the first weight to a typed line. This case applies only if Crumb cannot compare the old quantity with the new one. For a food with a known quantity, it applies only to the first weight.
+2. **You send `grams`:** Crumb scales by the grams. With the unit `g` or `kg` and no `amount`, the amount follows. This also applies to a new food. With a different unit, the amount stays, because you correct the weight.
+3. **You send only a new `amount` in the same unit:** Crumb scales by the amount. The unit and the grams can be unknown.
+4. **You send a new `unit`:** Crumb scales by the weights, or by servings if there are no weights. For `g` and `kg`, a food is not necessary.
+5. **No ratio is possible:** Crumb calculates from the food, as for a new line.
+6. **This is also not possible:** Crumb saves the `nutrients` that you send, without the old values. `grams` is then `null`, if you sent none. Without `nutrients`, Crumb gives `unknown_unit`.
+
+- Sent `nutrients` always win over the result.
+- `null` only clears that field.
+- For a food, a missing amount is one usual portion, as in a new line. For example, you log a food without an amount and then send `amount: 2`. The nutrients double.
+- Values that are equal to the old values change nothing.
+- If no old value is known, Crumb uses the values of the food. If the food has none, the values stay unknown, and Crumb refuses nothing.
+
 ## Food day, time and meal
 
 The food day can be different from the calendar date. For example, a snack at 01:30 can be part of the day before.
@@ -85,11 +104,26 @@ The search, the learned names and a recipe refresh then use the own food. If you
 - An ingredient can have a `group`, for example "Filling" or "Dip". The order of the list does not change.
 - `source_url` is the main source. `links` has more links, each with a `url` and a `title` or `null`.
 - `import_key` is the ID of the recipe in a different system. Crumb adds a recipe with the same key only one time.
+- Crumb saves a new line of a recipe or a saved meal with a unit that it does not know. If nutrients are missing, `total.missing` names the line. A line with typed nutrients gives no warning.
 - Each ingredient keeps a copy of its nutrients. `refresh_nutrients` gets the new values and shows the differences. `not_refreshed` shows each ingredient whose food is missing or deleted. It keeps its old values.
 - Each recipe has a version number. Each edit, delete and restore adds 1. An edit of an old version is an error. Thus one client cannot remove the changes of a different client.
 - To log a recipe, use servings or cooked grams. If the recipe has none of these values, Crumb gives an error and does not guess.
 - One log call can remove, change or add ingredients. The recipe does not change.
 - A recipe can contain a different recipe. It cannot contain itself.
+
+## Name and estimate of a line
+
+A line is an ingredient of a recipe or a food of a saved meal.
+
+- If you send `name` for a new or replaced line, it is the name of the line, also with a `food_key`.
+- Each line has `estimate`. A value that you send always wins.
+- Without a sent value, a new or replaced food decides. An edit with the same food keeps the mark.
+- `refresh_nutrients` takes the mark of the food, because it also replaces the values.
+- When you log a saved meal, each entry gets the name and the mark of its line.
+- When you log a recipe, one estimated line marks the full entry. Crumb examines the lines after `changes`.
+- A recipe with an estimated line is an estimate as a food. Thus a line that uses this recipe gets the mark.
+- [`estimate` in the log item](api.md#mark-an-estimate) wins over the marks of the lines.
+- Lines from before version 0.11.0 have no mark.
 
 ## Saved meals
 

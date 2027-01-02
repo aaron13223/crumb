@@ -18,6 +18,7 @@ MCP client   -> /mcp --+
 | `src/core/contracts/` | One interface for each service                                |
 | `src/core/`           | The services: search, log, recipes, goals, metrics and others |
 | `src/core/flow/`      | `CrumbApp`, which connects the services                       |
+| `src/core/portions/`  | Units, weights, and the rule for a new quantity of a food     |
 | `src/core/search/`    | The food search, the sure rule and the past foods             |
 | `src/core/metrics/`   | The rules for days, values, goal results and figures          |
 | `src/core/days/`      | The status of each food day                                   |
@@ -46,7 +47,9 @@ The image files are in the folder `images/`, not in a database. `main.db` contai
 
 Crumb applies new migrations to `main.db` and `restaurants.db` when it starts. It refuses an old `catalog.db`, and you build a new one. After the migrations, the server gives a usual time to each entry that has no time.
 
-Each change of a food or water entry goes through `writeEntry` in `src/core/log/entry_writes.ts`. This function stores the old version and adds 1 to the version number.
+Each change of a food or water entry goes through `writeEntry` in `src/core/log/entry_writes.ts`. This function stores the old version and adds 1 to the version number. `readEntryVersion` in the same file reads one exact version. `to_version` and each copy use it.
+
+Recipe lines, lines of saved meals and log entries use `changeQuantity` in `src/core/portions/change_quantity.ts` for a new amount, unit or weight. [Data rules](data-rules.md#a-new-quantity-of-the-same-food) describes the rule.
 
 ## Technical decisions
 

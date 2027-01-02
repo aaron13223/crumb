@@ -9,10 +9,16 @@ import {
   memoryMain,
   memoryRestaurants,
 } from '../../tests/fixtures/core.ts';
+import {database0100} from '../../tests/fixtures/database_0_10_0.ts';
 import {DEFAULT_USER_SETTINGS} from '../core/contracts/settings.ts';
+import {migrate} from '../core/db/migrate.ts';
 import {setupFlow} from '../core/flow/test_helpers.ts';
 import {sumNutrients} from '../core/nutrition/nutrients.ts';
-import {logFoodInputSchema} from '../schemas/log.ts';
+import {
+  logFoodInputSchema,
+  logWaterInputSchema,
+  updateEntryInputSchema,
+} from '../schemas/log.ts';
 import {saveRecipeInputSchema} from '../schemas/recipes.ts';
 import type {Nutrients} from '../schemas/common.ts';
 import {readCsv} from './csv.ts';
@@ -1147,6 +1153,81 @@ describe('exportAll', () => {
     expect(
       empty.prepare('SELECT partial_json FROM log_entries').pluck().get(),
     ).toBe('["kcal"]');
+  });
+
+  it('exports the call that made an entry and the mark of each line', () => {
+    const {app, main} = setupFlow();
+    const {recipe} = app.saveRecipe(
+      saveRecipeInputSchema.parse({
+        name: 'Test Pie',
+        servings: 1,
+        ingredients: [
+          {name: 'Beans', estimate: true, nutrients: {kcal: 300}},
+          {name: 'Yogurt'},
+        ],
+      }),
+    );
+    app.logFood(
+      logFoodInputSchema.parse({
+        items: [{food_key: recipe.id}],
+        repeat_key: 'food-1',
+      }),
+    );
+    const {entry} = app.logWater(
+      logWaterInputSchema.parse({
+        amount: 1,
+        unit: 'glass',
+        repeat_key: 'water-1',
+      }),
+    );
+    app.updateEntry(
+      updateEntryInputSchema.parse({id: entry.id, amount: 2, unit: 'glass'}),
+    );
+    const dir = makeDir();
+    exportAll({main, dir});
+    const crumb: unknown = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    );
+    const food = {repeat_key: 'food-1', item: 0};
+    const water = {repeat_key: 'water-1', item: 0};
+    expect(crumb).toMatchObject({
+      entries: [{made_by: food}],
+      water: [{made_by: water}],
+      entry_versions: [{entry_id: entry.id, entry: {made_by: water}}],
+      recipes: [{ingredients: [{estimate: true}, {estimate: false}]}],
+    });
+  });
+
+  it('exports null and false for the rows of an old database', () => {
+    const db = database0100();
+    migrate(db, 'main');
+    const dir = makeDir();
+    exportAll({main: db, dir});
+    const crumb = JSON.parse(
+      fs.readFileSync(path.join(dir, 'crumb.json'), 'utf8'),
+    ) as {
+      entries: {made_by: unknown}[];
+      water: {made_by: unknown}[];
+      entry_versions: {entry: {made_by: unknown}}[];
+      recipes: {ingredients: {estimate: unknown}[]}[];
+      saved_meals: {items: {estimate: unknown}[]}[];
+    };
+    const entries = [
+      ...crumb.entries,
+      ...crumb.water,
+      ...crumb.entry_versions.map(version => version.entry),
+    ];
+    // The old versions have no made_by columns in their rows.
+    expect(crumb.entry_versions.length).toBeGreaterThan(0);
+    expect(new Set(entries.map(entry => entry.made_by))).toEqual(
+      new Set([null]),
+    );
+    const lines = [
+      ...crumb.recipes.flatMap(recipe => recipe.ingredients),
+      ...crumb.saved_meals.flatMap(meal => meal.items),
+    ];
+    expect(new Set(lines.map(line => line.estimate))).toEqual(new Set([false]));
+    db.close();
   });
 
   it('round-trips food.csv into an empty database with the same day totals', () => {
